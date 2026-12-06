@@ -47,6 +47,23 @@ test('不同職業使用各自的起手、紅橙、優先與備選技能', () =>
   assert.equal(rules.cardAction([card('反射之盾')], state({ job: '英雄', plan: rules.skillPlan('英雄') })).type, 'pause');
 });
 
+test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能名', () => {
+  const plan = rules.skillPlan('暗影神偷', {
+    opening: '舜步連擊', fallback: '迴旋斬 Lv. 2',
+    skills: ['瞬步激流Lv 5 / 5', '影舞流派Lv 10 / 10', '影舞流派'],
+    premiumSkills: ['影舞流派Ｌｖ．１０／１０'],
+    removeSkills: ['落葉斬 Lv.1', '迴旋斬'],
+  });
+  assert.equal(plan.opening, '瞬步連擊');
+  assert.equal(plan.fallback, '迴旋斬');
+  assert.deepEqual(plan.skills, ['瞬步激流', '影舞流派']);
+  assert.deepEqual(plan.premiumSkills, ['影舞流派']);
+  assert.deepEqual(plan.removeSkills, ['落葉斬']);
+  assert.equal(rules.chooseCard([card('瞬步連擊')], true, false, false, plan)?.name, '瞬步連擊');
+  assert.equal(rules.chooseCard([card('瞬步激流'), card('落葉斬')], false, false, false, plan)?.name, '瞬步激流');
+  assert.equal(rules.cardAction([card('迴旋斬')], state({ plan, remainingRemovals: 0, remainingRerolls: 0 })).card?.name, '迴旋斬');
+});
+
 test('四個關卡以名稱與區域核對選關，辨識全形標記與羅馬數字', () => {
   assert.equal(rules.jobs.length, 12);
   assert.equal(rules.maps.length, 4);
@@ -145,11 +162,11 @@ test('合成小地圖找得到玩家與兩種掉落環，忽略怪物小點和�
   assert.deepEqual(rules.movement(result.loot[0], result.loot[0]), []);
 });
 
-test('遠處掉落不在中央拾取範圍內', () => {
+test('中央待機仍維持小範圍', () => {
   const center = { x: 0.50, y: 0.50 };
-  assert.equal(rules.inPickupArea(center, { x: 0.535, y: 0.54 }), true);
-  assert.equal(rules.inPickupArea(center, { x: 0.54, y: 0.55 }), false);
-  assert.equal(rules.inPickupArea(center, { x: 0.62, y: 0.50 }), false);
+  assert.equal(rules.inPatrolArea(center, { x: 0.535, y: 0.54 }), true);
+  assert.equal(rules.inPatrolArea(center, { x: 0.54, y: 0.55 }), false);
+  assert.equal(rules.inPatrolArea(center, { x: 0.62, y: 0.50 }), false);
 });
 
 test('中途接續能從整張小地圖定位，白點不唯一時等待辨識', () => {

@@ -103,6 +103,7 @@
   const held = new Set();
   const codes = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, KeyF: 70 };
   const route = [[0.030, 0], [0.022, 0.022], [-0.022, 0.022], [-0.030, 0], [-0.022, -0.022], [0.022, -0.022]];
+  const magnetTrackingGraceMs = 750;
   const cardSettleMs = 300;
   const cardAppearanceProperties = ['opacity', 'visibility', 'transform', 'translate', 'scale', 'filter', 'clipPath'];
   const lifecycle = new AbortController();
@@ -366,6 +367,8 @@
     return scene;
   }
 
+  const onMinimap = ({ x, y }) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+
   function magnetTarget(position, now) {
     const scene = prepareMagnetView();
     if (!scene) return null;
@@ -375,7 +378,7 @@
       x: position.x + (marker.x - 0.5) * scene.clientWidth / 6000,
       y: position.y + (marker.y - 0.49) * scene.clientHeight / 4500,
     };
-    return rules.inPickupArea(run.anchor, point) && !run.ignored.some(ignored => distance(point, ignored) < 0.020) ? point : null;
+    return onMinimap(point) && !run.ignored.some(ignored => distance(point, ignored) < 0.020) ? point : null;
   }
 
   function walk(canvas, now) {
@@ -389,18 +392,22 @@
     const position = marks.player;
     run.position = position;
     run.anchor ??= position;
-    const returning = !rules.inPickupArea(run.anchor, position, 0.009);
+    const outsidePatrol = !rules.inPatrolArea(run.anchor, position, 0.009);
     run.missingAt = 0;
     run.ignored = run.ignored.filter(mark => mark.until > now);
 
     // 要連續兩次看到相近的彩色環才追蹤，避免把單幀怪物或特效當掉落物。
-    const candidates = marks.loot.filter(mark => !returning && rules.inPickupArea(run.anchor, mark) &&
+    const candidates = marks.loot.filter(mark =>
       run.lastLoot.some(previous => distance(mark, previous) < 0.015) &&
       !run.ignored.some(ignored => distance(mark, ignored) < 0.025));
     run.lastLoot = marks.loot;
     candidates.sort((a, b) => distance(a, position) - distance(b, position));
-    const priority = returning ? null : magnetTarget(position, now);
-    if (!run.startedWalking && !returning) {
+    const seenMagnet = magnetTarget(position, now);
+    if (seenMagnet) run.magnetSeenAt = now;
+    // 鏡頭移動時圖示可能短暫漏判，保留剛定位的拾取目的地。
+    const trackedMagnet = run.targetMagnet && now - run.magnetSeenAt <= magnetTrackingGraceMs ? run.target : null;
+    const priority = seenMagnet ?? trackedMagnet;
+    if (!run.startedWalking && !outsidePatrol) {
       const hasDrop = Boolean(priority) || candidates.length > 0;
       if (hasDrop) run.walkReadyAt ||= now + 650;
       else run.walkReadyAt = 0;
@@ -422,15 +429,22 @@
       }
       run.target = priority;
       run.targetMagnet = true;
-    } else if (!tracked) {
+    } else if (tracked) {
+      run.target = tracked;
+    } else if (run.target || candidates.length) {
       run.target = candidates[0] ?? null;
       run.targetMagnet = false;
       run.pickupAt = 0;
+      run.detour = null;
+      run.progressAt = 0;
     }
-    if (run.detour && (returning || now > run.detour.until || distance(position, run.detour) < 0.015)) run.detour = null;
+    const returning = outsidePatrol && !run.target;
+    if (run.detour && ((!run.target && !returning) || now > run.detour.until || distance(position, run.detour) < 0.015)) {
+      run.detour = null;
+    }
 
     const [dx, dy] = route[run.waypoint];
-    const destination = returning ? run.anchor : (run.detour ?? run.target ?? { x: run.anchor.x + dx, y: run.anchor.y + dy });
+    const destination = run.detour ?? run.target ?? (returning ? run.anchor : { x: run.anchor.x + dx, y: run.anchor.y + dy });
     const keys = rules.movement(position, destination, run.target && !run.detour ? 0.0065 : 0.010);
     if (!keys.length) {
       hold([]);
@@ -462,12 +476,12 @@
       run.progressAt = 0;
       run.blocks += 1;
       if (run.blocks >= 5) return halt('走位沒有進展。可能被地形擋住，或遊戲未接受方向鍵。');
-      if (run.target && run.blocks <= 2) {
+      if ((run.target || returning) && run.blocks <= 2) {
         const side = run.blocks % 2 === 1 ? 1 : -1;
         const horizontal = Math.abs(destination.x - position.x) > Math.abs(destination.y - position.y);
         const detour = { x: position.x + (horizontal ? 0 : 0.016 * side),
           y: position.y + (horizontal ? 0.016 * side : 0), until: now + 1400 };
-        run.detour = rules.inPickupArea(run.anchor, detour) ? detour : null;
+        run.detour = onMinimap(detour) ? detour : null;
       } else {
         if (run.target) run.ignored.push({ ...run.target, until: now + 5000 });
         run.target = null;
@@ -478,15 +492,15 @@
       return;
     }
     hold(keys);
-    const walking = run.targetMagnet ? '優先走向磁鐵。' : run.target ? '朝中央範圍內的寶箱或裝備移動。'
+    const walking = run.targetMagnet ? '優先走向磁鐵。' : run.target ? '朝寶箱或裝備移動。'
       : run.resumed ? '在接續位置附近小範圍走位。' : '在出生點附近小範圍走位。';
-    report(returning ? '回到中央拾取範圍。' : walking);
+    report(returning ? '回到中央待機範圍。' : walking);
   }
 
   function newPatrol() {
     run.magnetView?.close();
     Object.assign(run, { anchor: null, position: undefined, minimap: null, copy: null, context: null, missingAt: 0, target: null,
-      targetMagnet: false, scene: null, magnetView: null, lastLoot: [], ignored: [], waypoint: 0, pickupAt: 0,
+      targetMagnet: false, scene: null, magnetView: null, magnetSeenAt: -Infinity, lastLoot: [], ignored: [], waypoint: 0, pickupAt: 0,
       progressAt: 0, blocks: 0, clearPosition: null, detour: null, startedWalking: false, walkReadyAt: 0 });
   }
 

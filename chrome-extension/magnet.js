@@ -95,11 +95,11 @@
       const height = video ? video.videoHeight : canvas.height;
       if (!width || !height) return null;
 
-      const w = Math.floor(Math.min(width * 0.76, width * 700 / Math.max(1, canvas.clientWidth)));
-      const h = Math.floor(Math.min(height * 0.75, height * 530 / Math.max(1, canvas.clientHeight)));
+      const w = Math.floor(Math.min(width * 0.96, width * 950 / Math.max(1, canvas.clientWidth)));
+      const h = Math.floor(Math.min(height * 0.94, height * 730 / Math.max(1, canvas.clientHeight)));
       const x = Math.floor((width - w) / 2);
       const y = Math.floor(height * 0.49 - h / 2);
-      const ratio = Math.min(1, 510 / w, 460 / h);
+      const ratio = Math.min(1, 690 / w, 600 / h);
       const sampleWidth = Math.floor(w * ratio);
       const sampleHeight = Math.floor(h * ratio);
       if (sampleWidth < 24 || sampleHeight < 24) return null;

@@ -28,9 +28,12 @@
     暗影神偷: [...profile.skills, profile.fallback, '落葉斬', '楓幣炸彈', '致命暗殺', '煙幕彈', '隱身術', '飛刀斬'],
     拳霸: ['魔龍降臨'], 槍神: ['瞬‧迅雷', '海盜魚雷'],
   });
-  const skillNames = values => [...new Set((Array.isArray(values) ? values : [])
-    .filter(value => typeof value === 'string').map(clean).filter(Boolean))];
-  const skillName = value => typeof value === 'string' ? clean(value) : '';
+  function skillName(value) {
+    if (typeof value !== 'string') return '';
+    const name = clean(value).replace(/\s*Lv\.?\s*\d+(?:\s*\/\s*\d+)?(?:\s*\(滿級\))?$/iu, '').trim();
+    return name === '舜步連擊' ? '瞬步連擊' : name;
+  }
+  const skillNames = values => [...new Set((Array.isArray(values) ? values : []).map(skillName).filter(Boolean))];
   const compact = text => clean(text).replace(/\s/gu, '').replaceAll('台', '臺');
   const removalAliases = new Map([['楓葉斬', '落葉斬'], ['楓葉炸彈', '楓幣炸彈']]);
   const removalName = name => {
@@ -116,7 +119,7 @@
   }
 
   function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile) {
-    const choice = cards.map(card => ({ ...card, name: clean(card.name) }));
+    const choice = cards.map(card => ({ ...card, name: skillName(card.name) }));
     if (opening && plan.opening) return choice.find(card => card.name === plan.opening) ?? null;
 
     if (!itemsOnly && !chest) {
@@ -176,15 +179,15 @@
     if (!itemsOnly && remainingRemovals === 0 && remainingRerolls === 0) {
       const alternate = opening ? chooseCard(cards, false, false, false, plan) : null;
       if (alternate) return { type: 'take', card: alternate };
-      const fallback = plan.fallback && cards.find(candidate => clean(candidate.name) === plan.fallback);
+      const fallback = plan.fallback && cards.find(candidate => skillName(candidate.name) === plan.fallback);
       if (fallback) return { type: 'take', card: fallback };
     }
     return { type: 'pause' };
   }
 
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  const pickupRadius = 0.058;
-  const inPickupArea = (center, point, tolerance = 0) => distance(center, point) <= pickupRadius + tolerance;
+  const patrolRadius = 0.058;
+  const inPatrolArea = (center, point, tolerance = 0) => distance(center, point) <= patrolRadius + tolerance;
 
   function pixelGroup(r, g, b, a) {
     if (a < 125) return 0;
@@ -268,7 +271,7 @@
   }
 
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillNames, skillPlan, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, chooseCard, chooseRemoval, cardAction, analyzeMinimap, movement, distance, inPickupArea });
+    dropBonus, quality, chooseCard, chooseRemoval, cardAction, analyzeMinimap, movement, distance, inPatrolArea });
   if (typeof module === 'object') module.exports = api;
   else globalThis.TuohuangRules = api;
 })();

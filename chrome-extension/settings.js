@@ -40,8 +40,14 @@
       }
     }
 
-    function setOptions(select, names, value, emptyLabel) {
-      select.replaceChildren(new Option(emptyLabel, ''), ...names.map(name => new Option(name, name)));
+    function setOptions(select, names, value, emptyLabel, unavailable = () => '') {
+      const options = names.map(name => {
+        const reason = unavailable(name);
+        const option = new Option(reason ? `${name}（${reason}）` : name, name);
+        option.disabled = Boolean(reason);
+        return option;
+      });
+      select.replaceChildren(new Option(emptyLabel, ''), ...options);
       select.value = value;
     }
 
@@ -56,16 +62,21 @@
       const removing = list.key === 'removeSkills';
       const candidates = removing ? skillNames(names.map(removalName)) : names;
       const excluded = removing ? retainedSkills(plan).map(removalName) : [plan.fallback];
-      const unused = candidates.filter(name => !excluded.includes(name) && !selected.includes(name));
+      const unavailable = name => {
+        if (selected.includes(name)) return '已在此清單';
+        if (excluded.includes(name)) return removing ? '已設為保留' : '已設為備選';
+        return '';
+      };
       list.summary.textContent = `${list.name}（${selected.length}）`;
-      setOptions(list.add, unused, '', unused.length ? '選擇要加入的技能' : '目前無可加入的技能');
-      list.add.disabled = !unused.length;
+      setOptions(list.add, candidates, '', candidates.some(name => !unavailable(name))
+        ? '選擇要加入的技能' : '目前無可加入的技能', unavailable);
+      list.add.disabled = !candidates.length;
       list.rows.replaceChildren(...selected.map((name, index) => {
         const row = document.createElement('div');
         row.className = 'skill-row';
         const choice = document.createElement('select');
         choice.setAttribute('aria-label', `${list.name}第 ${index + 1} 順位`);
-        setOptions(choice, candidates.filter(skill => skill === name || unused.includes(skill)), name, '移除這個順位');
+        setOptions(choice, candidates, name, '移除這個順位', skill => skill === name ? '' : unavailable(skill));
         function update(next, focusIndex) {
           savePlan({ [list.key]: next });
           const target = list.rows.children[focusIndex]?.querySelector('select') ?? list.add;
@@ -169,7 +180,7 @@
       const seen = (load() ?? preferences).seen ?? {};
       const previous = Array.isArray(seen[jobName]) ? seen[jobName] : [];
       const combined = skillNames([...previous, ...names]);
-      if (combined.length === previous.length) return;
+      if (combined.length === previous.length && combined.every((name, index) => name === previous[index])) return;
       save({ seen: { ...seen, [jobName]: combined } });
       if (job.value === jobName) showSkills();
     }

@@ -6,6 +6,7 @@
   const fixtureOptions = new URLSearchParams(location.search);
   const fixtureJob = fixtureOptions.get('job') || '暗影神偷';
   const missingOpening = fixtureOptions.get('opening-missing');
+  const distantLoot = fixtureOptions.has('distant-loot');
   const { maps, difficulties } = globalThis.TuohuangRules;
   let difficulty = '普通';
   let map = maps[0];
@@ -18,6 +19,7 @@
   let openingQuietAt;
   let spawned;
   let movedBeforeDrops;
+  let crossedPatrol;
   let battle;
   let campWalkAt = 0;
   let pockets = ['0', '1', '2', '3', '4'];
@@ -166,6 +168,7 @@
     openingQuietAt = 0;
     spawned = false;
     movedBeforeDrops = false;
+    crossedPatrol = false;
     keys.clear();
     if (fixtureJob === '英雄') {
       cards('選一個起手技能', [['迴旋斬'], ['究極突刺']], () => {
@@ -290,7 +293,6 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (chest) dot(ctx, chest, '#ffd04b', true);
     if (gear) dot(ctx, gear, '#55ffaa', true);
-    dot(ctx, { x: 0.50, y: 0.43 }, '#55a4ff', true);
     dot(ctx, position, '#fff', false);
     drawScene(battle.querySelector('#gl'));
   }
@@ -335,9 +337,9 @@
     if (!battle?.isConnected || modal.childElementCount) return;
     if (!spawned && openingQuietAt && performance.now() - openingQuietAt >= 1400) {
       spawned = true;
-      chest = { x: 0.551, y: 0.5 };
-      gear = { x: 0.50, y: 0.542 };
-      magnet = { x: 0.534, y: 0.518 };
+      chest = distantLoot ? { x: 0.705, y: 0.51 } : { x: 0.551, y: 0.5 };
+      gear = distantLoot ? { x: 0.64, y: 0.65 } : { x: 0.50, y: 0.542 };
+      magnet = distantLoot ? { x: 0.553, y: 0.554 } : { x: 0.534, y: 0.518 };
       record('首次掉落');
     }
     position.x += 0.0021 * (Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft')));
@@ -346,7 +348,11 @@
       movedBeforeDrops = true;
       record('開場無掉落時走動');
     }
-    if (Math.hypot(position.x - 0.5, position.y - 0.5) > 0.066) record('超出中央拾取範圍');
+    const centerDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
+    if (!crossedPatrol && centerDistance > 0.067) {
+      crossedPatrol = true;
+      record('超出中央待機範圍');
+    }
     const status = document.getElementById('tuohuang-farm-controls')?.shadowRoot?.querySelector('[role=status]')?.textContent;
     if (status?.includes('優先走向磁鐵') && !sawMagnet) {
       sawMagnet = true;
@@ -370,7 +376,10 @@
       gear = null;
       record('走到裝備');
     }
-    if (spawned && !chest && !gear && !magnet && !modal.childElementCount) end();
+    if (spawned && !chest && !gear && !magnet && !modal.childElementCount && (!distantLoot || centerDistance < 0.064)) {
+      if (distantLoot) record('拾取後回到中央');
+      end();
+    }
     draw();
   }, 24);
   camp();
