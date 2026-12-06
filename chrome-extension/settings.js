@@ -4,6 +4,7 @@
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
     removalName, retainedSkills } = globalThis.TuohuangRules;
   const storageKey = 'tuohuang-farm-settings';
+  const rebootMap = '冒險者修練場3';
 
   function load() {
     try {
@@ -16,6 +17,7 @@
   function mount(panel, report) {
     const field = id => panel.getElementById(id);
     const fields = field('settings-fields');
+    const mode = field('farm-mode');
     const job = field('farm-job');
     const map = field('farm-map');
     const difficulty = field('farm-difficulty');
@@ -30,6 +32,7 @@
     const initial = load() ?? {};
     let preferences = initial;
     let plan;
+    let normalMap = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
 
     function save(changes) {
       preferences = { ...(load() ?? preferences), ...changes };
@@ -125,18 +128,28 @@
     }
 
     function saveRunOptions() {
-      save({ job: job.value, map: map.value, difficulty: clean(difficulty.value) });
-      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}`;
+      const reboot = mode.value === 'reboot';
+      if (!reboot) normalMap = map.value;
+      save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value });
+      const modeLabel = reboot ? ' · 刷 R 戒' : '';
+      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${modeLabel}`;
+    }
+
+    function showRunMap() {
+      const reboot = mode.value === 'reboot';
+      map.value = reboot ? rebootMap : normalMap;
+      map.disabled = reboot;
+      saveRunOptions();
     }
 
     job.replaceChildren(...jobs.map(name => new Option(name, name)));
     map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
     job.value = jobs.includes(initial.job) ? initial.job : profile.job;
-    map.value = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
+    mode.value = initial.mode === 'reboot' ? 'reboot' : 'normal';
     const savedDifficulty = typeof initial.difficulty === 'string' ? clean(initial.difficulty) : profile.difficulty;
     setOptions(difficulty, skillNames([...difficulties, savedDifficulty]), savedDifficulty, '使用遊戲目前難度');
     showPlan();
-    saveRunOptions();
+    showRunMap();
 
     job.addEventListener('change', () => {
       preferences = load() ?? preferences;
@@ -146,6 +159,7 @@
     });
     map.addEventListener('change', saveRunOptions);
     difficulty.addEventListener('change', saveRunOptions);
+    mode.addEventListener('change', showRunMap);
     opening.addEventListener('change', () => savePlan({ opening: opening.value }));
     fallback.addEventListener('change', () => savePlan({ fallback: fallback.value }));
     for (const { add, key } of lists) add.addEventListener('change', () => {
@@ -188,8 +202,9 @@
     return {
       getConfig() {
         saveRunOptions();
-        return { job: job.value, map: maps.find(stage => stage.name === map.value),
-          difficulty: clean(difficulty.value), plan };
+        const reboot = mode.value === 'reboot';
+        return { job: job.value, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
+          difficulty: clean(difficulty.value), reboot, plan };
       },
       lock(locked) { fields.disabled = locked; },
       remember,

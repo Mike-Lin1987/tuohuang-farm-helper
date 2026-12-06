@@ -6,10 +6,13 @@
   const fixtureOptions = new URLSearchParams(location.search);
   const fixtureJob = fixtureOptions.get('job') || '暗影神偷';
   const missingOpening = fixtureOptions.get('opening-missing');
-  const distantLoot = fixtureOptions.has('distant-loot');
+  const checkPickupRange = fixtureOptions.has('pickup-range');
+  const rebootCase = fixtureOptions.get('reboot');
+  const distantLoot = checkPickupRange || fixtureOptions.has('distant-loot');
+  const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
   let difficulty = '普通';
-  let map = maps[0];
+  let map = maps.find(stage => stage.name === fixtureOptions.get('start-map')) ?? maps[0];
   let round = 0;
   let position;
   let chest;
@@ -20,9 +23,21 @@
   let spawned;
   let movedBeforeDrops;
   let crossedPatrol;
+  let exceededPickupRange;
   let battle;
   let campWalkAt = 0;
-  let pockets = ['0', '1', '2', '3', '4'];
+  let pockets = [];
+  let nextSlot = 0;
+  function addItem(tier, name = `測試裝備 ${nextSlot}`, locked = false) {
+    pockets.push({ index: String(nextSlot++), tier, name, locked });
+  }
+  for (const tier of ['0', '1', '2', '3', '4']) addItem(tier);
+  if (rebootCase && rebootCase !== 'empty') {
+    addItem('3', 'Reboot海賊之戒', true);
+    addItem('0', 'Reboot戰士之戒');
+    addItem('1', 'Reboot披風');
+    addItem('0', '已收藏的綠裝', true);
+  }
   const keys = new Set();
   const rewardPool = [
     [['護身符', '', '攻擊力加成 +10%'], ['掉寶護符', '', '裝備掉寶率 +8%'], ['汽水', '', '冷卻時間 −6%（整局有效）']],
@@ -44,7 +59,77 @@
     windows.replaceChildren();
     modal.replaceChildren();
     campWalkAt = 0;
-    hud.replaceChildren(node('span', fixtureJob), button('出發拓荒', () => chooseMap()), button('天賦', showTalent));
+    hud.replaceChildren(node('span', fixtureJob), button('出發拓荒', () => chooseMap()), button('天賦', showTalent), button('角色', showCharacter));
+  }
+
+  function showCharacter() {
+    record('檢查角色背包');
+    const panel = node('div', '', 'u2-root u2-scr-char');
+    panel.setAttribute('aria-label', '角色');
+    panel.setAttribute('role', 'dialog');
+    let page = 'stats';
+    let sub = 'consumable';
+    let all = false;
+    let selected;
+    function drawCharacter() {
+      const header = node('header', '', 'u2-top');
+      const close = button('返回', () => panel.remove());
+      close.setAttribute('data-act', 'close');
+      close.setAttribute('aria-label', '返回');
+      const tabs = node('div', '', 'u2c-tabs');
+      tabs.append(button('背包', () => { page = 'bag'; drawCharacter(); }));
+      header.append(close, tabs);
+      panel.replaceChildren(header);
+      if (page !== 'bag') return;
+      const tabsGear = node('div', '', 'u2c-sub');
+      const gearTab = button('裝備', () => { sub = 'equip'; drawCharacter(); }, sub === 'equip' ? 'on' : '');
+      gearTab.setAttribute('data-sub', 'equip');
+      tabsGear.append(gearTab);
+      panel.append(tabsGear);
+      if (sub !== 'equip') return;
+      const filter = button('全部', () => { all = true; drawCharacter(); });
+      const grid = node('div', '', 'u2c-bag');
+      grid.setAttribute('data-keep', 'bag');
+      const items = new Map(pockets.map(item => [item.index, item]));
+      for (let index = 0; index < (all ? 240 : 1); index += 1) {
+        const item = items.get(String(index));
+        const classes = ['u2c-cell'];
+        if (item) classes.push('u2-tier', `u2-t${item.tier}`);
+        if (item === selected && item) classes.push('sel');
+        const slot = button('', () => { selected = item; drawCharacter(); }, classes.join(' '));
+        slot.setAttribute('data-index', String(index));
+        if (item) slot.setAttribute('aria-label', item.name);
+        if (item?.locked) {
+          const lockIcon = node('span', '', 'lk');
+          lockIcon.title = '已上鎖';
+          slot.append(lockIcon);
+        }
+        grid.append(slot);
+      }
+      panel.append(filter, grid, node('p', `已使用 ${pockets.length} / 240 格`));
+      if (!selected) return;
+      const detail = node('aside', '', 'u2c-detail');
+      const heading = node('div', '', 'u2c-ht');
+      heading.append(node('h2', selected.name));
+      const lock = button(selected.locked ? '解鎖' : '上鎖', () => {
+        if (selected.locked) { record('誤按解鎖'); return; }
+        record(`送出上鎖 ${selected.name}`);
+        if (rebootCase === 'lock-fails') return;
+        const item = selected;
+        setTimeout(() => {
+          item.locked = true;
+          record(`確認上鎖 ${item.name}`);
+          drawCharacter();
+        }, 390);
+      });
+      lock.setAttribute('data-act', 'lock');
+      lock.setAttribute('data-index', selected.index);
+      lock.setAttribute('data-on', selected.locked ? '0' : '1');
+      detail.append(heading, lock);
+      panel.append(detail);
+    }
+    drawCharacter();
+    document.getElementById('app').append(panel);
   }
 
   function showTalent() {
@@ -169,6 +254,7 @@
     spawned = false;
     movedBeforeDrops = false;
     crossedPatrol = false;
+    exceededPickupRange = false;
     keys.clear();
     if (fixtureJob === '英雄') {
       cards('選一個起手技能', [['迴旋斬'], ['究極突刺']], () => {
@@ -209,7 +295,8 @@
 
   function end() {
     record(`完成第 ${round} 場`);
-    pockets.push(...([['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]));
+    for (const tier of [['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]) addItem(tier);
+    if (rebootCase && rebootCase !== 'empty') addItem('1', 'Reboot海賊之戒');
     battle.remove();
     const layer = node('div', '', 'u2-scr-result');
     const result = node('section', '', 'ir2 win');
@@ -265,16 +352,22 @@
       keep.setAttribute('data-act', 'aff');
       keep.setAttribute('aria-checked', String(filters.keep));
       panel.append(keep);
-      const listed = pockets.filter(tier => filters.tiers.has(tier));
-      for (const tier of listed) panel.append(node('button', '10', `u2b-slot u2-tier u2-t${tier}`));
+      const listed = pockets.filter(item => filters.tiers.has(item.tier) &&
+        (!item.locked || (rebootCase === 'unsafe-preview' && item.name === 'Reboot戰士之戒')));
+      for (const item of listed) {
+        const slot = node('button', '10', `u2b-slot u2-tier u2-t${item.tier}`);
+        slot.setAttribute('data-ix', item.index);
+        panel.append(slot);
+      }
       const cancel = button('取消', () => { record('取消空清單'); wrapper.remove(); });
       cancel.setAttribute('data-act', 'no');
       const commit = button(`賣出 ${listed.length} 件`, () => {
         const safe = filters.tiers.size === 2 && filters.tiers.has('0') && filters.tiers.has('1') &&
           filters.job && filters.max && filters.min && !filters.keep && listed.length > 0;
         if (!safe) { record('販售範圍錯誤'); return; }
+        if (listed.some(item => item.locked)) { record('試圖出售已上鎖裝備'); return; }
         record(`一鍵賣出綠藍 ${listed.length} 件`);
-        pockets = pockets.filter(tier => !filters.tiers.has(tier));
+        pockets = pockets.filter(item => !listed.includes(item));
         inventory.textContent = `${pockets.length} / 240 格`;
         wrapper.remove();
       });
@@ -293,6 +386,7 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (chest) dot(ctx, chest, '#ffd04b', true);
     if (gear) dot(ctx, gear, '#55ffaa', true);
+    if (checkPickupRange && spawned) dot(ctx, distantMarker, '#ffd04b', true);
     dot(ctx, position, '#fff', false);
     drawScene(battle.querySelector('#gl'));
   }
@@ -352,6 +446,10 @@
     if (!crossedPatrol && centerDistance > 0.067) {
       crossedPatrol = true;
       record('超出中央待機範圍');
+    }
+    if (checkPickupRange && !exceededPickupRange && centerDistance > 0.23) {
+      exceededPickupRange = true;
+      record('追出拾取範圍');
     }
     const status = document.getElementById('tuohuang-farm-controls')?.shadowRoot?.querySelector('[role=status]')?.textContent;
     if (status?.includes('優先走向磁鐵') && !sawMagnet) {

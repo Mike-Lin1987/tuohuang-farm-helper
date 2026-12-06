@@ -57,6 +57,10 @@
         <details class="config">
           <summary>職業、技能與關卡</summary>
           <fieldset id="settings-fields" aria-label="掛機設定">
+            <label>刷圖模式<select id="farm-mode">
+              <option value="normal">一般刷圖</option>
+              <option value="reboot">刷 Reboot 戒指</option>
+            </select></label>
             <div class="paired">
               <label>掛機職業<select id="farm-job"></select></label>
               <label>關卡<select id="farm-map"></select></label>
@@ -198,10 +202,16 @@
       return { type: 'result', key: 'result', button: correctMap ? one(/^回到獵人營地$/u, officialResult) : null };
     }
 
+    const character = config.reboot ? document.querySelector('.u2-scr-char[aria-label="角色"]') : null;
+    if (visible(character)) {
+      const action = merchant.planRebootInventory(character);
+      return { type: 'ring-bag', key: `ring-bag:${action.type}:${action.index ?? ''}`, action };
+    }
+
     const shop = document.querySelector('.u2-scr-shop[aria-label="摩根 的商店"]');
     const bulk = document.querySelector('.u2-scr-bulk.u2b-eq .u2b-card');
     if (visible(shop) && visible(bulk)) {
-      const action = merchant.planBulk(bulk);
+      const action = merchant.planBulk(bulk, config.reboot ? run?.ringAudit : undefined);
       return { type: 'bulk-sale', key: `bulk:${action.fingerprint ?? 'unknown'}`, action };
     }
     if (visible(shop)) {
@@ -294,7 +304,10 @@
         return { type: 'map', key, difficulty, map, depart, scenarioSelected, rightDifficulty,
           difficultyOpen, targetDifficulty, difficultyOption, difficultyPreviewed, confirmDifficulty };
       }
-      if (camp && !layers.length) return { type: 'camp', key: 'camp', button: camp };
+      if (camp && !layers.length) {
+        return { type: 'camp', key: 'camp', button: camp,
+          character: config.reboot ? one(/^角色(?:\s*\+\d+)?$/u) : null };
+      }
     }
     return { type: 'unknown', key: 'unknown' };
   }
@@ -368,6 +381,8 @@
   }
 
   const onMinimap = ({ x, y }) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+  const pickupRadius = 0.22;
+  const pickupOvershoot = 0.01;
 
   function magnetTarget(position, now) {
     const scene = prepareMagnetView();
@@ -392,20 +407,27 @@
     const position = marks.player;
     run.position = position;
     run.anchor ??= position;
+    const anchorDistance = distance(run.anchor, position);
     const outsidePatrol = !rules.inPatrolArea(run.anchor, position, 0.009);
+    if (!outsidePatrol) run.returnToAnchor = false;
+    else if (anchorDistance > pickupRadius + pickupOvershoot) run.returnToAnchor = true;
+    const canPickUp = point => !run.returnToAnchor && distance(run.anchor, point) <= pickupRadius;
     run.missingAt = 0;
     run.ignored = run.ignored.filter(mark => mark.until > now);
 
     // 要連續兩次看到相近的彩色環才追蹤，避免把單幀怪物或特效當掉落物。
     const candidates = marks.loot.filter(mark =>
+      canPickUp(mark) &&
       run.lastLoot.some(previous => distance(mark, previous) < 0.015) &&
       !run.ignored.some(ignored => distance(mark, ignored) < 0.025));
     run.lastLoot = marks.loot;
     candidates.sort((a, b) => distance(a, position) - distance(b, position));
-    const seenMagnet = magnetTarget(position, now);
+    const magnetPoint = run.returnToAnchor ? null : magnetTarget(position, now);
+    const seenMagnet = magnetPoint && canPickUp(magnetPoint) ? magnetPoint : null;
     if (seenMagnet) run.magnetSeenAt = now;
     // 鏡頭移動時圖示可能短暫漏判，保留剛定位的拾取目的地。
-    const trackedMagnet = run.targetMagnet && now - run.magnetSeenAt <= magnetTrackingGraceMs ? run.target : null;
+    const trackedMagnet = run.targetMagnet && run.target && canPickUp(run.target) &&
+      now - run.magnetSeenAt <= magnetTrackingGraceMs ? run.target : null;
     const priority = seenMagnet ?? trackedMagnet;
     if (!run.startedWalking && !outsidePatrol) {
       const hasDrop = Boolean(priority) || candidates.length > 0;
@@ -481,7 +503,8 @@
         const horizontal = Math.abs(destination.x - position.x) > Math.abs(destination.y - position.y);
         const detour = { x: position.x + (horizontal ? 0 : 0.016 * side),
           y: position.y + (horizontal ? 0.016 * side : 0), until: now + 1400 };
-        run.detour = onMinimap(detour) ? detour : null;
+        const detourLimit = returning ? Math.max(pickupRadius, anchorDistance) : pickupRadius;
+        run.detour = onMinimap(detour) && distance(run.anchor, detour) <= detourLimit ? detour : null;
       } else {
         if (run.target) run.ignored.push({ ...run.target, until: now + 5000 });
         run.target = null;
@@ -501,11 +524,41 @@
     run.magnetView?.close();
     Object.assign(run, { anchor: null, position: undefined, minimap: null, copy: null, context: null, missingAt: 0, target: null,
       targetMagnet: false, scene: null, magnetView: null, magnetSeenAt: -Infinity, lastLoot: [], ignored: [], waypoint: 0, pickupAt: 0,
-      progressAt: 0, blocks: 0, clearPosition: null, detour: null, startedWalking: false, walkReadyAt: 0 });
+      progressAt: 0, blocks: 0, clearPosition: null, detour: null, startedWalking: false, walkReadyAt: 0, returnToAnchor: false });
   }
 
   function handleMerchant(screen, now) {
+    if (screen.type === 'ring-bag') {
+      const { action } = screen;
+      if (run.ringLock) {
+        const item = action.items?.get(run.ringLock.index);
+        if (!item?.locked || item.name !== run.ringLock.name) return halt('無法確認 Reboot 戒指已上鎖，已停止販售。');
+        run.ringLock = null;
+        run.ringsLocked += 1;
+      }
+      if (!enabled(action.button)) return halt('無法核對完整背包或戒指的上鎖按鈕，已停止販售。');
+      switch (action.type) {
+        case 'bag': return click(action.button, screen.key, now, '開啟角色背包。');
+        case 'gear': return click(action.button, screen.key, now, '開啟背包的裝備分頁。');
+        case 'all': return click(action.button, screen.key, now, '查看全部裝備。');
+        case 'select': return click(action.button, screen.key, now, `檢查「${action.name}」。`);
+        case 'lock':
+          run.ringLock = { index: action.index, name: action.name };
+          return click(action.button, screen.key, now, `上鎖「${action.name}」。`);
+        case 'checked': {
+          run.ringAudit = action.items;
+          const count = [...action.items.values()].filter(item => item.ring).length;
+          const message = count ? `已核對 ${count} 枚 Reboot 戒指都已上鎖。` : '背包沒有 Reboot 戒指，準備販售。';
+          return click(action.button, screen.key, now, message);
+        }
+      }
+    }
+
     if (screen.type === 'camp') {
+      if (run.config.reboot && !run.ringAudit) {
+        if (run.ringLock || !screen.character) return halt('無法核對 Reboot 戒指的背包狀態，已停止販售。');
+        return click(screen.character, screen.key, now, '打開角色背包，檢查 Reboot 戒指。');
+      }
       run.travelAt ||= now;
       if (now - run.travelAt < 3100) {
         hold(['ArrowRight']);
@@ -522,6 +575,8 @@
       return report('與摩根武器商人交談。');
     }
 
+    if (run.config.reboot && !run.ringAudit) return halt('Reboot 戒指的上鎖狀態尚未核對，已停止販售。');
+
     if (screen.type === 'merchant') {
       if (run.sale) {
         if (screen.inventory !== run.inventoryBefore - run.sale.count) {
@@ -529,13 +584,15 @@
           return;
         }
         run.sold += run.sale.count;
-        const message = `已完成 ${run.done} 場，累計賣出 ${run.sold} 件綠裝與藍裝。`;
+        const ringMessage = run.config.reboot ? `新上鎖 ${run.ringsLocked} 枚 Reboot 戒指。` : '';
+        const message = `已完成 ${run.done} 場，累計賣出 ${run.sold} 件綠裝與藍裝。${ringMessage}`;
         if (run.done >= run.limit) return halt(message);
         if (!screen.close) return halt(`${message} 請關閉商店再出發。`);
         run.phase = 'camp';
         return click(screen.close, screen.key, now, message);
       }
       if (screen.inventory === null || !screen.button) return halt('摩根商店的背包格數或一鍵賣入口無法辨識。');
+      if (run.ringAudit && run.ringAudit.size !== screen.inventory) return halt('背包件數與販售前核對的件數不符，已停止販售。');
       run.inventoryBefore = screen.inventory;
       return click(screen.button, screen.key, now, '開啟一鍵賣裝備。');
     }
@@ -568,13 +625,14 @@
     run.manualChoiceKey = null;
     const cardAnimation = run.pending?.key.startsWith('cards:') && screen.type === 'cards' && !screen.ready;
     if (run.pending && (run.pending.key === screen.key || cardAnimation)) {
-      if (now > run.pending.expires) halt('按鈕狀態沒有改變，請確認遊戲畫面。');
+      if (now > run.pending.expires) halt(run.ringLock ? '未收到 Reboot 戒指已上鎖的確認，已停止販售。'
+        : '按鈕狀態沒有改變，請確認遊戲畫面。');
       return;
     }
     run.pending = null;
     const inCamp = run.phase === 'camp';
     const selling = run.phase === 'merchant';
-    const expected = selling ? ['camp', 'merchant', 'bulk-sale'].includes(screen.type) : inCamp ? ['camp', 'map'].includes(screen.type)
+    const expected = selling ? ['camp', 'ring-bag', 'merchant', 'bulk-sale'].includes(screen.type) : inCamp ? ['camp', 'map'].includes(screen.type)
       : screen.type === 'cards' || (run.phase === 'battle' && ['battle', 'chest', 'stored-upgrades', 'result'].includes(screen.type));
     if (!expected) {
       hold([]);
@@ -619,7 +677,7 @@
       }
       if (screen.type === 'chest' && run.phase === 'battle') return click(screen.button, screen.key, now, '開啟寶箱。');
       if (screen.type === 'result' && run.phase === 'battle') {
-        if (run.resumed) return halt('這場已結算。');
+        if (run.resumed && !run.config.reboot) return halt('這場已結算。');
         run.magnetView?.close();
         run.done += 1;
         if (!screen.button) return halt(`已完成 ${run.done} 場，需手動返回營地。`);
@@ -628,7 +686,9 @@
         run.interactionAt = 0;
         run.inventoryBefore = null;
         run.sale = null;
-        return click(screen.button, screen.key, now, '返回營地準備售出裝備。');
+        run.ringAudit = null;
+        run.ringLock = null;
+        return click(screen.button, screen.key, now, run.config.reboot ? '返回營地準備檢查 Reboot 戒指。' : '返回營地準備售出裝備。');
       }
     }
   }
@@ -643,7 +703,7 @@
     if (!resumed && !['camp', 'map'].includes(screen.type)) {
       return report(inBattle && screen.type !== 'result' ? '請關閉副本中的選單，再接續本場。' : '請在營地開始或在副本中接續。');
     }
-    run = { config, resumed, phase: resumed ? 'battle' : 'camp', done: 0, sold: 0,
+    run = { config, resumed, phase: resumed ? 'battle' : 'camp', done: 0, sold: 0, ringsLocked: 0,
       limit: resumed ? 1 : Math.max(1, Math.min(20, Math.floor(limit.valueAsNumber || 1))),
       nextAt: 0, pending: null, cardView: null, manualChoiceKey: null, unknownAt: 0 };
     start.disabled = true;

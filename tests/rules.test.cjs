@@ -185,7 +185,7 @@ test('中途接續能從整張小地圖定位，白點不唯一時等待辨識',
   assert.deepEqual(rules.analyzeMinimap(image, player).player, player);
 });
 
-test('一鍵賣要求預覽全部是綠藍，且件數與按鈕一致', () => {
+function bulkPreview(ids, indexes = []) {
   const element = (text, attributes = {}, classes = []) => ({
     innerText: text,
     disabled: false,
@@ -201,12 +201,29 @@ test('一鍵賣要求預覽全部是綠藍，且件數與按鈕一致', () => {
     ['button[data-act="aff"]', element('保留有詞條的裝備', { 'aria-checked': 'false' })],
     ['button[data-act="ok"]', element('賣出 2 件')],
   ]);
-  const preview = ids => ({
+  return {
     querySelector: selector => scopes.get(selector),
     querySelectorAll: selector => selector === 'button[data-tier]' ? filters
-      : ids.map(id => element('', {}, [`u2-t${id}`])),
-  });
-  assert.equal(merchant.planBulk(preview([0, 1])).type, 'sell');
-  assert.equal(merchant.planBulk(preview([0, 2])).type, 'stop');
-  assert.equal(merchant.planBulk(preview([0])).type, 'stop');
+      : ids.map((id, i) => element('', { 'data-ix': indexes[i] }, [`u2-t${id}`])),
+  };
+}
+
+test('一鍵賣要求預覽全部是綠藍，且件數與按鈕一致', () => {
+  assert.equal(merchant.planBulk(bulkPreview([0, 1])).type, 'sell');
+  assert.equal(merchant.planBulk(bulkPreview([0, 2])).type, 'stop');
+  assert.equal(merchant.planBulk(bulkPreview([0])).type, 'stop');
+});
+
+test('刷 Reboot 戒指時，一鍵賣只接受背包已核對的未鎖綠藍裝備', () => {
+  const checked = new Map([
+    ['7', { tier: '0', locked: false, ring: false }],
+    ['8', { tier: '1', locked: false, ring: false }],
+    ['9', { tier: '1', locked: true, ring: false }],
+    ['10', { tier: '1', locked: false, ring: true }],
+  ]);
+  assert.equal(merchant.planBulk(bulkPreview([0, 1], ['7', '8']), checked).type, 'sell');
+  for (const indexes of [['7', '9'], ['7', '10'], ['7', '7'], ['7', '99'], ['7']]) {
+    assert.equal(merchant.planBulk(bulkPreview([0, 1], indexes), checked).type, 'stop');
+  }
+  assert.equal(merchant.planBulk(bulkPreview([1, 1], ['7', '8']), checked).type, 'stop');
 });
