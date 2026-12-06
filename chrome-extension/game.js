@@ -145,6 +145,7 @@
     run = null;
     start.disabled = false;
     stop.disabled = true;
+    limit.disabled = false;
     updateStartControl();
     settings.lock(false);
     report(message);
@@ -163,7 +164,6 @@
     const inBattle = Boolean(battleMinimap()) && !visible(document.querySelector('#app .u2-scr-result .ir2'));
     const text = inBattle ? '接續本場' : '開始';
     if (start.textContent !== text) start.textContent = text;
-    limit.disabled = inBattle;
   }
 
   const label = element => clean(element?.getAttribute('aria-label') || element?.innerText || element?.title || '');
@@ -665,6 +665,7 @@
         }
         if (!screen.scenarioSelected) return click(screen.map, screen.key, now, `選擇關卡「${run.config.map.name}」。`);
         run.phase = 'launch';
+        run.resumed = false;
         newPatrol();
         return click(screen.depart, screen.key, now, `${run.config.map.name}／${run.config.difficulty || '目前難度'}出發。`);
       }
@@ -677,7 +678,7 @@
       }
       if (screen.type === 'chest' && run.phase === 'battle') return click(screen.button, screen.key, now, '開啟寶箱。');
       if (screen.type === 'result' && run.phase === 'battle') {
-        if (run.resumed && !run.config.reboot) return halt('這場已結算。');
+        if (run.resumed && run.limit === 1 && !run.config.reboot) return halt('這場已結算。');
         run.magnetView?.close();
         run.done += 1;
         if (!screen.button) return halt(`已完成 ${run.done} 場，需手動返回營地。`);
@@ -704,7 +705,7 @@
       return report(inBattle && screen.type !== 'result' ? '請關閉副本中的選單，再接續本場。' : '請在營地開始或在副本中接續。');
     }
     run = { config, resumed, phase: resumed ? 'battle' : 'camp', done: 0, sold: 0, ringsLocked: 0,
-      limit: resumed ? 1 : Math.max(1, Math.min(20, Math.floor(limit.valueAsNumber || 1))),
+      limit: Math.max(1, Math.min(20, Math.floor(limit.valueAsNumber || 1))),
       nextAt: 0, pending: null, cardView: null, manualChoiceKey: null, unknownAt: 0 };
     start.disabled = true;
     stop.disabled = false;
@@ -713,7 +714,7 @@
     if (resumed) {
       newPatrol();
       run.position = null;
-      return report(`接續本場，使用「${config.job}」的選卡設定。`);
+      return report('接續本場，計為第 1 場。');
     }
     report('核對地圖及難度。');
   });

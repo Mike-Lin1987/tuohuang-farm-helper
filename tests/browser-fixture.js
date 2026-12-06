@@ -8,6 +8,7 @@
   const missingOpening = fixtureOptions.get('opening-missing');
   const checkPickupRange = fixtureOptions.has('pickup-range');
   const rebootCase = fixtureOptions.get('reboot');
+  const quickRounds = fixtureOptions.has('quick-rounds');
   const distantLoot = checkPickupRange || fixtureOptions.has('distant-loot');
   const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
@@ -256,6 +257,11 @@
     crossedPatrol = false;
     exceededPickupRange = false;
     keys.clear();
+    if (quickRounds) {
+      cards('選一個起手技能', [['迴旋斬']], () => setTimeout(end, 500));
+      draw();
+      return;
+    }
     if (fixtureJob === '英雄') {
       cards('選一個起手技能', [['迴旋斬'], ['究極突刺']], () => {
         cards('本局等級提升！Lv. 2', [['迴旋斬', '紅色強化'], ['反射之盾', '橙色強化', '', 500]],
