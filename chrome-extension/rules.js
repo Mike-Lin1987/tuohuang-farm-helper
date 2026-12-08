@@ -20,6 +20,8 @@
     { name: '巨大的樹木', area: '維多利亞島' },
     { name: '結冰的平原II', area: '冰原雪域' },
     { name: '雲彩露臺＜4＞', area: '玩具城', alias: '雲彩露臺' },
+    { name: '龍之谷', area: '神木村' },
+    { name: '水世界', area: '水世界' },
   ]);
   const skillSuggestions = Object.freeze({
     英雄: ['究極突刺', '反射之盾'], 聖騎士: ['騎士衝擊波'], 黑騎士: ['龍咆哮'],
@@ -40,14 +42,18 @@
     const normalized = skillName(name);
     return removalAliases.get(normalized) ?? normalized;
   };
-  const retainedSkills = plan => [plan.opening, plan.fallback, ...plan.skills, ...plan.premiumSkills].filter(Boolean);
+  const openingSkills = plan => skillNames([plan.opening, plan.secondOpening]);
+  const retainedSkills = plan => [...openingSkills(plan), plan.fallback, ...plan.skills, ...plan.premiumSkills].filter(Boolean);
 
   function skillPlan(job, saved) {
     const defaults = job === profile.job ? profile : {};
     const plan = saved ?? defaults;
     const fallback = skillName(plan.fallback);
+    const opening = skillName(plan.opening);
+    const secondOpening = skillName(plan.secondOpening);
     const normalized = {
-      opening: skillName(plan.opening),
+      opening,
+      secondOpening: secondOpening === opening ? '' : secondOpening,
       skills: skillNames(plan.skills).filter(name => name !== fallback),
       premiumSkills: skillNames(plan.premiumSkills).filter(name => name !== fallback),
       fallback,
@@ -110,28 +116,45 @@
     return best;
   }
 
+  const qualityRanks = new Map([
+    ['green', '綠', '綠色', '綠階'], ['blue', '藍', '藍色', '藍階'], ['purple', '紫', '紫色', '紫階'],
+    ['gold', 'orange', 'amber', '金', '金色', '金階', '橙', '橙色', '橙階', '橘', '橘色', '橘階'],
+    ['red', '紅', '紅色', '紅階'],
+  ].flatMap((names, index) => names.map(name => [name, index + 1])));
+
   function quality(card) {
-    const tag = clean(card.tag ?? '');
-    const tier = clean(card.tier ?? '').toLowerCase();
-    if (/^(紅色|紅階)(強化)?$/u.test(tag) || /^(red|紅|紅色)$/u.test(tier)) return 2;
-    if (/^(橙色|橘色|金色|橙階|金階)(強化)?$/u.test(tag) || /^(orange|gold|amber|橙|金)$/u.test(tier)) return 1;
-    return 0;
+    const tag = clean(card.tag ?? '').replace(/\s*強化$/u, '').toLowerCase();
+    return qualityRanks.get(tag) ?? qualityRanks.get(clean(card.tier ?? '').toLowerCase()) ?? 0;
   }
 
-  function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile) {
+  function isPurpleSkill(card) {
+    return !/道具|物品/u.test(clean(card.tag ?? '')) && quality(card) === qualityRanks.get('purple');
+  }
+
+  function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile,
+    pendingOpeners = opening ? openingSkills(plan) : []) {
     const choice = cards.map(card => ({ ...card, name: skillName(card.name) }));
-    if (opening && plan.opening) return choice.find(card => card.name === plan.opening) ?? null;
 
     if (!itemsOnly && !chest) {
-      const premium = choice.filter(card => plan.premiumSkills.includes(card.name) && quality(card) > 0);
+      if (pendingOpeners.length) {
+        for (const skill of pendingOpeners) {
+          const card = choice.find(candidate => candidate.name === skill);
+          if (card) return card;
+        }
+        return null;
+      }
+      const premium = choice.filter(card => plan.premiumSkills.includes(card.name) && quality(card) >= qualityRanks.get('gold'));
       premium.sort((a, b) => quality(b) - quality(a) ||
         plan.premiumSkills.indexOf(a.name) - plan.premiumSkills.indexOf(b.name));
       if (premium.length) return premium[0];
 
+      const purple = choice.filter(card => card.name !== plan.fallback && isPurpleSkill(card));
+      const eligible = purple.length ? purple : choice;
       for (const skill of plan.skills) {
-        const card = choice.find(candidate => candidate.name === skill);
+        const card = eligible.find(candidate => candidate.name === skill);
         if (card) return card;
       }
+      if (purple.length) return purple[0];
     }
     if (opening) return null;
 
@@ -153,7 +176,7 @@
 
   function chooseRemoval(cards, plan = profile) {
     const keptSkills = new Set(retainedSkills(plan).map(removalName));
-    const unwanted = cards.filter(card => !keptSkills.has(removalName(card.name)) && dropBonus(card.text ?? '') === 0);
+    const unwanted = cards.filter(card => !keptSkills.has(removalName(card.name)) && !isPurpleSkill(card) && dropBonus(card.text ?? '') === 0);
     for (const name of plan.removeSkills) {
       const candidate = unwanted.find(card => removalName(card.name) === name);
       if (candidate) return candidate;
@@ -161,9 +184,18 @@
     return unwanted[0] ?? null;
   }
 
-  function cardAction(cards, { opening, itemsOnly, chest, canSkip, removing,
-    canRemove, canReroll, remainingRemovals, remainingRerolls, plan = profile }) {
-    const card = chooseCard(cards, opening, itemsOnly, chest, plan);
+  function cardAction(cards, { opening, itemsOnly, chest, skillChest, canSkip, removing,
+    canRemove, canReroll, remainingRemovals, remainingRerolls, plan = profile, pendingOpeners, pendingTalents = [] }) {
+    if (skillChest) {
+      const ranked = cards.map(card => ({ card, rank: quality(card) }));
+      if (!ranked.length || ranked.some(entry => !entry.rank)) return { type: 'pause', awaitingQuality: true };
+      ranked.sort((a, b) => b.rank - a.rank);
+      return { type: 'take', card: ranked[0].card };
+    }
+    const pendingTalent = !opening && !itemsOnly && !chest && !pendingOpeners?.length
+      ? pendingTalents.map(name => cards.find(candidate => candidate.talent && skillName(candidate.name) === name)).find(Boolean)
+      : null;
+    const card = pendingTalent ?? chooseCard(cards, opening, itemsOnly, chest, plan, pendingOpeners);
     if (chest) return card ? { type: 'take', card } : { type: canSkip ? 'skip-chest' : 'pause' };
     if (!card && !retainedSkills(plan).length && !plan.removeSkills.length) {
       return { type: 'pause' };
@@ -176,6 +208,7 @@
     if (card) return { type: 'take', card };
     if (remainingRemovals > 0 && canRemove && chooseRemoval(cards, plan)) return { type: 'open-removal' };
     if (remainingRemovals === 0 && remainingRerolls > 0 && canReroll) return { type: 'reroll' };
+    if (!itemsOnly && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
     if (!itemsOnly && remainingRemovals === 0 && remainingRerolls === 0) {
       const alternate = opening ? chooseCard(cards, false, false, false, plan) : null;
       if (alternate) return { type: 'take', card: alternate };
@@ -188,6 +221,18 @@
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const patrolRadius = 0.058;
   const inPatrolArea = (center, point, tolerance = 0) => distance(center, point) <= patrolRadius + tolerance;
+
+  function healthPercent(label, fillTransform) {
+    const health = label?.match(/\[?\s*([\d,]+)\s*\/\s*([\d,]+)(?:\s*\+\s*[\d,]+)?\s*\]?$/);
+    if (health) {
+      const current = Number(health[1].replaceAll(',', ''));
+      const maximum = Number(health[2].replaceAll(',', ''));
+      if (maximum > 0 && current <= maximum) return 100 * current / maximum;
+    }
+    const fill = fillTransform?.match(/^translateX\((-?\d+(?:\.\d+)?)%\)$/);
+    const offset = fill ? Number(fill[1]) : NaN;
+    return offset >= -100 && offset <= 0 ? 100 + offset : null;
+  }
 
   function pixelGroup(r, g, b, a) {
     if (a < 125) return 0;
@@ -203,7 +248,71 @@
     return 0;
   }
 
-  function analyzeMinimap({ width, height, data }, previous = { x: 0.5, y: 0.5 }) {
+  const ringAngles = Array.from({ length: 12 }, (_, index) => {
+    const angle = index * Math.PI / 6;
+    return [Math.cos(angle), Math.sin(angle)];
+  });
+
+  function findDragonNest({ width, height, data }, pixelRatio) {
+    const orange = new Uint8Array(width * height);
+    const candidate = new Uint8Array(width * height);
+    const centers = [];
+    const offset = Math.round(6.6 * pixelRatio);
+    const margin = Math.ceil(7.6 * pixelRatio);
+    const seeds = [[offset, 0], [-offset, 0], [0, offset], [0, -offset]];
+    for (let i = 0; i < orange.length; i += 1) {
+      const at = 4 * i;
+      const r = data[at];
+      const g = data[at + 1];
+      const b = data[at + 2];
+      if (data[at + 3] < 155 || r < 195 || b > 85) continue;
+      const hue = (g - b) / (r - b);
+      if (hue < 0.56 || hue > 0.67) continue;
+      orange[i] = 1;
+      const col = i % width;
+      const row = Math.floor(i / width);
+      for (const [dx, dy] of seeds) {
+        const x = col + dx;
+        const y = row + dy;
+        if (x >= margin && x <= width - margin && y >= margin && y <= height - margin) {
+          candidate[y * width + x] = 1;
+        }
+      }
+    }
+    // 實線的抗鋸齒像素會混色。以各方向取樣內圈，跳過透明度較低的脈動外圈。
+    const radii = [6.6, 6.0, 7.2, 5.7, 7.5];
+    for (let y = margin; y <= height - margin; y += 1) {
+      for (let x = margin; x <= width - margin; x += 1) {
+        if (!candidate[y * width + x]) continue;
+        const dark = (dx, dy) => {
+          const at = 4 * (Math.floor(y + dy * pixelRatio) * width + Math.floor(x + dx * pixelRatio));
+          return data[at + 3] >= 155 && data[at] < 100 && data[at + 1] < 100 && data[at + 2] < 100;
+        };
+        if (dark(-4, 0) + dark(4, 0) + dark(0, -4) + dark(0, 4) < 2) continue;
+        let matches = 0;
+        let fit = 0;
+        for (const [dx, dy] of ringAngles) {
+          for (const radius of radii) {
+            const col = Math.floor(x + dx * radius * pixelRatio);
+            const row = Math.floor(y + dy * radius * pixelRatio);
+            if (col >= 0 && col < width && row >= 0 && row < height && orange[row * width + col]) {
+              matches += 1;
+              fit += 1 - Math.abs(radius - 6.6) / 2;
+              break;
+            }
+          }
+        }
+        if (matches >= 10) centers.push({ x: x / width, y: y / height, fit });
+      }
+    }
+    centers.sort((a, b) => b.fit - a.fit);
+    const best = centers[0];
+    if (!best || centers.some(point => distance(point, best) > 4 * pixelRatio / Math.min(width, height))) return null;
+    return { x: best.x, y: best.y };
+  }
+
+  function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true) {
+    const { width, height, data } = image;
     const groups = new Uint8Array(width * height);
     const stack = new Int32Array(width * height);
     const scale = Math.min(width, height) / 132;
@@ -255,10 +364,12 @@
         loot.push(point);
       }
     }
-    if (previous === null) return { player: players.length === 1 ? players[0] : null, loot };
+    const egg = inspectNest ? findDragonNest(image, pixelRatio) : null;
+    const drops = egg ? loot.filter(mark => distance(egg, mark) > 4 * pixelRatio / Math.min(width, height)) : loot;
+    if (previous === null) return { player: players.length === 1 ? players[0] : null, loot: drops, egg };
     players.sort((a, b) => distance(a, previous) - distance(b, previous));
     const player = players[0];
-    return { player: player && distance(player, previous) <= 0.18 ? player : null, loot };
+    return { player: player && distance(player, previous) <= 0.18 ? player : null, loot: drops, egg };
   }
 
   function movement(from, to, tolerance = 0.009) {
@@ -270,8 +381,86 @@
     return keys;
   }
 
-  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillNames, skillPlan, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, chooseCard, chooseRemoval, cardAction, analyzeMinimap, movement, distance, inPatrolArea });
+  function nestMovement(from, to) {
+    return distance(from, to) <= 0.0065 ? [] : movement(from, to, 0.0045);
+  }
+
+  const compass = [
+    [-1, 0], [1, 0], [0, -1], [0, 1],
+    [-1, -1], [-1, 1], [1, -1], [1, 1],
+  ].map(([x, y]) => {
+    const norm = Math.hypot(x, y);
+    return { x: x / norm, y: y / norm, keys: movement({ x: 0, y: 0 }, { x, y }) };
+  });
+
+  function avoidWarning(unsafe, allowed, requested, previous = [], blocked = '', lookahead = 48) {
+    const direction = keys => compass.find(point => point.keys.length === keys.length &&
+      point.keys.every(key => keys.includes(key)));
+    const forward = direction(requested);
+    const active = direction(previous);
+    const crosses = (point, length) => {
+      for (let step = 6; step <= length; step += 6) if (unsafe(point.x * step, point.y * step)) return true;
+      return false;
+    };
+    const inside = unsafe(0, 0);
+    if (!inside && (!forward || !crosses(forward, lookahead))) return null;
+
+    let best = [];
+    let bestScore = Infinity;
+    for (const point of compass) {
+      if (point.keys.join(' ') === blocked || !allowed(point.x * lookahead, point.y * lookahead)) continue;
+      let exit = 0;
+      if (inside) {
+        // 取樣受可視邊界限制，1200px 涵蓋完整擷取區的最長斜線。
+        for (let step = 12; step <= 1200; step += 6) {
+          const x = point.x * step;
+          const y = point.y * step;
+          const nextX = point.x * (step + 12);
+          const nextY = point.y * (step + 12);
+          if (!allowed(x, y) || !allowed(nextX, nextY)) break;
+          if (unsafe(x, y) === false && unsafe(nextX, nextY) === false) {
+            exit = step;
+            break;
+          }
+        }
+        if (!exit) continue;
+      } else if (crosses(point, lookahead)) continue;
+      const forwardFit = forward ? point.x * forward.x + point.y * forward.y : 0;
+      const turn = active ? 1 - (point.x * active.x + point.y * active.y) : 0;
+      const score = exit + 14 * turn - 10 * forwardFit;
+      if (score < bestScore) {
+        best = point.keys;
+        bestScore = score;
+      }
+    }
+    return best;
+  }
+
+  function watchNestWarning(previous, frame, unsafe, visible, x, y) {
+    if (!unsafe) return previous;
+    const length = Math.hypot(x, y);
+    if ((visible(x, y) && unsafe(x, y)) || (length <= 48 && unsafe(0, 0))) {
+      return { frame, clearFrames: 0 };
+    }
+    if (!previous || previous.frame === frame) return previous;
+    if (!visible(0, 0)) return { frame, clearFrames: 0 };
+
+    // 巢在擷取範圍外時，只確認目前可見的回程，接近途中會繼續檢查。
+    const steps = Math.max(1, Math.ceil(length / 8));
+    let clearDistance = 0;
+    for (let step = 0; step <= steps; step += 1) {
+      const dx = x * step / steps;
+      const dy = y * step / steps;
+      if (!visible(dx, dy)) break;
+      if (unsafe(dx, dy)) return { frame, clearFrames: 0 };
+      clearDistance = length * step / steps;
+    }
+    const clearFrames = clearDistance >= Math.min(length, 48) ? previous.clearFrames + 1 : 0;
+    return clearFrames >= 3 ? null : { frame, clearFrames };
+  }
+
+  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
+    dropBonus, quality, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, movement, nestMovement, avoidWarning, watchNestWarning, distance, inPatrolArea });
   if (typeof module === 'object') module.exports = api;
   else globalThis.TuohuangRules = api;
 })();
