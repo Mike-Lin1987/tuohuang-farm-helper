@@ -28,7 +28,7 @@ test('兩個起手欄位會先找尚未取得的技能，並保留原本的選�
   const candidates = [high, card('致命暗殺'), card('楓幣炸彈')];
   const both = state({ plan, opening: true, pendingOpeners: rules.openingSkills(plan) });
   assert.equal(rules.cardAction(candidates, both).card.name, '楓幣炸彈');
-  assert.equal(rules.cardAction(candidates.slice(0, 2), both).card.name, '致命暗殺');
+  assert.equal(rules.cardAction(candidates.slice(0, 2), both).type, 'reroll');
   const second = state({ plan, pendingOpeners: ['致命暗殺'] });
   assert.equal(rules.cardAction(candidates, second).card.name, '致命暗殺');
   assert.equal(rules.cardAction([high, card('落葉斬')], second).type, 'open-removal');
@@ -95,7 +95,7 @@ test('不同職業使用各自的起手、紅橙、優先與備選技能', () =>
   const exhausted = state({ job: '英雄', plan, remainingRemovals: 0, remainingRerolls: 0 });
   assert.equal(rules.cardAction([card('保留技能'), card('瞬步連擊')], exhausted).card.name, '保留技能');
   assert.equal(rules.cardAction([card('保留技能')], { ...exhausted, remainingRerolls: 1 }).type, 'reroll');
-  assert.equal(rules.cardAction([card('反射之盾')], state({ opening: true, job: '英雄', plan })).type, 'pause');
+  assert.equal(rules.cardAction([card('反射之盾')], state({ opening: true, job: '英雄', plan })).type, 'reroll');
   assert.equal(rules.cardAction([card('反射之盾')], state({ job: '英雄', plan: rules.skillPlan('英雄') })).type, 'pause');
 });
 
@@ -210,12 +210,56 @@ test('缺指定起手時依職業設定移除，再自動選新出現的牌', ()
   const opening = state({ opening: true, plan });
   assert.equal(rules.cardAction(candidates, opening).type, 'open-removal');
   assert.equal(rules.cardAction(candidates, { ...opening, removing: true }).card?.name, '楓葉炸彈');
-  assert.equal(rules.cardAction([card('迴旋斬'), ...candidates], opening).card?.name, '迴旋斬');
+  assert.equal(rules.cardAction([card('迴旋斬'), ...candidates], opening).type, 'open-removal');
   assert.equal(rules.cardAction(candidates, { ...opening, remainingRemovals: 0 }).type, 'reroll');
   const exhausted = { ...opening, remainingRemovals: 0, remainingRerolls: 0 };
   assert.equal(rules.cardAction([card('快速舞斬'), ...candidates], exhausted).card?.name, '快速舞斬');
   assert.equal(rules.cardAction(candidates, exhausted).card?.name, '瞬步連擊');
   assert.equal(rules.cardAction(candidates, { ...exhausted, remainingRerolls: 1, canReroll: false }).type, 'pause');
+});
+
+test('開場先依移除清單順序刪牌，即使同手出現第一起手技能', () => {
+  const plan = rules.skillPlan('暗影神偷', { ...rules.profile, secondOpening: '致命暗殺', removeSkills: ['楓葉炸彈', '落葉斬'] });
+  const first = card('迴旋斬');
+  const second = card('致命暗殺');
+  const listed = card('楓幣炸彈', '紫色強化');
+  const hand = [first, card('楓葉斬'), listed, second];
+  const start = state({ opening: true, plan, pendingOpeners: rules.openingSkills(plan) });
+  assert.deepEqual(rules.cardAction(hand, start), { type: 'open-removal' });
+  assert.deepEqual(rules.cardAction(hand, { ...start, removing: true, remainingRemovals: NaN }), { type: 'remove-card', card: listed });
+  assert.equal(rules.cardAction(hand, { ...start, remainingRemovals: 0 }).card.name, first.name);
+  assert.equal(rules.cardAction([second, first], start).card.name, first.name);
+  assert.deepEqual(rules.cardAction([second, first], { ...start, removing: true }), { type: 'cancel-removal' });
+  assert.equal(rules.cardAction(hand, { ...start, opening: false }).card.name, first.name);
+});
+
+test('開場缺技能 1 時只移除列名的技能，仍有移除次數也能重抽', () => {
+  const plan = rules.skillPlan('火毒', { opening: '火流星', secondOpening: '火焰之箭', removeSkills: ['毒霧'] });
+  const start = state({ opening: true, plan, remainingRemovals: 2, remainingRerolls: 2 });
+  const hand = [card('火焰之箭'), card('其他技能')];
+  assert.deepEqual(rules.cardAction(hand, start), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([card('其他技能')], start), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([...hand, card('毒霧')], start), { type: 'open-removal' });
+  assert.deepEqual(rules.cardAction(hand, { ...start, removing: true }), { type: 'cancel-removal' });
+  for (const remainingRerolls of [null, NaN, 2]) {
+    assert.equal(rules.cardAction(hand, { ...start, remainingRerolls, canReroll: false }).type, 'pause');
+  }
+});
+
+test('確認重抽為零才改拿起手技能 2，升級繼續找 1，再恢復原順位', () => {
+  const plan = rules.skillPlan('暗影神偷', { ...rules.profile, secondOpening: '致命暗殺' });
+  const first = card('迴旋斬');
+  const second = card('致命暗殺');
+  const normal = card('輪斬流派', '紅色強化');
+  const exhausted = state({ opening: true, plan, pendingOpeners: rules.openingSkills(plan), remainingRerolls: 0, canReroll: false });
+  assert.equal(rules.cardAction([second, normal], exhausted).card.name, second.name);
+  assert.equal(rules.cardAction([second, normal, first], exhausted).card.name, first.name);
+  assert.deepEqual(rules.cardAction([normal], exhausted), { type: 'pause', awaitingOpeners: true });
+  const levelUp = state({ plan, pendingOpeners: [first.name] });
+  assert.equal(rules.cardAction([normal, second, first, card('落葉斬')], levelUp).card.name, first.name);
+  assert.equal(rules.cardAction([normal, second, first], { ...levelUp, pendingOpeners: [] }).card.name, normal.name);
+  const onlySecond = rules.skillPlan('暗影神偷', { ...plan, opening: '' });
+  assert.equal(rules.cardAction([second], state({ opening: true, plan: onlySecond })).card.name, second.name);
 });
 
 test('指定技能與換牌都用不到時才選瞬步連擊', () => {

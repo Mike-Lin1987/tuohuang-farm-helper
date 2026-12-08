@@ -174,14 +174,15 @@
     return null;
   }
 
-  function chooseRemoval(cards, plan = profile) {
+  function chooseRemoval(cards, plan = profile, openingHand = false) {
     const keptSkills = new Set(retainedSkills(plan).map(removalName));
-    const unwanted = cards.filter(card => !keptSkills.has(removalName(card.name)) && !isPurpleSkill(card) && dropBonus(card.text ?? '') === 0);
+    const unwanted = cards.filter(card => !keptSkills.has(removalName(card.name)) &&
+      (openingHand || !isPurpleSkill(card)) && dropBonus(card.text ?? '') === 0);
     for (const name of plan.removeSkills) {
       const candidate = unwanted.find(card => removalName(card.name) === name);
       if (candidate) return candidate;
     }
-    return unwanted[0] ?? null;
+    return openingHand ? null : unwanted[0] ?? null;
   }
 
   function cardAction(cards, { opening, itemsOnly, chest, skillChest, canSkip, removing,
@@ -192,22 +193,22 @@
       ranked.sort((a, b) => b.rank - a.rank);
       return { type: 'take', card: ranked[0].card };
     }
+    const openingHand = opening && !itemsOnly && !chest;
+    const openerChoices = openingHand && remainingRerolls !== 0
+      ? (pendingOpeners ?? openingSkills(plan)).slice(0, 1) : pendingOpeners;
     const pendingTalent = !opening && !itemsOnly && !chest && !pendingOpeners?.length
       ? pendingTalents.map(name => cards.find(candidate => candidate.talent && skillName(candidate.name) === name)).find(Boolean)
       : null;
-    const card = pendingTalent ?? chooseCard(cards, opening, itemsOnly, chest, plan, pendingOpeners);
+    const card = pendingTalent ?? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices);
     if (chest) return card ? { type: 'take', card } : { type: canSkip ? 'skip-chest' : 'pause' };
     if (!card && !retainedSkills(plan).length && !plan.removeSkills.length) {
       return { type: 'pause' };
     }
-    if (removing) {
-      if (card) return { type: 'cancel-removal' };
-      const unwanted = chooseRemoval(cards, plan);
-      return unwanted ? { type: 'remove-card', card: unwanted } : { type: 'cancel-removal' };
-    }
+    const unwanted = openingHand || !card ? chooseRemoval(cards, plan, openingHand) : null;
+    if (removing) return unwanted ? { type: 'remove-card', card: unwanted } : { type: 'cancel-removal' };
+    if (canRemove && remainingRemovals > 0 && unwanted) return { type: 'open-removal' };
     if (card) return { type: 'take', card };
-    if (remainingRemovals > 0 && canRemove && chooseRemoval(cards, plan)) return { type: 'open-removal' };
-    if (remainingRemovals === 0 && remainingRerolls > 0 && canReroll) return { type: 'reroll' };
+    if ((openingHand || remainingRemovals === 0) && canReroll && remainingRerolls > 0) return { type: 'reroll' };
     if (!itemsOnly && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
     if (!itemsOnly && remainingRemovals === 0 && remainingRerolls === 0) {
       const alternate = opening ? chooseCard(cards, false, false, false, plan) : null;

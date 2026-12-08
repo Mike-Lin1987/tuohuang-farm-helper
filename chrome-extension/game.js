@@ -384,14 +384,16 @@
         if (!screen.chest && !screen.itemsOnly && pendingOpeners.includes(action.card.name) && enabled(action.card.button)) run.pendingOpening = action.card.name;
         return click(action.card.button, screen, now, `選擇 ${action.card.name}`, true);
       case 'skip-chest': return click(screen.skip, screen, now, '寶箱沒有符合的道具，繼續刷圖。');
-      case 'open-removal': return click(screen.remove, screen, now, '沒有目標卡，使用移除一張。');
+      case 'open-removal': return click(screen.remove, screen, now,
+        opening ? '開場先移除清單中的技能。' : '沒有目標卡，使用移除一張。');
       case 'remove-card': return click(action.card.button, screen, now, `移除 ${action.card.name}`);
       case 'cancel-removal': return click(screen.remove, screen, now, '取消移除，重新判斷。');
-      case 'reroll': return click(screen.reroll, screen, now, '移除已用完，使用重抽。');
+      case 'reroll': return click(screen.reroll, screen, now,
+        opening && pendingOpeners.length ? `重抽，尋找起手技能「${pendingOpeners[0]}」。` : '使用重抽。');
       default:
         run.manualChoice = { chooser: screen.chooser, key: screen.key, availability: screen.availability };
         if (action.awaitingQuality) return report('技能升級寶箱的強化品質尚未辨識，等待手動選卡。');
-        if (action.awaitingOpeners) return report(`尚未出現起手技能「${pendingOpeners.join('、')}」，等待手動選卡。`);
+        if (action.awaitingOpeners) return report(`等待起手技能「${pendingOpeners.join('、')}」，手動選卡後會繼續。`);
         return report(screen.chest ? '等待手動選擇寶箱道具，選完自動繼續。' : '等待手動選卡，選完自動繼續。');
     }
   }

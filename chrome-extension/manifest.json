@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "拓荒之地刷圖助手",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "description": "依職業配置選卡、關卡及難度，支援走位拾取與結算販售。",
   "permissions": ["activeTab", "scripting"],
   "background": { "service_worker": "background.js" },

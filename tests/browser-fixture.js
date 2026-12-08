@@ -6,6 +6,7 @@
   const fixtureOptions = new URLSearchParams(location.search);
   const fixtureJob = fixtureOptions.get('job') || '暗影神偷';
   const missingOpening = fixtureOptions.get('opening-missing');
+  const openingOrder = fixtureOptions.get('opening-order');
   const checkPickupRange = fixtureOptions.has('pickup-range');
   const rebootCase = fixtureOptions.get('reboot');
   const quickRounds = fixtureOptions.has('quick-rounds');
@@ -214,6 +215,9 @@
         if (reveals.some(animation => animation.playState !== 'finished')) record('牌面尚未完整就選卡');
         record(`${removing ? '移除' : '選擇'} ${name}`);
         if (removing) {
+          if (openingOrder && title === '選一個起手技能') {
+            return cards(title, [['致命暗殺'], ['煙幕彈']], onTake, removals - 1, rerolls);
+          }
           if (missingOpening && title === '選一個起手技能') {
             const next = missingOpening === 'reroll' ? [['瞬步連擊'], ['致命暗殺']] : [['迴旋斬'], ['瞬步連擊']];
             return cards(title, next, onTake, removals - 1, rerolls);
@@ -245,10 +249,20 @@
     remove.disabled = removals === 0;
     const reroll = button(`重抽（剩 ${rerolls}）`, () => {
       record('重抽');
+      if (openingOrder && title === '選一個起手技能') {
+        const next = rerolls === 1 && openingOrder === 'first' ? [['迴旋斬'], ['致命暗殺']] : [['致命暗殺'], ['煙幕彈']];
+        return cards(title, next, onTake, removals, rerolls - 1);
+      }
       cards(title, title === '選一個起手技能' ? [['迴旋斬']] : [['快速舞斬']], onTake, removals, rerolls - 1);
     }, 'ic-btn reroll');
     reroll.disabled = rerolls === 0;
     box.append(node('h3', title, 'ic-title'), row, remove, reroll);
+    const current = openingOrder && title === '選一個起手技能' && modal.querySelector('.ic-win');
+    if (current) {
+      // 遊戲會保留同一個起手選卡視窗，重抽後也可能出現相同牌面。
+      current.replaceChildren(...box.children);
+      return;
+    }
     layer.append(box);
     modal.replaceChildren(layer);
   }
@@ -402,6 +416,13 @@
         potion = pickupWarningTrial ? { x: 0.447, y: 0.5 } : { x: 0.477, y: 0.51 };
         record('血量 71%，地上出現藥水');
       });
+      draw();
+      return;
+    }
+    if (openingOrder) {
+      const levelThree = () => cards('本局等級提升！Lv. 3', [['落葉斬'], ['輪斬流派', '紅色強化']], end, 1, 1);
+      const levelTwo = () => cards('本局等級提升！Lv. 2', [['落葉斬'], ['迴旋斬'], ['致命暗殺']], levelThree, 1, 1);
+      cards('選一個起手技能', [['迴旋斬'], ['致命暗殺'], ['落葉斬', '', '', 450]], levelTwo, 2, 2);
       draw();
       return;
     }
