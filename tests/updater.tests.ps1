@@ -111,7 +111,9 @@ $script:Offline = $false
 $script:Downloads = 0
 $script:Checks = 0
 $script:FakeTask = $null
-$name = (Read-ExtensionDirectory $script:Bundle).Name
+$bundleManifest = Read-ExtensionDirectory $script:Bundle
+$bundleVersion = $bundleManifest.Version.ToString()
+$name = $bundleManifest.Name
 
 try {
     try {
@@ -126,16 +128,22 @@ try {
         Write-Output 'SKIP: Task Scheduler COM connection denied in this environment'
     }
     [void] (Invoke-Updater 'Enable' $root $script:Bundle)
-    Assert-Equal '0.2.20' (Read-ExtensionDirectory $paths.Extension).Version.ToString()
+    Assert-Equal $bundleVersion (Read-ExtensionDirectory $paths.Extension).Version.ToString()
     Assert-Equal 'Ready' $script:FakeTask.State
     Assert-Equal $true ([IO.File]::Exists($paths.Script))
-    Assert-Equal $true ((Invoke-Updater 'Status' $root $script:Bundle) -match 'Ready.*0\.2\.20')
+    Assert-Equal $true ((Invoke-Updater 'Status' $root $script:Bundle) -match ('Ready.*' + [regex]::Escape($bundleVersion)))
     [void] (Invoke-Updater 'Disable' $root $script:Bundle)
     Assert-Equal 'Disabled' $script:FakeTask.State
     Assert-Equal 'Automatic updates disabled.' (Invoke-Updater 'Scheduled' $root $script:Bundle)
     [void] (Invoke-Updater 'Enable' $root $script:Bundle)
     Assert-Equal 'Ready' $script:FakeTask.State
     Write-Output 'PASS: bundled seed and scheduled task enable, status, disable and enable'
+
+    # Start the upgrade scenarios from the same old version in this disposable installation.
+    $installedManifest = Join-Path $paths.Extension 'manifest.json'
+    $previous = Read-JsonFile $installedManifest 64KB
+    $previous.version = '0.2.20'
+    Write-JsonFile $installedManifest $previous
 
     $script:Release = New-FixtureRelease '0.2.17' 'old'
     $zip = Read-ReleasePackage $script:Release.Bytes (Get-FixtureAsset $script:Release) $name

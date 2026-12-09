@@ -34,8 +34,9 @@
       input[type=number] { width: 38px; }
       .config { margin-top: 8px; border-top: 1px solid #576e65; }
       .config summary { padding-left: 0; }
-      fieldset { display: grid; gap: 8px; margin: 0; padding: 2px 3px 6px 0; border: 0;
-        max-height: min(49vh, 410px); overflow: auto; min-width: 0; }
+      .config-scroll { max-height: min(49vh, 410px); overflow: auto; }
+      .config-scroll:has(#update-result:not([hidden])) { overflow-anchor: none; }
+      fieldset { display: grid; gap: 8px; margin: 0; padding: 2px 3px 6px 0; border: 0; min-width: 0; }
       fieldset label { display: grid; gap: 3px; }
       fieldset input, fieldset select { box-sizing: border-box; width: 100%; min-width: 0; }
       fieldset .toggle { display: flex; align-items: center; gap: 7px; }
@@ -58,54 +59,56 @@
           <button type="button" id="start">開始</button>
           <button type="button" id="stop" disabled>停止 F8</button>
         </footer>
-        <div id="farm-update" hidden>
-          <button type="button" id="check-for-update">檢查並下載更新</button>
-          <p id="update-result" aria-live="polite" hidden></p>
-        </div>
         <details class="config">
           <summary>職業、技能與關卡</summary>
-          <fieldset id="settings-fields" aria-label="掛機設定">
-            <label>刷圖模式<select id="farm-mode">
-              <option value="normal">一般刷圖</option>
-              <option value="reboot">刷 Reboot 戒指</option>
-            </select></label>
-            <label class="toggle"><input type="checkbox" id="farm-stationary">原地站樁</label>
-            <label class="toggle"><input type="checkbox" id="farm-unfocused">遊戲畫面可見時，失焦繼續刷圖</label>
-            <div class="paired">
-              <label>掛機職業<select id="farm-job"></select></label>
-              <label>關卡<select id="farm-map"></select></label>
-            </div>
-            <p>先在遊戲切好職業。技能依職業儲存。</p>
-            <label>難度<select id="farm-difficulty"></select></label>
-            <div class="paired">
-              <label>起手優先技能 1<select id="farm-opening"></select></label>
-              <label>起手優先技能 2<select id="farm-opening-second"></select></label>
-            </div>
-            <label>備選技能<select id="farm-fallback"></select></label>
-            <details>
-              <summary id="farm-priority-summary">優先技能</summary>
-              <div id="farm-priority" class="skill-order"></div>
-              <label>加入優先技能<select id="farm-priority-add"></select></label>
-            </details>
-            <details>
-              <summary id="farm-premium-summary">紅橙優先</summary>
-              <div id="farm-premium" class="skill-order"></div>
-              <label>加入紅橙優先技能<select id="farm-premium-add"></select></label>
-            </details>
-            <details>
-              <summary id="farm-removal-summary">自動移除優先</summary>
-              <div id="farm-removal" class="skill-order"></div>
-              <label>加入優先移除技能<select id="farm-removal-add"></select></label>
-            </details>
-            <details>
-              <summary>補充技能清單</summary>
-              <button type="button" id="farm-import-talents">讀取遊戲天賦</button>
-              <div class="skill-add">
-                <label>遊戲內的技能名稱<input id="farm-custom-skill" maxlength="60"></label>
-                <button type="button" id="farm-add-custom">加入清單</button>
+          <div class="config-scroll">
+            <fieldset id="settings-fields" aria-label="掛機設定">
+              <label>刷圖模式<select id="farm-mode">
+                <option value="normal">一般刷圖</option>
+                <option value="reboot">刷 Reboot 戒指</option>
+              </select></label>
+              <label class="toggle"><input type="checkbox" id="farm-stationary">原地站樁</label>
+              <label class="toggle"><input type="checkbox" id="farm-unfocused">遊戲畫面可見時，失焦繼續刷圖</label>
+              <div class="paired">
+                <label>掛機職業<select id="farm-job"></select></label>
+                <label>關卡<select id="farm-map"></select></label>
               </div>
-            </details>
-          </fieldset>
+              <p>先在遊戲切好職業。技能依職業儲存。</p>
+              <label>難度<select id="farm-difficulty"></select></label>
+              <div class="paired">
+                <label>起手優先技能 1<select id="farm-opening"></select></label>
+                <label>起手優先技能 2<select id="farm-opening-second"></select></label>
+              </div>
+              <label>備選技能<select id="farm-fallback"></select></label>
+              <details>
+                <summary id="farm-priority-summary">優先技能</summary>
+                <div id="farm-priority" class="skill-order"></div>
+                <label>加入優先技能<select id="farm-priority-add"></select></label>
+              </details>
+              <details>
+                <summary id="farm-premium-summary">紅橙優先</summary>
+                <div id="farm-premium" class="skill-order"></div>
+                <label>加入紅橙優先技能<select id="farm-premium-add"></select></label>
+              </details>
+              <details>
+                <summary id="farm-removal-summary">自動移除優先</summary>
+                <div id="farm-removal" class="skill-order"></div>
+                <label>加入優先移除技能<select id="farm-removal-add"></select></label>
+              </details>
+              <details>
+                <summary>補充技能清單</summary>
+                <button type="button" id="farm-import-talents">讀取遊戲天賦</button>
+                <div class="skill-add">
+                  <label>遊戲內的技能名稱<input id="farm-custom-skill" maxlength="60"></label>
+                  <button type="button" id="farm-add-custom">加入清單</button>
+                </div>
+              </details>
+            </fieldset>
+            <div id="farm-update" hidden>
+              <button type="button" id="check-for-update">檢查並下載更新</button>
+              <p id="update-result" aria-live="polite" hidden></p>
+            </div>
+          </div>
         </details>
       </section>
     </details>`;
@@ -138,18 +141,28 @@
   const updateResult = panel.getElementById('update-result');
 
   if (runtime?.sendMessage) {
+    const control = panel.querySelector('.control');
+    const config = panel.querySelector('.config');
+    const configScroll = panel.querySelector('.config-scroll');
     panel.getElementById('farm-update').hidden = false;
     updateButton.addEventListener('click', async event => {
       if (!event.isTrusted || updateButton.disabled) return;
       updateButton.disabled = true;
       updateResult.hidden = false;
       updateResult.textContent = '正在查詢 GitHub 的正式版本。';
+      configScroll.scrollTop = configScroll.scrollHeight;
+      const pendingScrollTop = configScroll.scrollTop;
+      let message;
       try {
         const result = await runtime.sendMessage({ type: 'check-for-update' });
-        updateResult.textContent = result?.message || '無法取得更新狀態，請稍後再試。';
+        message = result?.message || '無法取得更新狀態，請稍後再試。';
       } catch {
-        updateResult.textContent = '無法聯絡更新服務，請重新載入擴充功能後再試。';
+        message = '無法聯絡更新服務，請重新載入擴充功能後再試。';
       } finally {
+        const showResult = host.isConnected && !document.hidden && control.open && config.open &&
+          configScroll.scrollTop === pendingScrollTop;
+        updateResult.textContent = message;
+        if (showResult) configScroll.scrollTop = configScroll.scrollHeight;
         updateButton.disabled = false;
       }
     });
