@@ -4,6 +4,7 @@ const rules = require('../chrome-extension/rules.js');
 const merchant = require('../chrome-extension/merchant.js');
 
 const card = (name, tag = '', text = '', tier = '') => ({ name, tag, text, tier });
+const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), level });
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
@@ -119,7 +120,7 @@ test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能�
 test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字', () => {
   assert.equal(rules.jobs.length, 12);
   assert.deepEqual(rules.maps.map(stage => stage.name), [
-    '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界',
+    '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界', '時間神殿',
   ]);
   for (const stage of rules.maps) {
     assert.equal(rules.isMapButton(`${stage.name} ${stage.area} Lv.1～10`, stage), true);
@@ -131,9 +132,20 @@ test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字',
   assert.equal(rules.isMapButton('冒險者修練場30 楓之島', rules.maps[0]), false);
 });
 
-test('龍之谷與水世界只認目前選定的預覽及自己的結算', () => {
+test('龍之谷、水世界與時間神殿只認目前選定的預覽及自己的結算', () => {
   const dragon = rules.maps.find(stage => stage.name === '龍之谷');
   const aqua = rules.maps.find(stage => stage.name === '水世界');
+  const temple = rules.maps.find(stage => stage.name === '時間神殿');
+  assert.deepEqual(temple, { name: '時間神殿', area: '時間神殿' });
+  const templeButton = '時間神殿\n時間神殿\nLv.130～150';
+  const templePreview = '時間神殿 時間神殿 建議 Lv.130～150';
+  assert.equal(rules.isMapButton(templeButton, temple), true);
+  assert.equal(rules.isMapButton(templeButton, aqua), false);
+  assert.equal(rules.isSelectedMap(templeButton, temple), false);
+  assert.equal(rules.isSelectedMap(templePreview, temple), true);
+  assert.equal(rules.isSelectedMap(templePreview, aqua), false);
+  assert.equal(rules.isResultMap('拓荒成功\n時間神殿', temple), true);
+  assert.equal(rules.isResultMap('拓荒成功\n水世界', temple), false);
   assert.ok(dragon && aqua);
   const dragonButton = '龍之谷\n神木村\nLv.85～110';
   const aquaButton = '水世界\n水世界\nLv.110～130';
@@ -176,16 +188,59 @@ test('技能升級寶箱取最高強化品質，依綠、藍、紫、金、紅�
   assert.deepEqual(rules.cardAction([candidates[1], card('輪斬流派')], chest), { type: 'pause', awaitingQuality: true });
 });
 
-test('起手技能的待抽天賦優先於紅色卡，抽到後回原本的順位', () => {
+test('英雄升級先啟用新天賦，普通 Lv.1 新技能與已啟用天賦維持原順位', () => {
+  const plan = rules.skillPlan('英雄', { skills: ['究極突刺', '進階鬥氣'], premiumSkills: ['反射之盾'] });
+  const newSkill = { ...card('究極突刺', '強化・新技能', '技能說明：天賦 啟用 Lv. 1'), level: 'Lv. 1' };
+  const blue = { ...card('進階鬥氣', '藍色強化'), level: 'Lv. 6 → 7' };
+  const red = card('反射之盾', '紅色強化');
+  const purple = card('其他技能', '紫色強化');
+  const activated = { ...talent('戰意喪失'), tag: '已啟用・升級', level: 'Lv. 1 → 2' };
+  const options = state({ plan });
+
+  assert.equal(rules.cardAction([blue, newSkill, talent('戰意喪失')], options).card.name, '戰意喪失');
+  assert.equal(rules.cardAction([red, purple, { ...talent('戰意喪失', '　啟用Ｌｖ．１　'), tag: '　天賦　' }], options).card.name,
+    '戰意喪失');
+  assert.equal(rules.cardAction([talent('戰意喪失')], state({ plan: rules.skillPlan('英雄') })).card.name, '戰意喪失');
+  for (const impostor of [activated, talent('戰意喪失', 'Lv. 1 → 2'), talent('戰意喪失', '啟用 Lv. 10'),
+    talent('戰意喪失', '啟用 Lv. 1 → 2'), { ...newSkill, level: '啟用 Lv.1' },
+    { ...talent('戰意喪失', ''), text: '啟用 Lv. 1' }]) {
+    assert.equal(rules.cardAction([red, impostor], options).card.name, red.name);
+  }
+  assert.equal(rules.cardAction([activated, blue, newSkill], options).card.name, '究極突刺');
+});
+
+test('一般升級先補同手的指定起手，缺席時照常啟用天賦，移除模式先取消', () => {
+  const plan = rules.skillPlan('英雄', { opening: '究極突刺', secondOpening: '反射之盾', removeSkills: ['其他技能'] });
+  const first = card(plan.opening, '強化・新技能');
+  const second = card(plan.secondOpening, '強化・新技能');
+  const activation = talent('戰意喪失', '啟用 Lv.1');
+  const unwanted = card('其他技能');
+  const options = state({ plan, pendingOpeners: rules.openingSkills(plan) });
+
+  assert.equal(rules.cardAction([activation, second, first], options).card.name, first.name);
+  assert.equal(rules.cardAction([activation, second], options).card.name, second.name);
+  assert.equal(rules.cardAction([unwanted, activation], options).card.name, activation.name);
+  assert.deepEqual(rules.cardAction([unwanted, activation], { ...options, removing: true }), { type: 'cancel-removal' });
+  assert.deepEqual(rules.cardAction([unwanted, activation, first], { ...options, removing: true }), { type: 'cancel-removal' });
+  assert.deepEqual(rules.cardAction([unwanted, activation, first], { ...options, opening: true, removing: true }),
+    { type: 'remove-card', card: unwanted });
+  assert.deepEqual(rules.cardAction([activation], state({ plan, itemsOnly: true, chest: true, canSkip: true })),
+    { type: 'skip-chest' });
+});
+
+test('數張新天賦同手依起手待抽、一般清單、牌面順序選取', () => {
   const regular = card('輪斬流派', '紅色強化');
-  const shock = { ...card('震盪爆', '天賦'), talent: true };
-  const strike = { ...card('隱身強襲', '天賦'), talent: true };
+  const shock = talent('震盪爆');
+  const strike = talent('隱身強襲');
   const acquired = card('震盪爆', '已啟用・升級');
   const options = state({ pendingOpeners: [], pendingTalents: [shock.name, strike.name] });
   assert.equal(rules.cardAction([strike, regular, shock], options).card.name, '震盪爆');
   assert.equal(rules.cardAction([acquired, regular, strike], options).card.name, '隱身強襲');
   assert.equal(rules.cardAction([regular], options).card.name, '輪斬流派');
-  assert.equal(rules.cardAction([regular, shock, strike], { ...options, pendingTalents: [] }).card.name, '輪斬流派');
+  assert.equal(rules.cardAction([regular, shock, strike], { ...options, pendingTalents: [] }).card.name, shock.name);
+  const plan = rules.skillPlan('暗影神偷', { ...rules.profile, skills: [strike.name] });
+  assert.equal(rules.cardAction([regular, shock, strike], { ...options, pendingTalents: [], plan }).card.name, strike.name);
+  assert.equal(rules.cardAction([regular, shock, strike], { ...options, plan }).card.name, shock.name);
   assert.equal(rules.cardAction([regular, shock, card('致命暗殺')], { ...options, pendingOpeners: ['致命暗殺'] }).card.name, '致命暗殺');
 });
 
@@ -309,6 +364,84 @@ test('中央待機仍維持小範圍', () => {
   assert.equal(rules.inPatrolArea(center, { x: 0.535, y: 0.54 }), true);
   assert.equal(rules.inPatrolArea(center, { x: 0.54, y: 0.55 }), false);
   assert.equal(rules.inPatrolArea(center, { x: 0.62, y: 0.50 }), false);
+});
+
+test('水世界要求明確的最終血條或被同名東側王阻擋的訊息', () => {
+  const final = '最終 BOSS・海怒斯　Lv.145';
+  const regular = 'BOSS・海怒斯　Lv.135';
+  const blocked = '最終 BOSS：打倒場上的 BOSS 後出現';
+  assert.equal(rules.aquaBossPhase(final), 'final');
+  assert.equal(rules.aquaBossPhase(regular, blocked), 'prerequisite');
+  assert.equal(rules.aquaBossPhase(regular, '最終 BOSS：0:05 後出現'), null);
+  assert.equal(rules.aquaBossPhase('', blocked), null);
+  assert.equal(rules.aquaBossPhase('BOSS・其他首領　Lv.135', blocked), null);
+  assert.equal(rules.aquaBossPhase('最終 BOSS：海怒斯 0:05 後出現'), null);
+});
+
+test('水世界按不同像素比辨認固定首領點，略過分身、普通怪與紅環', () => {
+  for (const ratio of [1, 1.25, 2]) {
+    const width = 132 * ratio;
+    const height = 104 * ratio;
+    const data = new Uint8ClampedArray(width * height * 4);
+    const image = { width, height, data };
+    // 132×104 CSS px 的公開畫面座標，獨立於產品的小地圖投影。
+    const final = [20.8, 86.9];
+    const east = [94.7, 67.0];
+    const player = [64.7, 39.1];
+    const loot = [69.2, 63.4];
+    const disk = ([cx, cy], radius, rgb, inner = 0) => {
+      for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+          const r = Math.hypot((x + 0.5) / ratio - cx, (y + 0.5) / ratio - cy);
+          if (r <= radius && r >= inner) data.set([...rgb, 255], (y * width + x) * 4);
+        }
+      }
+    };
+    const drawBoss = (point, radius = 4) => {
+      disk(point, radius + 0.6, [15, 15, 15]);
+      disk(point, radius - 0.6, [255, 59, 59]);
+    };
+    disk(player, 2.4, [255, 255, 255]);
+    disk(loot, 7, [255, 59, 59], 5.4);
+    disk(final, 4.5, [255, 59, 59], 3.3);
+    for (const [x, y] of [[20, 86], [21, 87], [19, 87], [20, 88]]) disk([x, y], 1.5, [255, 74, 74]);
+    drawBoss([37.8, 85.9]);
+    drawBoss(east, 4.7);
+    const read = phase => rules.analyzeMinimap(image, null, ratio, false, phase);
+    assert.equal(read('final').boss, null);
+    assert.equal(read(null).boss, null);
+    assert.ok(read(null).loot.some(point => Math.hypot(point.x * 132 - loot[0], point.y * 104 - loot[1]) < 1));
+    assert.ok(read('prerequisite').boss);
+    disk(final, 6, [0, 0, 0, 0]);
+    drawBoss(final, 3.2);
+    const result = read('final');
+    assert.ok(result.boss, `DPR ${ratio}`);
+    assert.ok(result.player);
+    assert.ok(Math.abs(result.boss.x * 132 - final[0]) < 0.75);
+    assert.ok(Math.abs(result.boss.y * 104 - final[1]) < 0.75);
+    assert.ok(result.loot.every(point => rules.distance(point, result.boss) > 0.025));
+  }
+});
+
+test('水世界不能從水之都直穿海岸，並可由三個方向通過狹道抵達兩個王位', () => {
+  const directions = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  for (const [x, y, phase] of [[320, 186, 'final'], [520, 234, 'final'], [124, 252, 'final'],
+    [128, 88, 'final'], [505, 84, 'final'], [320, 186, 'prerequisite'], [462, 318, 'final']]) {
+    let position = { x, y };
+    const goal = rules.aquaBossPositions[phase];
+    if (x === 320 && phase === 'final') assert.equal(rules.aquaPassage(position, goal), false);
+    for (let tick = 0; tick < 450 && rules.distance(position, goal) > rules.aquaAttackRadius; tick += 1) {
+      const waypoint = rules.aquaBossWaypoint(position, phase);
+      const keys = rules.aquaBossMovement(position, waypoint);
+      assert.ok(keys.length, `無走位 ${x}, ${y} 到 ${JSON.stringify(position)}`);
+      const [dx, dy] = keys.map(key => directions[key]).reduce(([a, b], [c, d]) => [a + c, b + d], [0, 0]);
+      const step = 2.6 / Math.hypot(dx, dy);
+      const next = { x: position.x + dx * step, y: position.y + dy * step };
+      assert.ok(rules.aquaPassage(position, next, 0));
+      position = next;
+    }
+    assert.ok(rules.distance(position, goal) <= rules.aquaAttackRadius, `未抵達 ${x}, ${y} ${phase}`);
+  }
 });
 
 test('龍蛋巢在多種像素比以內圈定位，不當成掉落，也不誤認黃金飛龍', () => {

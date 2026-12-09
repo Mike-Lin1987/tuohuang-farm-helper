@@ -4,11 +4,14 @@
   const modal = document.getElementById('modal');
   const events = document.getElementById('events');
   const fixtureOptions = new URLSearchParams(location.search);
-  const fixtureJob = fixtureOptions.get('job') || '暗影神偷';
+  const talentActivation = fixtureOptions.get('talent-activation');
+  const fixtureJob = fixtureOptions.get('job') || (talentActivation ? '英雄' : '暗影神偷');
   const missingOpening = fixtureOptions.get('opening-missing');
   const openingOrder = fixtureOptions.get('opening-order');
   const checkPickupRange = fixtureOptions.has('pickup-range');
   const rebootCase = fixtureOptions.get('reboot');
+  const commissionCase = fixtureOptions.get('commission') || 'empty';
+  const commissionResume = fixtureOptions.has('commission-resume');
   const quickRounds = fixtureOptions.has('quick-rounds');
   const repeatedCards = fixtureOptions.get('same-cards');
   const hudOnly = fixtureOptions.get('hud-only');
@@ -19,12 +22,19 @@
   const potionTrial = fixtureOptions.has('potion-trial');
   const nestTrial = fixtureOptions.get('nest-trial');
   const warningTrial = fixtureOptions.get('warning-trial');
+  const aquaTrial = fixtureOptions.get('aqua-trial');
+  const aquaResumed = aquaTrial === 'resume' || aquaTrial === 'melee';
   const pickupWarningTrial = potionTrial && warningTrial === 'pickup';
   const distantLoot = standingTrial || checkPickupRange || fixtureOptions.has('distant-loot');
   const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
   let difficulty = '普通';
-  let map = maps.find(stage => stage.name === fixtureOptions.get('start-map')) ?? maps[0];
+  // 用遊戲顯示名稱/區域建立獨立的時間神殿測試資料。
+  const fixtureMaps = [...maps.filter(stage => stage.name !== '時間神殿').map(stage => ({ ...stage,
+    band: stage.name === '水世界' ? '110～130' : '10～30' })),
+  { name: '時間神殿', area: '時間神殿', band: '130～150' }];
+  let map = fixtureMaps.find(stage => stage.name === (aquaResumed ? '水世界' : fixtureOptions.get('start-map'))) ??
+    fixtureMaps[0];
   let round = 0;
   let position;
   let chest;
@@ -48,10 +58,43 @@
   let standingPickups;
   let lastStandingPickupAt;
   let battle;
+  let aqua;
+  const aquaCanvas = aquaTrial === 'melee' ? { width: 168, height: 132 } : { width: 132, height: 104 };
+  const aquaPixelRatio = aquaTrial === 'melee' || fixtureOptions.get('aqua-dpr') === '2' ? 2 : 1;
+  const aquaMiniScale = (aquaCanvas.width - 12) / 9600 * 16.9;
+  const aquaMapPoint = (x, y) => ({
+    x: (aquaCanvas.width / 2 + (x - 326) * aquaMiniScale) / aquaCanvas.width,
+    y: (aquaCanvas.height / 2 + (y - 186 - 1030.5 / 16.9) * aquaMiniScale) / aquaCanvas.height,
+  });
+  const aquaChartPoint = point => ({
+    x: 326 + (point.x * aquaCanvas.width - aquaCanvas.width / 2) / aquaMiniScale,
+    y: 186 + 1030.5 / 16.9 + (point.y * aquaCanvas.height - aquaCanvas.height / 2) / aquaMiniScale,
+  });
+  const aquaFinal = [112, 412];
+  const aquaEast = [462, 318];
+  const aquaIsOpen = new Path2D();
+  for (const [x, y, rx, ry] of [[320, 186, 64, 34], [322, 268, 60, 30], [320, 304, 118, 66],
+    [250, 318, 78, 62], [392, 320, 82, 60], [318, 352, 100, 44], [455, 366, 62, 40],
+    [152, 412, 54, 28], [474, 188, 42, 32], [520, 234, 50, 42], [566, 316, 44, 44]]) {
+    aquaIsOpen.moveTo(x + rx, y);
+    aquaIsOpen.ellipse(x, y, rx, ry, 0, 0, 2 * Math.PI);
+  }
+  const aquaPaths = [[22, [[320, 214], [320, 246]]], [19, [[238, 368], [204, 394], [186, 406]]],
+    [20, [[494, 258], [452, 300]]], [36, [[435, 183], [470, 176], [503, 197], [532, 236],
+      [550, 282], [560, 326], [574, 356]]]].map(([radius, [first, ...rest]]) => {
+    const path = new Path2D();
+    path.moveTo(...first);
+    for (const point of rest) path.lineTo(...point);
+    return { radius, path };
+  });
+  const aquaCollision = document.createElement('canvas').getContext('2d');
+  aquaCollision.lineCap = aquaCollision.lineJoin = 'round';
   let campWalkAt = 0;
   let merchantAttempts = 0;
   let pockets = [];
   let nextSlot = 0;
+  const stamped = new Set([0, 1, 2, 3, 4]);
+  const donationNames = ['委託綠裝', '委託藍裝', '次場委託綠裝'];
   function addItem(tier, name = `測試裝備 ${nextSlot}`, locked = false) {
     pockets.push({ index: String(nextSlot++), tier, name, locked });
   }
@@ -85,6 +128,113 @@
     campWalkAt = 0;
     merchantAttempts = 0;
     hud.replaceChildren(node('span', fixtureJob), button('出發拓荒', () => chooseMap()), button('天賦', showTalent), button('角色', showCharacter));
+    if (commissionCase !== 'missing-entry') {
+      const entry = button('拓荒委託', showCommission, 'u2h-bingo');
+      entry.setAttribute('aria-label', '拓荒委託');
+      hud.append(entry);
+    }
+  }
+
+  function showCommission() {
+    record('開啟拓荒委託');
+    if (commissionCase === 'not-loaded') return;
+    const panel = node('div', '', 'u2-root u2-scr-bingo');
+    panel.setAttribute('aria-label', '拓荒委託');
+    Object.assign(panel.style, { position: 'fixed', left: '25%', top: '8%', background: '#d6e6dd', padding: '12px', zIndex: 10 });
+    const board = node('section', '', 'u2q-board');
+    const grid = node('div', '', 'u2q-cells');
+    Object.assign(grid.style, { display: 'grid', gridTemplateColumns: 'repeat(3, 112px)', gap: '5px' });
+    const close = button('關閉', () => { record('關閉拓荒委託'); panel.remove(); }, 'u2s-x');
+    close.setAttribute('data-act', 'x');
+    close.setAttribute('aria-label', '關閉');
+    const reward = button('領獎勵', () => record('失敗：點擊委託獎勵'));
+    reward.setAttribute('data-l', '0');
+    let selection = null;
+    let armedAt = 0;
+    let pending = false;
+    let changed = false;
+
+    const missions = Array.from({ length: 9 }, (_, id) => ({ name: `已交委託 ${id}`, kind: 'quest' }));
+    for (const id of [5, 6, 7, 8]) missions[id] = null;
+    if (['deliver', 'changed', 'failed', 'covered', 'unknown'].includes(commissionCase)) {
+      missions[5] = { name: donationNames[0], kind: 'item' };
+      missions[6] = { name: donationNames[1], kind: 'item' };
+      missions[7] = { name: donationNames[2], kind: 'item' };
+      missions[8] = { name: 'Reboot戰士之戒', kind: 'item' };
+    }
+    if (commissionCase === 'excluded') {
+      missions[5] = { name: '委託紫裝', kind: 'item' };
+      missions[6] = { name: '強化卷軸', kind: 'item', consumable: true };
+      missions[7] = { name: '活動資金', kind: 'gold' };
+      missions[8] = { name: '同款裝備 ×2', kind: 'item', multiple: true };
+    }
+
+    function drawCommission() {
+      grid.replaceChildren();
+      missions.forEach((mission, id) => {
+        const item = mission && pockets.find(entry => entry.name === mission.name && !entry.locked);
+        const lit = stamped.has(id);
+        const ready = !lit && (item || mission?.consumable || mission?.kind === 'gold');
+        const armed = ready && selection === id && !pending;
+        const card = button('', event => {
+          if (event.target.closest('.re')) return record('失敗：試圖換格');
+          if (!ready || item?.tier === '2' || mission.multiple || !item || /Reboot/u.test(item.name)) {
+            return record(`失敗：點擊禁止的委託格 ${id}`);
+          }
+          if (selection !== id) {
+            armedAt = performance.now();
+            selection = id;
+            changed = commissionCase === 'changed';
+            record(`開始核對委託格 ${id} ${item.name}`);
+          } else if (performance.now() - armedAt <= 350) {
+            record('失敗：連點太快');
+          } else if (commissionCase === 'failed') {
+            pending = true;
+            record(`委託格 ${id} 送出但未蓋章`);
+          } else if (changed) {
+            record('失敗：交付已更換的候選');
+          } else {
+            selection = null;
+            stamped.add(id);
+            pockets = pockets.filter(entry => entry !== item);
+            record(`交付委託格 ${id} ${item.name}`);
+          }
+          drawCommission();
+        }, ['u2q-cell', mission ? `k-${mission.kind}` : 'hid', lit ? 'lit' : '', ready ? 'rdy' : '',
+          selection === id ? 'sel' : ''].join(' '));
+        card.dataset.c = id;
+        card.style.minHeight = '58px';
+        if (mission) card.append(node('b', mission.name));
+        else card.append(node('span', '?'));
+        if (lit) card.append(node('span', '★', 'stp'));
+        if (mission?.multiple) card.append(node('em', '2/2', 'cn'));
+        if (ready) {
+          const art = node('span', '', 'art');
+          const img = node('img', '');
+          img.alt = '';
+          img.src = `data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#${item?.index ?? id}${changed ? '-changed' : ''}`;
+          if (item) {
+            const own = node('span', '', `u2q-own u2-tier u2-t${item.tier}`);
+            own.append(img);
+            art.append(own);
+          } else art.append(img);
+          card.append(art, node('span', commissionCase === 'unknown' ? '未知按鈕' :
+            pending && id === selection ? '處理中' : armed ? '再點一次' : '上交', armed ? 'act go arm' : 'act go'));
+        } else if (!lit && mission) card.append(node('span', '換格', 'act re'));
+        grid.append(card);
+      });
+    }
+
+    drawCommission();
+    board.append(grid, reward);
+    panel.append(close, board);
+    document.getElementById('app').append(panel);
+    if (commissionCase === 'covered') {
+      const overlay = node('div', '遮住委託板的其他視窗');
+      overlay.setAttribute('role', 'dialog');
+      Object.assign(overlay.style, { position: 'fixed', inset: '0', background: '#0008', zIndex: 20 });
+      modal.append(overlay);
+    }
   }
 
   function showCharacter() {
@@ -197,10 +347,14 @@
       }));
       view.append(dialog);
     }
-    for (const stage of maps) {
-      view.append(button(`${stage.name} ${stage.area} Lv.10～30`, () => { map = stage; chooseMap(); }));
+    for (const stage of fixtureMaps) {
+      view.append(button(`${stage.name} ${stage.area} Lv.${stage.band}`, () => {
+        map = stage;
+        if (stage.name === '時間神殿') record('選關預覽：時間神殿 時間神殿 建議 Lv.130～150');
+        chooseMap();
+      }));
     }
-    view.append(node('h3', `${map.area} ${map.name} 建議 Lv.10～30`));
+    view.append(node('h3', `${map.area} ${map.name} 建議 Lv.${map.band}`));
     view.append(button('出發', launch));
     windows.replaceChildren(view);
   }
@@ -210,9 +364,14 @@
     const box = node('article', '', 'ic-win');
     const row = node('section', '', 'ic-row');
     const reveals = [];
-    for (const [name, tag = '', text = '', revealDelay = 0] of options) {
+    const lateLevels = [];
+    const lateTags = [];
+    for (const [name, tag = '', text = '', revealDelay = 0,
+      level = tag === '天賦' ? '啟用 Lv. 1' : tag === '已啟用・升級' ? 'Lv. 1 → 2' : '', levelDelay = 0, tagDelay = 0] of options) {
       const control = button('', () => {
         if (reveals.some(animation => animation.playState !== 'finished')) record('牌面尚未完整就選卡');
+        if (lateLevels.some(bar => !bar.textContent)) record('天賦底欄尚未顯示就選卡');
+        if (lateTags.some(badge => badge.hidden)) record('天賦標籤尚未顯示就選卡');
         record(`${removing ? '移除' : '選擇'} ${name}`);
         if (removing) {
           if (openingOrder && title === '選一個起手技能') {
@@ -225,10 +384,35 @@
           const next = name === '落葉斬' ? [['楓幣炸彈'], ['瞬步連擊']] : [['瞬步連擊'], ['致命暗殺']];
           return cards(title, next, onTake, removals - 1, rerolls);
         }
+        control.classList.add('chosen');
         modal.replaceChildren();
         onTake(name);
       }, tag === '天賦' || tag === '已啟用・升級' ? 'ic-card talent' : 'ic-card');
-      control.append(node('div', name, 'ic-name'), node('div', text, 'ic-text'), node('div', tag, 'ic-tag'));
+      const badge = node('div', tag, 'ic-tag');
+      if (tagDelay) {
+        badge.hidden = true;
+        lateTags.push(badge);
+        setTimeout(() => {
+          if (!badge.isConnected) return;
+          badge.hidden = false;
+          record(`標籤顯示 ${name} ${tag}`);
+        }, tagDelay);
+      }
+      control.append(node('div', name, 'ic-name'), node('div', text, 'ic-text'), badge);
+      if (level) {
+        const bar = node('div', '', 'ic-bar');
+        const value = node('span', levelDelay ? '' : level, 'ic-bar-t');
+        bar.append(value);
+        control.append(bar);
+        if (levelDelay) {
+          lateLevels.push(value);
+          setTimeout(() => {
+            if (!value.isConnected) return;
+            value.textContent = level;
+            record(`底欄顯示 ${name} ${level}`);
+          }, levelDelay);
+        }
+      }
       row.append(control);
       if (revealDelay) reveals.push(control.animate([{ opacity: 0 }, { opacity: 1 }],
         { duration: 200, delay: revealDelay, fill: 'backwards' }));
@@ -245,7 +429,10 @@
       return;
     }
     const remove = button(removing ? '取消移除' : `移除一張（剩 ${removals}）`,
-      () => cards(title, options, onTake, removals, rerolls, !removing), `ic-btn remove${removing ? ' on' : ''}`);
+      () => {
+        if (removing && talentActivation) record('取消移除');
+        cards(title, options, onTake, removals, rerolls, !removing);
+      }, `ic-btn remove${removing ? ' on' : ''}`);
     remove.disabled = removals === 0;
     const reroll = button(`重抽（剩 ${rerolls}）`, () => {
       record('重抽');
@@ -327,6 +514,13 @@
     const canvas = document.createElement('canvas');
     canvas.width = 168;
     canvas.height = 132;
+    aqua = aquaTrial && map.name === '水世界' ? {} : null;
+    if (aqua) {
+      canvas.width = aquaCanvas.width * aquaPixelRatio;
+      canvas.height = aquaCanvas.height * aquaPixelRatio;
+      canvas.style.width = `${aquaCanvas.width}px`;
+      canvas.style.height = `${aquaCanvas.height}px`;
+    }
     const scene = document.createElement('canvas');
     scene.id = 'gl';
     scene.width = 768;
@@ -355,6 +549,11 @@
     standingPickups = 0;
     lastStandingPickupAt = 0;
     keys.clear();
+    if (aqua) {
+      launchAqua();
+      draw();
+      return;
+    }
     if (nestTrial) {
       const begin = () => { openingQuietAt = performance.now(); };
       if (nestTrial === 'resume') begin();
@@ -423,6 +622,26 @@
       const levelThree = () => cards('本局等級提升！Lv. 3', [['落葉斬'], ['輪斬流派', '紅色強化']], end, 1, 1);
       const levelTwo = () => cards('本局等級提升！Lv. 2', [['落葉斬'], ['迴旋斬'], ['致命暗殺']], levelThree, 1, 1);
       cards('選一個起手技能', [['迴旋斬'], ['致命暗殺'], ['落葉斬', '', '', 450]], levelTwo, 2, 2);
+      draw();
+      return;
+    }
+    if (talentActivation) {
+      const title = '本局等級提升！';
+      const blue = ['進階鬥氣', '藍色強化', '', 0, 'Lv. 6 → 7'];
+      const newSkill = ['究極突刺', '強化・新技能', '測試說明包含「天賦」與「啟用 Lv. 1」。', 0, 'Lv. 1'];
+      const queued = button('2', () => {
+        queued.remove();
+        const later = talentActivation === 'opening'
+          ? [['反射之盾', '強化・新技能', '', 0, 'Lv. 1'], ['其他天賦', '天賦']]
+          : [['戰意喪失', '已啟用・升級'], blue, newSkill];
+        const lateTag = talentActivation === 'late-tag';
+        const activation = ['戰意喪失', '天賦', '', 0, '啟用 Lv. 1', lateTag ? 0 : 1100, lateTag ? 1100 : 0];
+        cards(title, [activation, blue, newSkill],
+          () => cards(title, later, () => setTimeout(end, 500), 1, 1),
+          1, 1, talentActivation === 'removing');
+      }, 'ih-pause ih-lvup');
+      queued.setAttribute('aria-label', '選升級卡');
+      battle.append(queued);
       draw();
       return;
     }
@@ -525,6 +744,11 @@
       return;
     }
     if (quickRounds) {
+      if (commissionResume && round === 1) {
+        setTimeout(end, 1500);
+        draw();
+        return;
+      }
       cards('選一個起手技能', [['迴旋斬']], () => setTimeout(end, 500));
       draw();
       return;
@@ -570,9 +794,19 @@
     record(`完成第 ${round} 場`);
     for (const tier of [['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]) addItem(tier);
     if (rebootCase && rebootCase !== 'empty') addItem('1', 'Reboot海賊之戒');
+    if (commissionCase === 'excluded') {
+      addItem('2', '委託紫裝');
+      addItem('0', '同款裝備 ×2');
+    } else if (commissionCase !== 'empty') {
+      if (round === 1) {
+        addItem('0', donationNames[0]);
+        addItem('1', donationNames[1]);
+      } else if (round === 2) addItem('0', donationNames[2]);
+    }
     battle.remove();
     const layer = node('div', '', 'u2-scr-result');
     const result = node('section', '', 'ir2 win');
+    if (map.name === '時間神殿') record('結算顯示：拓荒成功 時間神殿');
     result.append(node('h3', '拓荒成功'), node('div', map.name), button('回到獵人營地', () => {
       record('回營地');
       camp();
@@ -673,6 +907,11 @@
     const canvas = battle?.querySelector('.ix-mini canvas');
     if (!canvas || !battle.isConnected) return;
     const ctx = canvas.getContext('2d');
+    if (aqua) {
+      drawAqua(ctx);
+      drawScene(battle.querySelector('#gl'));
+      return;
+    }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     if (chest) dot(ctx, chest, '#ffd04b', true);
     if (gear) dot(ctx, gear, '#55ffaa', true);
@@ -760,6 +999,198 @@
     }
   }
 
+  function launchAqua() {
+    aqua.notice = node('div', '', 'ih-next');
+    aqua.bar = node('div', '', 'ih-boss');
+    aqua.name = node('span', '最終 BOSS・海怒斯　Lv.145', 'ih-boss-n');
+    aqua.percent = node('b', '100%', 'ih-boss-p');
+    aqua.bar.append(aqua.name, aqua.percent);
+    aqua.bar.hidden = true;
+    battle.append(aqua.notice, aqua.bar);
+    position = aquaTrial === 'melee' ? aquaMapPoint(118, 412)
+      : aquaTrial === 'resume' ? aquaMapPoint(520, 234) : aquaMapPoint(320, 186);
+    if (aquaTrial === 'potion') {
+      const stats = node('div', '', 'ih-st');
+      const healthRow = node('div', '', 'gr');
+      const bar = node('div', '', 'g');
+      healthFill = node('i', '', 'f');
+      healthFill.style.transform = 'translateX(-29%)';
+      bar.append(healthFill);
+      healthRow.append(bar, node('div', '', 'num'));
+      stats.append(healthRow);
+      battle.append(stats);
+    }
+    if (aquaResumed) {
+      setAquaStage('final');
+    } else {
+      cards('選一個起手技能', [['迴旋斬']], () => {
+        aqua.hiddenSince = performance.now();
+        aqua.notice.textContent = '最終 BOSS：0:09 後出現';
+        record('倒數出現，最終血條隱藏');
+      });
+    }
+  }
+
+  function setAquaStage(stage) {
+    aqua.stage = stage;
+    aqua.stageAt = performance.now();
+    aqua.attackAt = null;
+    aqua.castLogged = false;
+    aqua.percent.textContent = '100%';
+    aqua.bar.hidden = false;
+    aqua.name.textContent = `${stage === 'final' ? '最終 ' : ''}BOSS・海怒斯　Lv.145`;
+    aqua.notice.textContent = stage === 'blocked' ? '最終 BOSS：打倒場上的 BOSS 後出現'
+      : stage === 'regular' ? '最終 BOSS：0:04 後出現' : '';
+    record(stage === 'final' ? '洞窟出現最終海怒斯' :
+      stage === 'blocked' ? '終王登場受阻，東側同名海怒斯是前置' : '東側同名海怒斯出現，只有倒數');
+    if (stage === 'final' && aquaTrial === 'obscured') record('終王位置被裝備標記完全遮住，仍可見正式主血條');
+  }
+
+  function drawAqua(ctx) {
+    ctx.setTransform(aquaPixelRatio, 0, 0, aquaPixelRatio, 0, 0);
+    ctx.clearRect(0, 0, aquaCanvas.width, aquaCanvas.height);
+    ctx.save();
+    const origin = aquaMapPoint(0, 0);
+    ctx.translate(origin.x * aquaCanvas.width, origin.y * aquaCanvas.height);
+    ctx.scale(aquaMiniScale, aquaMiniScale);
+    ctx.fillStyle = 'rgba(255,255,255,.10)';
+    ctx.fill(aquaIsOpen);
+    ctx.restore();
+    const mark = (point, color, radius, stroke = '') => {
+      ctx.beginPath();
+      ctx.arc(point.x * aquaCanvas.width, point.y * aquaCanvas.height, radius, 0, 2 * Math.PI);
+      if (color) {
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+      }
+    };
+    for (const [x, y] of [[257, 323], [260, 329], [264, 326], [267, 330]]) {
+      mark(aquaMapPoint(x, y), '#ff4a4a', 1.5);
+    }
+    mark(aquaMapPoint(295, 296), '#ff9a2e', 2.6, 'rgba(0,0,0,.75)');
+    if (aqua.stage) {
+      const radius = 4 + Math.sin((performance.now() - aqua.stageAt) / 160) * 0.8;
+      const boss = aqua.stage === 'final' ? aquaFinal : aquaEast;
+      if (aquaTrial === 'obscured' && aqua.stage === 'final') mark(aquaMapPoint(...boss), '#15131e', 6.2, '#ff3b3b');
+      else mark(aquaMapPoint(...boss), '#ff3b3b', radius, 'rgba(0,0,0,.75)');
+      if (aqua.stage === 'final') {
+        mark(aquaMapPoint(193, 404), '#ff3b3b', 4, 'rgba(0,0,0,.75)');
+        mark(aquaMapPoint(490, 352), '', 5, '#ff3b3b');
+      }
+    } else if (aqua.hiddenSince) {
+      mark(aquaMapPoint(...aquaFinal), '#ff3b3b', 4, 'rgba(0,0,0,.75)');
+    }
+    mark(position, '#fff', 3, 'rgba(0,0,0,.75)');
+  }
+
+  function tickAqua(dx, dy) {
+    const now = performance.now();
+    if (aquaTrial === 'melee') {
+      const control = document.getElementById('tuohuang-farm-controls')?.shadowRoot?.getElementById('start');
+      if (!control?.disabled) return draw();
+      const point = aquaChartPoint(position);
+      const range = Math.hypot(point.x - aquaFinal[0], point.y - aquaFinal[1]) * 16.9;
+      if (!aqua.meleeWaitAt && !dx && !dy && range > 75 && aqua.percent.textContent === '100%') {
+        aqua.meleeWaitAt = now;
+        record(`首次停在距王 ${Math.round(range)} world，王血維持 100%`);
+      }
+      if ((dx || dy) && !aqua.meleeMoved) {
+        aqua.meleeMoved = true;
+        const waited = aqua.meleeWaitAt ? now - aqua.meleeWaitAt : 0;
+        const stillFull = aqua.percent.textContent === '100%';
+        record(waited >= 2050 && stillFull
+          ? `王血持平 ${(waited / 1000).toFixed(2)} 秒，助手自行再靠近`
+          : '失敗：助手尚未完成首次停步判定即移動');
+      }
+    }
+    if (!aqua.stage && aqua.hiddenSince && now - aqua.hiddenSince >= 1500) setAquaStage('regular');
+    if (aqua.stage === 'regular' && now - aqua.stageAt >= 1800) {
+      if (!aqua.earlyMove) record('倒數、隱藏血條與同名中途血條期間均未追擊');
+      setAquaStage(aquaTrial === 'blocked' ? 'blocked' : 'final');
+    }
+    if ((dx || dy) && (!aqua.stage || aqua.stage === 'regular') && !aqua.earlyMove) {
+      aqua.earlyMove = true;
+      record('失敗：尾王可追擊前已移動');
+    }
+    const from = aquaChartPoint(position);
+    const norm = Math.hypot(dx, dy) || 1;
+    const next = { x: from.x + 0.65 * dx / norm, y: from.y + 0.65 * dy / norm };
+    if (aquaCollision.isPointInPath(aquaIsOpen, next.x, next.y) || aquaPaths.some(({ radius, path }) => {
+      aquaCollision.lineWidth = radius * 2;
+      return aquaCollision.isPointInStroke(path, next.x, next.y);
+    })) {
+      position = aquaMapPoint(next.x, next.y);
+    } else if (!aqua.hitCoast) {
+      aqua.hitCoast = true;
+      record('失敗：碰到不可通行的海岸');
+    }
+    const insideCave = point => point.x < 205 && point.y > 390;
+    if (aqua.stage === 'final' && !aqua.crossedCave && !insideCave(from) && insideCave(aquaChartPoint(position))) {
+      aqua.crossedCave = true;
+      record('沿南側狹窄水道進入洞窟');
+    }
+    if (aqua.stage === 'final' && aquaTrial !== 'melee' && !aqua.travelCard && next.y > 270) {
+      aqua.travelCard = true;
+      cards('本局等級提升！', [['快速舞斬']], () => record('途中選卡完成，繼續打王'));
+    }
+    if (aqua.stage === 'final' && aquaTrial === 'warning' && !aqua.warned && next.y > 290) {
+      aqua.warned = true;
+      warning = { x: position.x, y: position.y, rx: 78, ry: 62, until: now + 2400 };
+      record('追王途中玩家腳下出現紅色預警');
+    }
+    if (aqua.stage === 'final' && aquaTrial === 'potion' && !aqua.potionSpawned && next.y > 283) {
+      aqua.potionSpawned = true;
+      potion = { x: position.x + 0.022, y: position.y };
+      healthFill.style.transform = 'translateX(-30%)';
+      record('追王途中血量降到 70%，右側出現藥水');
+    }
+    if (potion && Math.hypot(position.x - potion.x, position.y - potion.y) < 0.010) {
+      potion = null;
+      healthFill.style.transform = 'translateX(-10%)';
+      record('先撿到藥水，血量回到 90%');
+    }
+    if (warning && now >= warning.until) {
+      const escaped = Math.hypot((position.x - warning.x) * 6000 / warning.rx,
+        (position.y - warning.y) * 4500 / warning.ry) > 1;
+      record(escaped ? '已躲出紅色預警，恢復追王' : '失敗：玩家未躲出預警');
+      warning = null;
+    }
+    if (aqua.stage === 'final' || aqua.stage === 'blocked') {
+      const target = aqua.stage === 'final' ? aquaFinal : aquaEast;
+      const actual = aquaChartPoint(position);
+      const range = Math.hypot(actual.x - target[0], actual.y - target[1]);
+      const attackRange = aquaTrial === 'melee' ? 75 / 16.9 : 8;
+      if (range <= attackRange && !dx && !dy) {
+        aqua.attackAt ||= now;
+        if (!aqua.castLogged && now - aqua.attackAt >= 320) {
+          aqua.castLogged = true;
+          if (aquaTrial === 'melee') {
+            record(`第二次停在距王 ${Math.round(range * 16.9)} world，放開方向鍵且王血開始下降`);
+          } else {
+            record(aqua.stage === 'final' ? '進入洞窟攻擊範圍，放開方向鍵並由遊戲自動攻擊' : '東側前置王在停步自動攻擊後倒下');
+          }
+        }
+        aqua.percent.textContent = `${Math.max(1, Math.ceil(100 - (now - aqua.attackAt) / 14))}%`;
+        if (now - aqua.attackAt >= 1500) {
+          if (aqua.stage === 'blocked') setAquaStage('final');
+          else {
+            if (potion) record('失敗：打王前未優先撿藥水');
+            record('最終海怒斯倒下，由副本結算');
+            end();
+          }
+        }
+      } else {
+        aqua.attackAt = null;
+      }
+    }
+    draw();
+  }
+
   document.addEventListener('keydown', event => {
     keys.add(event.code);
     if (hud.innerText.includes(fixtureJob)) {
@@ -796,6 +1227,7 @@
     }
     const dx = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
     const dy = Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp'));
+    if (aqua) return tickAqua(dx, dy);
     const step = pickupWarningTrial ? 0.00075 : 0.0021;
     position.x += step * dx;
     position.y += step * dy;
@@ -948,6 +1380,6 @@
     }
     draw();
   }, 24);
-  if (nestTrial === 'resume') launch();
+  if (nestTrial === 'resume' || aquaResumed || talentActivation || commissionResume) launch();
   else camp();
 })();

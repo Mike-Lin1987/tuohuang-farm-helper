@@ -22,6 +22,7 @@
     { name: '雲彩露臺＜4＞', area: '玩具城', alias: '雲彩露臺' },
     { name: '龍之谷', area: '神木村' },
     { name: '水世界', area: '水世界' },
+    { name: '時間神殿', area: '時間神殿' },
   ]);
   const skillSuggestions = Object.freeze({
     英雄: ['究極突刺', '反射之盾'], 聖騎士: ['騎士衝擊波'], 黑騎士: ['龍咆哮'],
@@ -131,6 +132,14 @@
     return !/道具|物品/u.test(clean(card.tag ?? '')) && quality(card) === qualityRanks.get('purple');
   }
 
+  function isTalentActivationLevel(level) {
+    return /^啟用\s*Lv\.\s*1$/iu.test(clean(level ?? ''));
+  }
+
+  function isNewTalent(card) {
+    return clean(card.tag ?? '') === '天賦' && isTalentActivationLevel(card.level);
+  }
+
   function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile,
     pendingOpeners = opening ? openingSkills(plan) : []) {
     const choice = cards.map(card => ({ ...card, name: skillName(card.name) }));
@@ -196,10 +205,12 @@
     const openingHand = opening && !itemsOnly && !chest;
     const openerChoices = openingHand && remainingRerolls !== 0
       ? (pendingOpeners ?? openingSkills(plan)).slice(0, 1) : pendingOpeners;
-    const pendingTalent = !opening && !itemsOnly && !chest && !pendingOpeners?.length
-      ? pendingTalents.map(name => cards.find(candidate => candidate.talent && skillName(candidate.name) === name)).find(Boolean)
-      : null;
-    const card = pendingTalent ?? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices);
+    const talents = !opening && !itemsOnly && !chest ? cards.filter(isNewTalent) : [];
+    const talent = [...pendingTalents, ...plan.skills].map(name => talents.find(candidate => skillName(candidate.name) === name))
+      .find(Boolean) ?? talents[0];
+    const card = openerChoices?.length
+      ? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices) ?? talent
+      : talent ?? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices);
     if (chest) return card ? { type: 'take', card } : { type: canSkip ? 'skip-chest' : 'pause' };
     if (!card && !retainedSkills(plan).length && !plan.removeSkills.length) {
       return { type: 'pause' };
@@ -220,6 +231,115 @@
   }
 
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const aquaBossPositions = Object.freeze({
+    final: { x: 112, y: 412 },
+    prerequisite: { x: 462, y: 318 },
+  });
+  const aquaAttackRadius = 7;
+
+  function aquaBossPhase(name, notice) {
+    const title = clean(name);
+    if (/^最終 BOSS\s*[・·]\s*海怒斯\s+Lv\.\s*\d+$/iu.test(title)) return 'final';
+    if (/^BOSS\s*[・·]\s*海怒斯\s+Lv\.\s*\d+$/iu.test(title) &&
+        /^最終 BOSS\s*:\s*打倒場上的 BOSS 後出現$/u.test(clean(notice))) return 'prerequisite';
+    return null;
+  }
+
+  function aquaProjection(width, height, pixelRatio) {
+    // 水世界的可走地形外框，加上遊戲小地圖的 6 CSS px 邊距。
+    const scale = 16.9 * Math.min((width - 12 * pixelRatio) / 9600, (height - 12 * pixelRatio) / 6523);
+    const x = width / 2 - 326 * scale;
+    const y = height / 2 - (186 + 1030.5 / 16.9) * scale;
+    return {
+      toChart: point => ({ x: (point.x * width - x) / scale, y: (point.y * height - y) / scale }),
+      toMinimap: point => ({ x: (x + point.x * scale) / width, y: (y + point.y * scale) / height }),
+    };
+  }
+
+  // 公開小地圖的橢圓區域與膠囊形水道。座標每格約等於 16.9 遊戲世界單位。
+  const aquaZones = [
+    [320, 186, 64, 34],
+    [165, 198, 42, 32], [124, 252, 50, 42], [86, 320, 44, 44],
+    [474, 188, 42, 32], [520, 234, 50, 42], [566, 316, 44, 44],
+    [128, 88, 52, 30], [505, 84, 52, 30],
+    [320, 304, 118, 66], [250, 318, 78, 62], [392, 320, 82, 60],
+    [318, 352, 100, 44], [455, 366, 62, 40], [322, 268, 60, 30],
+    [152, 412, 54, 28],
+  ];
+  const aquaChannels = [
+    [36, [[205, 183], [170, 192], [138, 215], [112, 248], [97, 288], [90, 326], [78, 354]]],
+    [36, [[435, 183], [470, 176], [503, 197], [532, 236], [550, 282], [560, 326], [574, 356]]],
+    [7, [[262, 184], [232, 181]]], [7, [[378, 184], [408, 181]]],
+    [8, [[140, 112], [176, 170]]], [8, [[494, 108], [464, 166]]],
+    [20, [[146, 264], [190, 296]]], [20, [[494, 258], [452, 300]]],
+    [22, [[320, 214], [320, 246]]], [19, [[238, 368], [204, 394], [186, 406]]],
+  ];
+  const aquaChannelSegments = aquaChannels.flatMap(([radius, points]) => points.slice(1).map(([x, y], index) => {
+    const [fromX, fromY] = points[index];
+    const dx = x - fromX;
+    const dy = y - fromY;
+    return { x: fromX, y: fromY, dx, dy, lengthSquared: dx * dx + dy * dy, radius };
+  }));
+
+  function aquaSwimmable({ x, y }, margin = 0) {
+    return aquaZones.some(([cx, cy, rx, ry]) =>
+      ((x - cx) / (rx - margin)) ** 2 + ((y - cy) / (ry - margin)) ** 2 <= 1) ||
+      aquaChannelSegments.some(segment => {
+        const dx = x - segment.x;
+        const dy = y - segment.y;
+        const t = Math.max(0, Math.min(1, (dx * segment.dx + dy * segment.dy) / segment.lengthSquared));
+        return (dx - t * segment.dx) ** 2 + (dy - t * segment.dy) ** 2 <= (segment.radius - margin) ** 2;
+      });
+  }
+
+  function aquaPassage(from, to, margin = 2) {
+    const steps = Math.max(1, Math.ceil(distance(from, to) / 1.5));
+    for (let step = 1; step <= steps; step += 1) {
+      const ratio = step / steps;
+      if (!aquaSwimmable({ x: from.x + (to.x - from.x) * ratio, y: from.y + (to.y - from.y) * ratio },
+        Math.min(margin, step))) return false;
+    }
+    return true;
+  }
+
+  const aquaWaypoints = [
+    ...aquaZones.map(([x, y]) => ({ x, y })),
+    ...aquaChannels.flatMap(([, points]) => points.map(([x, y]) => ({ x, y }))),
+    { x: 250, y: 330 }, { x: 194, y: 408 },
+  ];
+  const aquaRoutes = new Map();
+
+  function aquaRoute(phase) {
+    if (aquaRoutes.has(phase)) return aquaRoutes.get(phase);
+    const goal = aquaBossPositions[phase];
+    const points = [goal, ...aquaWaypoints];
+    const remaining = points.map((point, index) => ({ point, length: index ? Infinity : 0 }));
+    const routes = [];
+    while (remaining.length) {
+      remaining.sort((a, b) => a.length - b.length);
+      const next = remaining.shift();
+      if (!Number.isFinite(next.length)) break;
+      routes.push(next);
+      for (const node of remaining) {
+        const length = next.length + distance(next.point, node.point);
+        if (length < node.length && aquaPassage(node.point, next.point)) node.length = length;
+      }
+    }
+    aquaRoutes.set(phase, routes);
+    return routes;
+  }
+
+  function aquaBossWaypoint(position, phase) {
+    let best = null;
+    let cost = Infinity;
+    for (const { point, length } of aquaRoute(phase)) {
+      const step = distance(position, point);
+      if ((length && step <= 2) || step + length >= cost || !aquaPassage(position, point)) continue;
+      best = point;
+      cost = step + length;
+    }
+    return best;
+  }
   const patrolRadius = 0.058;
   const inPatrolArea = (center, point, tolerance = 0) => distance(center, point) <= patrolRadius + tolerance;
 
@@ -312,14 +432,24 @@
     return { x: best.x, y: best.y };
   }
 
-  function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true) {
+  function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true, aquaPhase = undefined) {
     const { width, height, data } = image;
     const groups = new Uint8Array(width * height);
     const stack = new Int32Array(width * height);
-    const scale = Math.min(width, height) / 132;
+    const aquatic = aquaPhase !== undefined;
+    const scale = aquatic ? pixelRatio : Math.min(width, height) / 132;
+    const bosses = [];
     for (let i = 0; i < groups.length; i += 1) {
       const j = i * 4;
-      groups[i] = pixelGroup(data[j], data[j + 1], data[j + 2], data[j + 3]);
+      const r = data[j];
+      const g = data[j + 1];
+      const b = data[j + 2];
+      const a = data[j + 3];
+      if (aquatic && a >= 205 && r >= 246 && Math.abs(g - b) <= 2) {
+        if (g >= 57 && g <= 60) groups[i] = 7;
+        else if (g >= 72 && g <= 75) groups[i] = 8;
+      }
+      groups[i] ||= pixelGroup(r, g, b, a);
     }
 
     const players = [];
@@ -360,17 +490,45 @@
       if (kind === 1 && round && density >= 0.47 && w >= 2 && h >= 2 && w <= scale * 8 && h <= scale * 8) {
         players.push(point);
       }
-      if (kind > 1 && round && density >= 0.14 && density <= 0.75 && w >= scale * 4 && h >= scale * 4 &&
+      if (kind === 7 && round && density >= 0.68 && Math.min(w, h) >= 4 * scale &&
+          Math.max(w, h) <= 10 * scale) {
+        let borders = 0;
+        const centerX = point.x * width;
+        const centerY = point.y * height;
+        for (const [dx, dy] of ringAngles) {
+          for (let offset = 0; offset <= 2 * scale; offset += 0.5 * scale) {
+            const x = Math.floor(centerX + dx * (w / 2 + offset));
+            const y = Math.floor(centerY + dy * (h / 2 + offset));
+            if (x < 0 || x >= width || y < 0 || y >= height) continue;
+            const j = 4 * (y * width + x);
+            if (data[j + 3] >= 100 && data[j] <= 100 && data[j + 1] <= 100 && data[j + 2] <= 100) {
+              borders += 1;
+              break;
+            }
+          }
+        }
+        if (borders >= 8) bosses.push(point);
+      }
+      const middle = 4 * (Math.floor(point.y * height) * width + Math.floor(point.x * width));
+      // 水世界若有與怪物同色的裝備環，仍以外環尺寸和中空部分確認拾取。
+      const aquaticLootRing = kind >= 7 && Math.min(w, h) >= scale * 9.5 &&
+        !(data[middle] >= 246 && data[middle + 1] >= 57 && data[middle + 1] <= 75 &&
+          Math.abs(data[middle + 1] - data[middle + 2]) <= 2);
+      if (kind > 1 && (kind < 7 || aquaticLootRing) && round && density >= 0.14 && density <= 0.75 &&
+          w >= scale * 4 && h >= scale * 4 &&
           w <= scale * 15 && h <= scale * 15 && length >= 9 && left > 0 && top > 0 && right < width - 1 && bottom < height - 1) {
         loot.push(point);
       }
     }
     const egg = inspectNest ? findDragonNest(image, pixelRatio) : null;
     const drops = egg ? loot.filter(mark => distance(egg, mark) > 4 * pixelRatio / Math.min(width, height)) : loot;
-    if (previous === null) return { player: players.length === 1 ? players[0] : null, loot: drops, egg };
+    const aqua = aquaPhase && aquaProjection(width, height, pixelRatio);
+    const boss = aqua && bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[aquaPhase]) <= 9);
+    const result = { loot: drops, egg, ...(aquatic ? { boss: boss ?? null } : {}) };
+    if (previous === null) return { ...result, player: players.length === 1 ? players[0] : null };
     players.sort((a, b) => distance(a, previous) - distance(b, previous));
     const player = players[0];
-    return { player: player && distance(player, previous) <= 0.18 ? player : null, loot: drops, egg };
+    return { ...result, player: player && distance(player, previous) <= 0.18 ? player : null };
   }
 
   function movement(from, to, tolerance = 0.009) {
@@ -393,6 +551,22 @@
     const norm = Math.hypot(x, y);
     return { x: x / norm, y: y / norm, keys: movement({ x: 0, y: 0 }, { x, y }) };
   });
+
+  function aquaBossMovement(position, destination) {
+    if (!destination) return [];
+    const remaining = distance(position, destination);
+    const step = Math.min(6, Math.max(3, remaining));
+    let best = [];
+    let closest = remaining;
+    for (const direction of compass) {
+      const next = { x: position.x + direction.x * step, y: position.y + direction.y * step };
+      const after = distance(next, destination);
+      if (after >= closest || !aquaPassage(position, next)) continue;
+      closest = after;
+      best = direction.keys;
+    }
+    return best;
+  }
 
   function avoidWarning(unsafe, allowed, requested, previous = [], blocked = '', lookahead = 48) {
     const direction = keys => compass.find(point => point.keys.length === keys.length &&
@@ -461,7 +635,8 @@
   }
 
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, movement, nestMovement, avoidWarning, watchNestWarning, distance, inPatrolArea });
+    dropBonus, quality, isTalentActivationLevel, isNewTalent, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, movement, nestMovement, avoidWarning, watchNestWarning, distance, inPatrolArea,
+    aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement });
   if (typeof module === 'object') module.exports = api;
   else globalThis.TuohuangRules = api;
 })();

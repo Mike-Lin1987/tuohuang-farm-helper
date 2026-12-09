@@ -20,6 +20,8 @@
     return classes.length === 1 && /^u2-t[0-4]$/u.test(classes[0]) ? classes[0].slice(4) : null;
   }
 
+  const isRebootRing = name => rebootRing.test(name);
+
   function planRebootInventory(panel) {
     const named = (scope, name) => [...(scope?.querySelectorAll('button') ?? [])]
       .find(button => button.innerText.trim() === name);
@@ -45,7 +47,7 @@
       const tier = itemTier(cell);
       if (!name || tier === null) return { type: 'stop' };
       const locked = Boolean(cell.querySelector('.lk[title="已上鎖"]'));
-      const ring = rebootRing.test(name);
+      const ring = isRebootRing(name);
       items.set(index, { name, tier, locked, ring });
       if (ring && !locked) pending ??= { cell, index, name };
     }
@@ -107,7 +109,7 @@
     return { type: 'sell', button: submit, count, fingerprint };
   }
 
-  const merchant = Object.freeze({ inventoryCount, planRebootInventory, planBulk });
+  const merchant = Object.freeze({ inventoryCount, itemTier, isRebootRing, planRebootInventory, planBulk });
   if (typeof module === 'object') module.exports = merchant;
   else globalThis.TuohuangMerchant = merchant;
 })();
