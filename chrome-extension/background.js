@@ -67,9 +67,14 @@ async function checkForUpdate() {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, reply) => {
-  if (request?.type !== 'check-for-update' || Object.keys(request).length !== 1 ||
+  if (!request || Object.keys(request).length !== 1 ||
       sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
       !Number.isInteger(sender.tab?.id) || !gamePage.test(sender.url)) return;
+  if (request.type === 'battle-tab-id') {
+    reply({ tabId: sender.tab.id });
+    return;
+  }
+  if (request.type !== 'check-for-update') return;
   if (updateInProgress) {
     reply({ message: '正在檢查更新，請稍候。' });
     return;

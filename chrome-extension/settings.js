@@ -3,8 +3,14 @@
 
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
     openingSkills, removalName, retainedSkills } = globalThis.TuohuangRules;
+  const { saleCeiling, saleCeilings } = globalThis.TuohuangMerchant;
   const storageKey = 'tuohuang-farm-settings';
   const rebootMap = '冒險者修練場3';
+  const movementModes = Object.freeze({
+    patrol: '一般走位',
+    'stationary-pickup': '原地站樁拾取',
+    'stationary-no-pickup': '站樁不拾取',
+  });
 
   function load() {
     try {
@@ -14,11 +20,13 @@
     }
   }
 
-  function mount(panel, report) {
+  function mount(panel, report, signal) {
     const field = id => panel.getElementById(id);
     const fields = field('settings-fields');
     const mode = field('farm-mode');
-    const stationary = field('farm-stationary');
+    const sale = field('farm-sale-ceiling');
+    const movement = field('farm-movement');
+    const autoResume = field('farm-auto-resume');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
     const map = field('farm-map');
@@ -135,9 +143,10 @@
       const reboot = mode.value === 'reboot';
       if (!reboot) normalMap = map.value;
       save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
-        stationary: stationary.checked, continueWhenUnfocused: continueWhenUnfocused.checked });
-      const modes = `${reboot ? ' · 刷 R 戒' : ''}${stationary.checked ? ' · 站樁' : ''}`;
-      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${modes}`;
+        saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
+        continueWhenUnfocused: continueWhenUnfocused.checked });
+      const modes = `${reboot ? ' · 刷 R 戒' : ''} · ${movementModes[movement.value]}`;
+      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
     }
 
     function showRunMap() {
@@ -151,8 +160,13 @@
     map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
     job.value = jobs.includes(initial.job) ? initial.job : profile.job;
     mode.value = initial.mode === 'reboot' ? 'reboot' : 'normal';
-    stationary.checked = initial.stationary === true;
+    sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
+    sale.value = saleCeiling(initial.saleCeiling);
+    movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
+    movement.value = Object.hasOwn(movementModes, initial.movement) ? initial.movement :
+      (initial.stationary === true ? 'stationary-pickup' : 'patrol');
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
+    autoResume.checked = initial.autoResume !== false;
     const savedDifficulty = typeof initial.difficulty === 'string' ? clean(initial.difficulty) : profile.difficulty;
     setOptions(difficulty, skillNames([...difficulties, savedDifficulty]), savedDifficulty, '使用遊戲目前難度');
     showPlan();
@@ -167,8 +181,15 @@
     map.addEventListener('change', saveRunOptions);
     difficulty.addEventListener('change', saveRunOptions);
     mode.addEventListener('change', showRunMap);
-    stationary.addEventListener('change', saveRunOptions);
+    sale.addEventListener('change', saveRunOptions);
+    movement.addEventListener('change', saveRunOptions);
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
+    autoResume.addEventListener('change', () => save({ autoResume: autoResume.checked }));
+    window.addEventListener('storage', event => {
+      if (autoResume.isConnected && (event.key === storageKey || event.key === null)) {
+        autoResume.checked = load()?.autoResume !== false;
+      }
+    }, { signal });
     opening.addEventListener('change', () => savePlan({ opening: opening.value }));
     secondOpening.addEventListener('change', () => savePlan({ secondOpening: secondOpening.value }));
     fallback.addEventListener('change', () => savePlan({ fallback: fallback.value }));
@@ -210,14 +231,18 @@
     }
 
     return {
-      getConfig() {
-        saveRunOptions();
+      autoResume: () => autoResume.checked,
+      getConfig(observedJob = job.value) {
         const reboot = mode.value === 'reboot';
-        return { job: job.value, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
-          difficulty: clean(difficulty.value), reboot, stationary: stationary.checked,
-          continueWhenUnfocused: continueWhenUnfocused.checked, plan };
+        return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
+          difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value), stationary: movement.value !== 'patrol',
+          noPickup: movement.value === 'stationary-no-pickup',
+          continueWhenUnfocused: continueWhenUnfocused.checked,
+          plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
       },
-      lock(locked) { fields.disabled = locked; },
+      lock(locked) {
+        if (fields.disabled !== locked) fields.disabled = locked;
+      },
       remember,
     };
   }

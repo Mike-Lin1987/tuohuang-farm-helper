@@ -8,6 +8,88 @@ const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), lev
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
+test('一般升級的完整 Lv 卡依未補起手及使用者長清單順序選擇', () => {
+  const plan = rules.skillPlan('英雄', { opening: '聲勢', skills: [...Array.from({ length: 128 }, (_, i) => `自訂技能${i}`),
+    '反射之盾', '究極突刺'], removeSkills: ['落葉斬'] });
+  const preferred = { ...card('反射之盾'), level: 'Ｌｖ． ２ → ３（滿級）' };
+  const other = { ...talent('究極突刺'), level: '啟用 Lv. 4（滿）' };
+  const opener = { ...card('聲勢', '強化 · 新技能'), level: 'Lv. 10' };
+  const openerWithActivation = { ...opener, level: '　啟用Ｌｖ．１２（滿級）　' };
+  const openerWithoutLevel = card('聲勢', '強化・新技能');
+  const openerUpgrade = { ...card('聲勢', '紫色強化'), level: 'Lv. 1 → 2' };
+  const noLevel = { ...card('聲勢', '', '敘述寫有 Lv. 9'), level: '道具' };
+  const options = state({ plan, upgrade: true, pendingOpeners: ['聲勢'] });
+  assert.equal(rules.cardAction([other, noLevel, preferred], options).card, preferred);
+  assert.equal(rules.cardAction([other, preferred, opener], options).card, opener);
+  assert.equal(rules.cardAction([other, preferred, openerWithActivation], options).card, openerWithActivation);
+  assert.equal(rules.cardAction([other, preferred, openerWithoutLevel], options).card, openerWithoutLevel);
+  assert.equal(rules.cardAction([openerUpgrade, preferred], options).card, preferred);
+  assert.equal(rules.cardAction([opener, preferred], { ...options, pendingOpeners: [] }).card, preferred);
+  assert.equal(rules.cardAction([preferred], { ...options, removing: true }).type, 'cancel-removal');
+});
+
+test('一般升級無已設定 Lv 技能時從可點 Lv 卡均勻抽取，保留其他階段', t => {
+  const plan = rules.skillPlan('英雄', {});
+  const first = { ...card('戰技甲'), level: 'Lv. 1' };
+  const second = talent('戰技乙', '啟用 Lv. 13');
+  const disabled = { ...card('無法選擇'), level: 'Lv. 3', enabled: false };
+  const item = { ...card('補血', '', '不是 Lv. 1 技能'), level: '道具' };
+  const random = t.mock.method(Math, 'random', () => 0);
+  const candidates = [disabled, first, item, second];
+  const options = state({ plan, upgrade: true, pendingOpeners: ['未抽到'], remainingRerolls: 0 });
+  assert.equal(rules.cardAction(candidates, options).card, first);
+  random.mock.mockImplementation(() => 0.999);
+  assert.equal(rules.cardAction(candidates, options).card, second);
+  assert.equal(rules.cardAction([item], { ...options, pendingOpeners: [] }).type, 'pause');
+  assert.equal(rules.cardAction([first], { ...options, upgrade: false, opening: true }).type, 'pause');
+});
+
+test('一般升級先補任意正整數等級的首次啟用，並維持起手順序', () => {
+  const plan = rules.skillPlan('英雄', { opening: '戰意喪失', secondOpening: '振奮', skills: ['反射之盾'] });
+  const first = talent('戰意喪失', '啟用Lv. 10');
+  const second = { ...card('振奮', '強化 · 新技能'), level: 'Lv. 15' };
+  const preferred = { ...card('反射之盾', '紅色強化'), level: 'Lv. 2 → 3' };
+  const options = state({ plan, upgrade: true, pendingOpeners: ['戰意喪失', '振奮'] });
+  const choose = (cards, changes) => rules.cardAction(cards, { ...options, ...changes }).card;
+  assert.equal(choose([preferred, second, first]), first);
+  assert.equal(choose([first, second, preferred], { pendingOpeners: ['振奮'] }), second);
+  for (const level of ['啟用 Lv. 2', '　啟用Ｌｖ．１０（已滿級）　']) {
+    const activation = talent('戰意喪失', level);
+    assert.equal(choose([preferred, activation]), activation);
+  }
+  const passive = { ...first, tag: '被動' };
+  assert.equal(choose([preferred, passive]), passive);
+  for (const impostor of [{ ...first, enabled: false }, { ...first, tag: '已啟用・升級' },
+    { ...first, tag: '道具' }, talent('戰意喪失', 'Lv. 9 → 10'), talent('戰意喪失', '啟用 Lv. 9 → 10'),
+    talent('戰意喪失', '啟用 Lv. 0'), { ...first, level: '', text: first.level }, talent('未指定天賦')]) {
+    assert.equal(choose([preferred, impostor]), preferred);
+  }
+  assert.equal(choose([preferred, first], { pendingOpeners: [] }), preferred);
+  const upgrade = { ...first, tag: '已啟用・升級', level: 'Lv. 9 → 10' };
+  assert.deepEqual(rules.cardAction([upgrade], options), { type: 'take', card: upgrade });
+  assert.deepEqual(rules.cardAction([first], options), { type: 'take', card: first, pickedOpening: first.name });
+});
+
+test('站定施放只使用已知地形內的附近活怪色點，排除同色不實心裝備環', () => {
+  for (const dpr of [1, 2]) {
+    const width = 132 * dpr;
+    const height = 104 * dpr;
+    const image = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+    const player = { x: 0.5, y: 0.5 };
+    const read = (map = '冒險者修練場3', range = 340) => rules.minimapEnemyDistance(image, player, map, dpr, range);
+    const paint = (dx, dy, rgb) => image.data.set([...rgb, 255], 4 * ((height / 2 + dy) * width + width / 2 + dx));
+    paint(5 * dpr, 0, [255, 59, 59]);
+    paint(16 * dpr, 0, [255, 74, 74]);
+    assert.equal(read(), Infinity);
+    paint(8 * dpr, 0, [255, 74, 74]);
+    assert.ok(read() > 250 && read() < 340);
+    assert.equal(read('雲彩露臺＜4＞'), Infinity);
+    assert.equal(read('未知地圖'), Infinity);
+    for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) paint((5 + dx) * dpr, dy * dpr, [255, 59, 59]);
+    assert.ok(read() < 200);
+  }
+});
+
 test('讀取血量時先用數字，圖示血量使用紅色血條百分比', () => {
   assert.equal(rules.healthPercent('[7,000/10,000+600]', 'translateX(-39%)'), 70);
   assert.equal(rules.healthPercent('701/1000'), 70.1);
@@ -201,7 +283,8 @@ test('英雄升級先啟用新天賦，普通 Lv.1 新技能與已啟用天賦�
   assert.equal(rules.cardAction([red, purple, { ...talent('戰意喪失', '　啟用Ｌｖ．１　'), tag: '　天賦　' }], options).card.name,
     '戰意喪失');
   assert.equal(rules.cardAction([talent('戰意喪失')], state({ plan: rules.skillPlan('英雄') })).card.name, '戰意喪失');
-  for (const impostor of [activated, talent('戰意喪失', 'Lv. 1 → 2'), talent('戰意喪失', '啟用 Lv. 10'),
+  assert.equal(rules.cardAction([red, talent('戰意喪失', '啟用 Lv. 10')], options).card.name, '戰意喪失');
+  for (const impostor of [activated, talent('戰意喪失', 'Lv. 1 → 2'), talent('戰意喪失', '啟用 Lv. 0'),
     talent('戰意喪失', '啟用 Lv. 1 → 2'), { ...newSkill, level: '啟用 Lv.1' },
     { ...talent('戰意喪失', ''), text: '啟用 Lv. 1' }]) {
     assert.equal(rules.cardAction([red, impostor], options).card.name, red.name);
@@ -379,6 +462,7 @@ test('水世界要求明確的最終血條或被同名東側王阻擋的訊息',
 });
 
 test('水世界按不同像素比辨認固定首領點，略過分身、普通怪與紅環', () => {
+  const work = {};
   for (const ratio of [1, 1.25, 2]) {
     const width = 132 * ratio;
     const height = 104 * ratio;
@@ -407,7 +491,7 @@ test('水世界按不同像素比辨認固定首領點，略過分身、普通�
     for (const [x, y] of [[20, 86], [21, 87], [19, 87], [20, 88]]) disk([x, y], 1.5, [255, 74, 74]);
     drawBoss([37.8, 85.9]);
     drawBoss(east, 4.7);
-    const read = phase => rules.analyzeMinimap(image, null, ratio, false, phase);
+    const read = phase => rules.analyzeMinimap(image, null, ratio, false, phase, work);
     assert.equal(read('final').boss, null);
     assert.equal(read(null).boss, null);
     assert.ok(read(null).loot.some(point => Math.hypot(point.x * 132 - loot[0], point.y * 104 - loot[1]) < 1));
@@ -445,6 +529,7 @@ test('水世界不能從水之都直穿海岸，並可由三個方向通過狹�
 });
 
 test('龍蛋巢在多種像素比以內圈定位，不當成掉落，也不誤認黃金飛龍', () => {
+  const work = {};
   for (const pixelRatio of [1, 1.5, 2]) {
     const width = 132 * pixelRatio;
     const height = 104 * pixelRatio;
@@ -463,11 +548,12 @@ test('龍蛋巢在多種像素比以內圈定位，不當成掉落，也不誤�
         if (color) data.set(color, (y * width + x) * 4);
       }
     }
-    const { player, egg, loot } = rules.analyzeMinimap({ width, height, data }, null, pixelRatio);
+    const read = () => rules.analyzeMinimap({ width, height, data }, null, pixelRatio, true, undefined, work);
+    const { player, egg, loot } = read();
     assert.ok(egg && rules.distance(egg, player) < 0.012);
     assert.ok(loot.every(mark => rules.distance(egg, mark) > 0.04));
     for (let i = 0; i < data.length; i += 4) if (data[i + 1] === 180) data[i + 1] = 200;
-    assert.equal(rules.analyzeMinimap({ width, height, data }, null, pixelRatio).egg, null);
+    assert.equal(read().egg, null);
   }
 });
 
@@ -529,7 +615,30 @@ test('中途接續能從整張小地圖定位，白點不唯一時等待辨識',
   assert.deepEqual(rules.analyzeMinimap(image, player).player, player);
 });
 
-function bulkPreview(ids, indexes = []) {
+test('時間神殿世界點對應官方小地圖留白並隨畫布縮放', () => {
+  const projection = rules.templeProjection(132, 104, 1);
+  const start = projection.toMinimap({ x: 0, y: 0 });
+  const corner = projection.toMinimap({ x: 600, y: -1496 });
+  assert.ok(Math.abs(start.x * 132 - 48.293) < 0.01);
+  assert.ok(Math.abs(start.y * 104 - 93.016) < 0.01);
+  assert.ok(Math.abs(corner.x * 132 - 57.354) < 0.01);
+  assert.ok(Math.abs(corner.y * 104 - 70.424) < 0.01);
+  const scaled = rules.templeProjection(368, 288, 2);
+  const point = scaled.toWorld(scaled.toMinimap({ x: 600, y: -1496 }));
+  assert.ok(rules.distance(point, { x: 600, y: -1496 }) < 1e-6);
+  assert.equal(rules.templeProjection(12, 12, 1), null);
+});
+
+test('回憶之路起步向北並逐步向東修正，超出北行走廊時可判別', () => {
+  assert.deepEqual(rules.templeOpeningMovement({ x: 0, y: 0 }, 1), ['ArrowUp']);
+  assert.deepEqual(rules.templeOpeningMovement({ x: 140, y: -550 }, 1), ['ArrowRight', 'ArrowUp']);
+  assert.deepEqual(rules.templeOpeningMovement({ x: 420, y: -1060 }, 2), ['ArrowUp']);
+  assert.deepEqual(rules.templeOpeningMovement({ x: 600, y: -1496 }, 2), []);
+  assert.equal(rules.templeOpeningPassage({ x: 0, y: -1300 }), false);
+  assert.equal(rules.templeOpeningPassage({ x: 570, y: -1420 }), true);
+});
+
+function bulkPreview(ids, indexes = [], options = {}) {
   const element = (text, attributes = {}, classes = []) => ({
     innerText: text,
     disabled: false,
@@ -537,18 +646,21 @@ function bulkPreview(ids, indexes = []) {
     getAttribute: name => attributes[name] ?? null,
   });
   const filters = ['綠', '藍', '紫', '金', '紅'].map((name, i) =>
-    element(name, { 'data-tier': String(i), 'aria-pressed': String(i < 2) }));
+    element(name, { 'data-tier': String(i), 'aria-pressed': String(i <= (options.ceiling ?? 1)) }));
   const scopes = new Map([
     ['button[data-job="all"]', element('全部', {}, ['on'])],
     ['button[data-lv="all"]', element('不限', {}, ['on'])],
     ['button[data-lo="all"]', element('不限', {}, ['on'])],
     ['button[data-act="aff"]', element('保留有詞條的裝備', { 'aria-checked': 'false' })],
-    ['button[data-act="ok"]', element('賣出 2 件')],
+    ['button.ok[data-act="ok"]', element(options.armed ? '再按一次確定' : '賣出 2 件', {}, options.armed ? ['arm'] : [])],
+    ['.u2b-sum .c b', element('2')],
   ]);
   return {
     querySelector: selector => scopes.get(selector),
     querySelectorAll: selector => selector === 'button[data-tier]' ? filters
-      : ids.map((id, i) => element('', { 'data-ix': indexes[i] }, [`u2-t${id}`])),
+      : selector === 'button.u2b-slot' ? ids.map((id, i) => element('',
+        { 'data-ix': indexes[i] ?? String(i), 'data-uid': options.uids?.[i] ?? `uid-${i}` },
+        [`u2-t${id}`, ...(options.flags?.[i] ?? [])])) : [],
   };
 }
 
@@ -566,8 +678,27 @@ test('刷 Reboot 戒指時，一鍵賣只接受背包已核對的未鎖綠藍裝
     ['10', { tier: '1', locked: false, ring: true }],
   ]);
   assert.equal(merchant.planBulk(bulkPreview([0, 1], ['7', '8']), checked).type, 'sell');
-  for (const indexes of [['7', '9'], ['7', '10'], ['7', '7'], ['7', '99'], ['7']]) {
+  for (const indexes of [['7', '9'], ['7', '10'], ['7', '7'], ['7', '99'], ['7', 'bad']]) {
     assert.equal(merchant.planBulk(bulkPreview([0, 1], indexes), checked).type, 'stop');
   }
   assert.equal(merchant.planBulk(bulkPreview([1, 1], ['7', '8']), checked).type, 'stop');
+});
+
+test('高品階兩段確認讀獨立摘要與逐件 UID，已保留和不明索引會停止', () => {
+  const checked = new Map([['7', { tier: '1' }], ['8', { tier: '3' }]]);
+  const plan = options => merchant.planBulk(bulkPreview([1, 3], ['7', '8'], { ceiling: 3, ...options }), checked, 'gold');
+  const initial = plan();
+  assert.equal(initial.type, 'arm');
+  assert.equal(plan({ armed: true }).signature, initial.signature);
+  assert.notEqual(plan({ armed: true, uids: ['new', 'uid-1'] }).signature, initial.signature);
+  assert.equal(plan({ flags: [['kept'], ['out']] }).type, 'stop');
+  assert.equal(plan({ uids: ['same', 'same'] }).type, 'stop');
+});
+
+test('未知或非字串的出售品階不會擴大販售範圍', () => {
+  for (const value of [undefined, null, 3, 'red', ['gold'], { ceiling: 'gold' }]) {
+    assert.equal(merchant.saleCeiling(value), 'blue');
+    assert.equal(merchant.requiresRingAudit({ saleCeiling: value, reboot: false }), false);
+  }
+  assert.equal(merchant.requiresRingAudit({ saleCeiling: 'blue', reboot: true }), true);
 });

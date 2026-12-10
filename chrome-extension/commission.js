@@ -4,6 +4,7 @@
   const merchant = typeof module === 'object' ? require('./merchant.js') : globalThis.TuohuangMerchant;
   const entrySelector = 'button.u2h-bingo[aria-label="拓荒委託"]';
   const boardSelector = '.u2-scr-bingo[aria-label="拓荒委託"]';
+  const deliveryTiers = new Set(['0', '1', '2']);
   const waitMs = 8000;
   const settleMs = 180;
   const confirmMs = 350;
@@ -42,7 +43,7 @@
         (!count || /^\d+\s*\/\s*\d+$/u.test(count)) &&
         (owned.length === 0 || (item && owned.length === 1 && Boolean(src) && tier !== null));
       const fingerprint = JSON.stringify([id, name, owned[0]?.className, src, count]);
-      const eligible = ready && item && !lit && (tier === '0' || tier === '1') && owned.length === 1 &&
+      const eligible = ready && item && !lit && deliveryTiers.has(tier) && owned.length === 1 &&
         Boolean(src) && (!count || /^1\s*\/\s*1$/u.test(count)) && !merchant.isRebootRing(name);
       return { id, name, lit, ready, item, selected, armed, action, valid, eligible, fingerprint, button };
     }).sort((a, b) => Number(a.id) - Number(b.id));
@@ -82,6 +83,9 @@
   }
 
   function next(state, screen, now) {
+    const view = screen.type === 'commission' ? screen.board : null;
+    if (state.stage === 'enter' && view) move(state, 'board', now);
+
     if (state.stage === 'enter') {
       const button = screen.type === 'camp' ? screen.commissionEntry : null;
       if (button && stable(state, 'entry', now)) {
@@ -98,7 +102,6 @@
     }
 
     const confirmationTimeout = confirmationTimeouts[state.stage];
-    const view = screen.type === 'commission' ? screen.board : null;
     if (!view) {
       state.observed = null;
       return wait(state, now, confirmationTimeout ?? '委託板未載入、被遮住或格子格式無法辨識，已停止販售。');

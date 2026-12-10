@@ -68,15 +68,48 @@ test('委託板必須完整識別九格，合法隱藏格與已蓋章格可一�
   assert.deepEqual(settle(startBoard(), board(), 300).progress, { completed: 5, delivered: 0 });
 });
 
-test('只選單件綠藍裝，保留紫裝、卷軸、活動資金、多件格與 Reboot 戒指', () => {
+test('只選單件綠藍紫裝，保留金紅裝、卷軸、活動資金、多件格與 Reboot 戒指', () => {
   const excluded = {
-    0: card(0, { tier: 2 }), 1: card(1, { name: '活動資金', kind: 'gold', ready: true }),
+    0: card(0, { tier: 3 }), 1: card(1, { name: '活動資金', kind: 'gold', ready: true }),
     2: card(2, { name: '卷軸', ready: true }), 3: card(3, { tier: 1, name: 'Reboot海賊之戒' }),
-    4: card(4, { tier: 0, count: '2/2' }), 5: card(5, { name: '已鎖裝備' }),
+    4: card(4, { tier: 0, count: '2/2' }), 5: card(5, { name: '已鎖裝備' }), 8: card(8, { tier: 4 }),
   };
   assert.equal(settle(startBoard(), board(excluded), 300).type, 'close');
-  const eligible = { ...excluded, 6: card(6, { tier: 0 }), 7: card(7, { tier: 1 }) };
+  const eligible = { ...excluded, 6: card(6, { tier: 2, name: '月靈戟' }), 7: card(7, { tier: 1 }) };
   assert.equal(settle(startBoard(), board(eligible), 300).target.id, '6');
+});
+
+test('結算後可接續已開啟的完整委託板，已由手動預備的委託不得代送', () => {
+  const purple = board({ 5: card(5, { tier: 2, name: '月靈戟', count: '1/1' }) });
+  const state = commission.begin(0);
+  const select = settle(state, purple, 200);
+  assert.equal(select.type, 'select');
+  assert.equal(select.target.name, '月靈戟');
+
+  const armed = board({ 5: card(5, { tier: 2, name: '月靈戟', selected: true, armed: true }) });
+  assert.equal(settle(commission.begin(0), armed, 200).type, 'stop');
+  const malformed = board({}, 8);
+  const invalid = commission.begin(0);
+  assert.equal(commission.next(invalid, malformed, 200).type, 'wait');
+  assert.equal(commission.next(invalid, malformed, 8001).type, 'stop');
+});
+
+test('紫裝須以相同品階、圖示與名稱二次確認，蓋章後才計入交付', () => {
+  const name = '月靈戟';
+  const original = board({ 5: card(5, { tier: 2, name }) });
+  const changed = startBoard();
+  arm(changed, original, 300);
+  const changedTier = board({ 5: card(5, { tier: 1, name, selected: true, armed: true }) });
+  assert.equal(settle(changed, changedTier, 900).type, 'stop');
+
+  const state = startBoard();
+  arm(state, original, 300);
+  const armed = board({ 5: card(5, { tier: 2, name, selected: true, armed: true }) });
+  assert.equal(settle(state, armed, 900).type, 'submit');
+  commission.move(state, 'verify', 1100);
+  assert.deepEqual(settle(state, board({ 5: card(5, { lit: true, name }) }), 1350).progress, {
+    completed: 6, delivered: 1,
+  });
 });
 
 test('超過 350ms 才提交同一個已確認候選，驗收準確蓋章後讀取下一格', () => {

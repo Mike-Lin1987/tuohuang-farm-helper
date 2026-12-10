@@ -59,12 +59,27 @@ function setupUpdate(fetch, createTab = async () => {}) {
   vm.runInNewContext(source, { chrome, console, fetch, AbortSignal });
   function send(request = updateRequest, sender = gameSender) {
     return new Promise(resolve => {
-      const result = listener(request, sender, resolve);
-      if (result !== true) resolve(undefined);
+      let replied = false;
+      const result = listener(request, sender, value => {
+        replied = true;
+        resolve(value);
+      });
+      if (result !== true && !replied) resolve(undefined);
     });
   }
   return { send, downloads };
 }
+
+test('戰鬥紀錄只能取得同一擴充功能遊戲主框架的 Chromium 分頁 ID', async () => {
+  const { send } = setupUpdate(async () => assert.fail('分頁識別不應執行網路請求'));
+  const request = { type: 'battle-tab-id' };
+  assert.equal((await send(request)).tabId, gameSender.tab.id);
+  assert.equal((await send(request, { ...gameSender, tab: { id: 9 } })).tabId, 9);
+  assert.equal(await send({ ...request, tabId: 9 }), undefined);
+  assert.equal(await send(request, { ...gameSender, frameId: 1 }), undefined);
+  assert.equal(await send(request, { ...gameSender, id: 'others' }), undefined);
+  assert.equal(await send(request, { ...gameSender, url: 'https://tuohuang.app/' }), undefined);
+});
 
 test('更新按鈕只查固定公開正式版並啟動新版附件的背景下載', async () => {
   const release = stableRelease('v0.10.0');

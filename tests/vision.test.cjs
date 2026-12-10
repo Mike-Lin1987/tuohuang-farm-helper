@@ -178,7 +178,7 @@ test('部分區塊與最大容差內的必要顏色仍可命中', () => {
 });
 
 test('追蹤器跨兩次擷取確認掉落，地面預警共用同一畫格', () => {
-  const frame = makeFrame(144, 114);
+  let frame = makeFrame(144, 114);
   paint(frame, 41, 45, magnetSample);
   paint(frame, 82, 45, potionSamples[1]);
   let captures = 0;
@@ -195,7 +195,8 @@ test('追蹤器跨兩次擷取確認掉落，地面預警共用同一畫格', ()
     }),
   };
   try {
-    const tracker = track({ width: 150, height: 122, clientWidth: 150, clientHeight: 122 });
+    const canvas = { width: 150, height: 122, clientWidth: 150, clientHeight: 122 };
+    const tracker = track(canvas);
     assert.equal(tracker.read(0, 'magnet'), null);
     assert.equal(tracker.read(0, 'potion'), null);
     assert.equal(tracker.readHazards(0)(0.5, 0.5), false);
@@ -210,10 +211,42 @@ test('追蹤器跨兩次擷取確認掉落，地面預警共用同一畫格', ()
     }
     assert.equal(captures, 2);
     assert.equal(tracker.read(1000, 'magnet'), null);
-    tracker.close();
+
+    Object.assign(canvas, { width: 334, height: 278, clientWidth: 334, clientHeight: 278 });
+    frame = makeFrame(320, 261);
+    for (let y = 0; y < frame.height; y += 1) {
+      for (let x = 0; x < frame.width; x += 1) {
+        const radius = Math.hypot((x - 160) / 60, (y - 130) / 38);
+        const rgb = Math.abs(radius - 1) < 0.03 ? [244, 132, 88] : radius < 1 ? [84, 68, 52] : [41, 75, 57];
+        frame.data.set([...rgb, 255], 4 * (y * frame.width + x));
+      }
+    }
+    const warning = tracker.readHazards(1210);
+    assert.equal(warning(0.5, 0.49), true);
     assert.equal(tracker.read(1210, 'magnet'), null);
-    assert.equal(tracker.readHazards(1210), null);
-    assert.equal(captures, 3);
+    assert.equal(tracker.read(1210, 'potion'), null);
+    frame.data.fill(0);
+    assert.equal(tracker.readHazards(1420)(0.5, 0.49), false);
+    assert.equal(warning(0.5, 0.49), true, '重用工作陣列後仍可查詢上一張紅色預警');
+    assert.equal(tracker.read(1420, 'magnet'), null);
+    assert.equal(tracker.read(1420, 'potion'), null);
+
+    paintGround(frame, 'magnet');
+    paint(frame, 141, 122, magnetSample, 1.54);
+    paint(frame, 199, 133, potionSamples[2], 1.54);
+    assert.equal(tracker.read(1630, 'magnet'), null);
+    assert.equal(tracker.read(1630, 'potion'), null);
+    for (const [kind, detect] of [['magnet', findMagnet], ['potion', findPotion]]) {
+      const marker = detect(frame);
+      assert.deepEqual(tracker.read(1840, kind), {
+        x: (7 + marker.x * 320) / 334,
+        y: (5 + marker.y * 261) / 278,
+      });
+    }
+    tracker.close();
+    assert.equal(tracker.read(2050, 'magnet'), null);
+    assert.equal(tracker.readHazards(2050), null);
+    assert.equal(captures, 7);
   } finally {
     if (previousDocument === undefined) delete global.document;
     else global.document = previousDocument;

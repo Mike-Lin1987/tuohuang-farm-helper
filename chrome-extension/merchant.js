@@ -2,7 +2,11 @@
   'use strict';
 
   const tiers = ['綠', '藍', '紫', '金', '紅'];
-  const saleTiers = new Set(['0', '1']);
+  const saleCeilings = Object.freeze({ blue: '藍色以下', purple: '紫色以下', gold: '金色以下' });
+  const ceilingLimits = { blue: 1, purple: 2, gold: 3 };
+  const saleCeiling = value => typeof value === 'string' && Object.hasOwn(saleCeilings, value) ? value : 'blue';
+  const requiresRingAudit = config => config.reboot || saleCeiling(config.saleCeiling) !== 'blue';
+  const slotIndex = /^(?:0|[1-9]\d*)$/u;
   const rebootRing = /^reboot\s*[\p{Script=Han}]*(?:之戒|戒指)(?:\s*\+\d+)?$/iu;
   const filters = [
     ['職業', 'button[data-job="all"]', '全部'],
@@ -11,8 +15,9 @@
   ];
 
   function inventoryCount(shop) {
-    const count = shop.querySelector('.u2s-foot')?.innerText.match(/(\d+)\s*\/\s*\d+\s*格/u);
-    return count ? Number(count[1]) : null;
+    const count = shop.querySelector('.u2s-foot .u2s-cnt')?.innerText.trim().match(/^(\d+)\s*\/\s*(\d+)\s*格$/u);
+    const used = Number(count?.[1]);
+    return Number.isSafeInteger(used) && used <= Number(count[2]) ? used : null;
   }
 
   function itemTier(item) {
@@ -39,7 +44,7 @@
 
     const items = new Map();
     const indexes = cells.map(cell => cell.getAttribute('data-index'));
-    if (indexes.some(index => !/^\d+$/u.test(index)) || new Set(indexes).size !== Number(usage[2])) return { type: 'stop' };
+    if (indexes.some(index => !slotIndex.test(index)) || new Set(indexes).size !== Number(usage[2])) return { type: 'stop' };
     let pending;
     for (const cell of occupied) {
       const index = cell.getAttribute('data-index');
@@ -62,7 +67,16 @@
     return { type: 'lock', items, index, name, button };
   }
 
-  function planBulk(panel, checkedItems) {
+  function sameInventory(before, after, locking) {
+    return Boolean(after && before.size === after.size && [...before].every(([index, item]) => {
+      const next = after.get(index);
+      return next && next.name === item.name && next.tier === item.tier && next.locked === (index === locking || item.locked);
+    }));
+  }
+
+  function planBulk(panel, checkedItems, requestedCeiling) {
+    const ceiling = saleCeiling(requestedCeiling);
+    const limit = ceilingLimits[ceiling];
     const quality = [...panel.querySelectorAll('button[data-tier]')];
     const schemaMatches = quality.length === tiers.length && quality.every((button, index) =>
       button.getAttribute('data-tier') === String(index) && button.innerText.trim() === tiers[index] &&
@@ -78,38 +92,57 @@
       return { type: 'stop', reason: '一鍵賣的背包範圍無法辨識。' };
     }
 
-    const candidate = quality.find(button => !saleTiers.has(button.getAttribute('data-tier')) && button.getAttribute('aria-pressed') === 'true') ??
-      quality.find(button => saleTiers.has(button.getAttribute('data-tier')) && button.getAttribute('aria-pressed') === 'false') ??
+    const candidate = quality.find((button, index) => index > limit && button.getAttribute('aria-pressed') === 'true') ??
+      quality.find((button, index) => index <= limit && button.getAttribute('aria-pressed') === 'false') ??
       scope.find(filter => !filter.button.classList.contains('on'))?.button ?? (includesAffixes ? null : retention);
-    const submit = panel.querySelector('button[data-act="ok"]');
-    const countMatch = submit?.innerText.trim().match(/^賣出\s*([\d,]+)\s*件$/u);
-    const count = countMatch ? Number(countMatch[1].replace(/,/g, '')) : null;
+    const submit = panel.querySelector('button.ok[data-act="ok"]');
+    const label = submit?.innerText.trim() ?? '';
+    const armed = submit?.classList.contains('arm');
+    const summary = panel.querySelector('.u2b-sum .c b')?.innerText.trim() ?? '';
+    const count = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/u.test(summary) ? Number(summary.replace(/,/g, '')) : null;
     const preview = [...panel.querySelectorAll('button.u2b-slot')];
-    const fingerprint = JSON.stringify([quality.map(b => b.getAttribute('aria-pressed')), scope.map(f => f.button.classList.contains('on')),
-      includesAffixes, count, preview.length]);
+    const slots = preview.map(item => ({ index: item.getAttribute('data-ix'), uid: item.getAttribute('data-uid'),
+      tier: itemTier(item), out: item.classList.contains('out') }));
+    const signature = JSON.stringify([ceiling, count, slots.map(item => [item.index, item.uid, item.tier, item.out])
+      .sort((a, b) => Number(a[0]) - Number(b[0]))]);
+    const fingerprint = JSON.stringify([quality.map(b => b.getAttribute('aria-pressed')),
+      scope.map(f => f.button.classList.contains('on')), includesAffixes, label, armed, signature]);
+    const stop = reason => ({ type: 'stop', reason, fingerprint });
 
+    if (!submit || armed !== (label === '再按一次確定')) return stop('一鍵賣的確認按鈕無法辨識，已停止販售。');
+    if (preview.some(item => item.classList.contains('kept'))) return stop('預覽含手動保留裝備，請手動核對並完成販售。');
+    if (armed && candidate) return stop('一鍵賣等待二次確認時篩選已變更，已停止販售。');
     if (candidate) return { type: 'filter', button: candidate, fingerprint };
-    const zero = count === 0 || /沒有符合|沒有可賣|沒有可售|(?:賣出|可賣|可售|符合)\s*0\s*件/u.test(panel.innerText);
-    if (zero && preview.length === 0) {
-      const cancel = [...panel.querySelectorAll('button[data-act="no"]')].find(b => b.innerText.trim() === '取消');
-      return { type: 'empty', button: cancel, count: 0, fingerprint };
+
+    if ((limit > 1 && !checkedItems) || slots.some(item => !slotIndex.test(item.index) || !item.uid?.trim() ||
+      item.tier === null || Number(item.tier) > limit) || new Set(slots.map(item => item.index)).size !== slots.length ||
+      new Set(slots.map(item => item.uid)).size !== slots.length) {
+      return stop('一鍵賣的裝備身分或品階無法核對，已停止販售。');
+    }
+    if (checkedItems && slots.some(item => {
+      const entry = checkedItems.get(item.index);
+      return !entry || entry.locked || entry.ring || entry.tier !== item.tier;
+    })) return stop('一鍵賣預覽與已核對的背包不符，已停止販售。');
+
+    const effective = slots.filter(item => !item.out);
+    const empty = Boolean(panel.querySelector('.u2b-sum .none'));
+    if (!armed && empty && !effective.length && (count === null || count === 0) && submit.classList.contains('off')) {
+      const cancel = panel.querySelector('button[data-act="no"]');
+      return { type: 'empty', button: cancel?.innerText.trim() === '取消' ? cancel : null, count: 0, fingerprint };
+    }
+    const buttonCount = label.match(/^賣出\s*(\d+(?:,\d{3})*)\s*件$/u);
+    if (empty || !Number.isSafeInteger(count) || count <= 0 || count !== effective.length ||
+        submit.disabled || submit.classList.contains('off') || (!armed && Number(buttonCount?.[1].replace(/,/g, '')) !== count)) {
+      return stop('一鍵賣實售件數與預覽不符，已停止販售。');
     }
 
-    const tiersMatch = preview.every(item => saleTiers.has(itemTier(item)));
-    if (!count || count !== preview.length || !tiersMatch || submit.disabled) {
-      return { type: 'stop', reason: '一鍵賣預覽未能核對為全部綠裝與藍裝。', fingerprint };
-    }
-    if (checkedItems) {
-      const indexes = preview.map(item => item.getAttribute('data-ix'));
-      if (new Set(indexes).size !== preview.length || preview.some((item, i) => {
-        const entry = checkedItems.get(indexes[i]);
-        return !entry || entry.locked || entry.ring || entry.tier !== itemTier(item);
-      })) return { type: 'stop', reason: '一鍵賣預覽與已核對的背包不符，已停止販售。', fingerprint };
-    }
-    return { type: 'sell', button: submit, count, fingerprint };
+    const needsConfirmation = effective.some(item => Number(item.tier) >= 2);
+    if (armed && !needsConfirmation) return stop('確認畫面與預覽品階不符，已停止販售。');
+    return { type: armed ? 'armed' : needsConfirmation ? 'arm' : 'sell', button: submit, count, signature, fingerprint };
   }
 
-  const merchant = Object.freeze({ inventoryCount, itemTier, isRebootRing, planRebootInventory, planBulk });
+  const merchant = Object.freeze({ saleCeilings, saleCeiling, requiresRingAudit, inventoryCount, itemTier,
+    isRebootRing, planRebootInventory, sameInventory, planBulk });
   if (typeof module === 'object') module.exports = merchant;
   else globalThis.TuohuangMerchant = merchant;
 })();

@@ -10,10 +10,10 @@
   const sampleTolerance = scale => scale >= 1.45 ? 2 : 1;
   const maxTolerance = sampleTolerance(maxScale);
   const magnetOutline = (1 << 2) | (1 << 3);
+  const magnetColors = (1 << 1) | magnetOutline;
 
   // 將各錨點區塊可觸及的顏色合併，包含跨區塊的比對位置與容差。
-  function expandTileColors(colors, columns, rows, maxX, minY, maxY) {
-    const expanded = new Uint8Array(colors.length);
+  function expandTileColors(colors, expanded, columns, rows, maxX, minY, maxY) {
     const right = Math.floor((tileSize - 1 + maxX) / tileSize);
     const above = Math.floor(minY / tileSize);
     const below = Math.floor((tileSize - 1 + maxY) / tileSize);
@@ -34,6 +34,14 @@
     return expanded;
   }
 
+  function tileColors(work, size) {
+    if (work.colors?.length !== size) {
+      work.colors = new Uint8Array(size);
+      work.nearby = null;
+    } else work.colors.fill(0);
+    return work.colors;
+  }
+
   function color(red, green, blue, alpha) {
     if (alpha < 135) return 0;
     if (blue >= 103 && blue - red >= 40 && blue - green >= 22) return 1;
@@ -42,11 +50,13 @@
     return 0;
   }
 
-  function findMagnet({ width, height, data }) {
-    const pixels = new Uint8Array(width * height);
+  function findMagnet({ width, height, data }, work = {}) {
+    if (work.pixels?.length !== width * height) work.pixels = new Uint8Array(width * height);
+    const { pixels } = work;
     const tileColumns = Math.ceil(width / tileSize);
     const tileRows = Math.ceil(height / tileSize);
-    const colors = new Uint8Array(tileColumns * tileRows);
+    const colors = tileColors(work, tileColumns * tileRows);
+    let frameColors = 0;
     for (let y = 0; y < height; y += 1) {
       const tileRow = Math.floor(y / tileSize) * tileColumns;
       for (let x = 0; x < width; x += 1) {
@@ -54,11 +64,17 @@
         const k = i * 4;
         const kind = color(data[k], data[k + 1], data[k + 2], data[k + 3]);
         pixels[i] = kind;
-        if (kind >= 2) colors[tileRow + Math.floor(x / tileSize)] |= 1 << kind;
+        if (kind) {
+          const bit = 1 << kind;
+          frameColors |= bit;
+          if (kind >= 2) colors[tileRow + Math.floor(x / tileSize)] |= bit;
+        }
       }
     }
     // 紅色 [7, 6] 和黃色 [12, -3] 都是精驗必需的錨點。
-    const nearby = expandTileColors(colors, tileColumns, tileRows, Math.ceil(12 * maxScale) + maxTolerance,
+    if ((frameColors & magnetColors) !== magnetColors) return null;
+    work.nearby ??= new Uint8Array(colors.length);
+    const nearby = expandTileColors(colors, work.nearby, tileColumns, tileRows, Math.ceil(12 * maxScale) + maxTolerance,
       -Math.ceil(3 * maxScale) - maxTolerance, Math.ceil(6 * maxScale) + maxTolerance);
 
     const hits = (x, y, kind, tolerance) => {
@@ -78,29 +94,33 @@
     };
 
     let best = null;
-    for (let index = 0; index < pixels.length; index += 1) {
-      if (pixels[index] !== 1) continue;
-      const x = index % width;
-      const y = Math.floor(index / width);
-      const tile = Math.floor(y / tileSize) * tileColumns + Math.floor(x / tileSize);
-      if ((nearby[tile] & magnetOutline) !== magnetOutline) continue;
-      for (const scale of scales) {
-        if (y < scale * 4 || x + scale * 16 >= width || y + scale * 10 >= height) continue;
-        const slack = sampleTolerance(scale);
-        if (!hits(x - 2 * scale, y - 2 * scale, 1, slack)) continue;
-        if (!hits(x + 7 * scale, y + 6 * scale, 3, slack)) continue;
-        if (!hits(x + 12 * scale, y - 3 * scale, 2, slack)) continue;
+    for (let y = 0; y < height; y += 1) {
+      const row = y * width;
+      const tileRow = Math.floor(y / tileSize) * tileColumns;
+      for (let column = 0; column < tileColumns; column += 1) {
+        if ((nearby[tileRow + column] & magnetOutline) !== magnetOutline) continue;
+        const end = Math.min(width, (column + 1) * tileSize);
+        for (let x = column * tileSize; x < end; x += 1) {
+          if (pixels[row + x] !== 1) continue;
+          for (const scale of scales) {
+            if (y < scale * 4 || x + scale * 16 >= width || y + scale * 10 >= height) continue;
+            const slack = sampleTolerance(scale);
+            if (!hits(x - 2 * scale, y - 2 * scale, 1, slack)) continue;
+            if (!hits(x + 7 * scale, y + 6 * scale, 3, slack)) continue;
+            if (!hits(x + 12 * scale, y - 3 * scale, 2, slack)) continue;
 
-        let redHits = 0;
-        for (const [dx, dy] of red) if (hits(x + dx * scale, y + dy * scale, 3, slack)) redHits += 1;
-        if (redHits < 2) continue;
-        let yellowHits = 0;
-        for (const [dx, dy] of yellow) if (hits(x + dx * scale, y + dy * scale, 2, slack)) yellowHits += 1;
-        if (yellowHits < 5) continue;
-        // 用兩個以上的紅色錨點與上、右黃色輪廓排除單色藥水和傷害數字。
-        const target = { x: (x + 8 * scale) / width, y: (y + 4 * scale) / height };
-        const score = redHits * 2 + yellowHits - Math.hypot(target.x - 0.5, target.y - 0.5);
-        if (!best || score > best.score) best = { ...target, score };
+            let redHits = 0;
+            for (const [dx, dy] of red) if (hits(x + dx * scale, y + dy * scale, 3, slack)) redHits += 1;
+            if (redHits < 2) continue;
+            let yellowHits = 0;
+            for (const [dx, dy] of yellow) if (hits(x + dx * scale, y + dy * scale, 2, slack)) yellowHits += 1;
+            if (yellowHits < 5) continue;
+            // 用兩個以上的紅色錨點與上、右黃色輪廓排除單色藥水和傷害數字。
+            const target = { x: (x + 8 * scale) / width, y: (y + 4 * scale) / height };
+            const score = redHits * 2 + yellowHits - Math.hypot(target.x - 0.5, target.y - 0.5);
+            if (!best || score > best.score) best = { ...target, score };
+          }
+        }
       }
     }
     return best;
@@ -130,7 +150,7 @@
   const anyLiquid = liquidBits.red | liquidBits.pink | liquidBits.purple;
   const whiteBit = 8;
 
-  function findPotion({ width, height, data }) {
+  function findPotion({ width, height, data }, work = {}) {
     const matches = (k, test) => {
       return data[k + 3] >= 135 && test(data[k], data[k + 1], data[k + 2]);
     };
@@ -153,7 +173,8 @@
     // 第一個反光點連同容差至多向右 36、向下 25 像素，落在原本的 41 × 27 反光視窗內。
     const tileColumns = Math.ceil(width / tileSize);
     const tileRows = Math.ceil(height / tileSize);
-    const colors = new Uint8Array(tileColumns * tileRows);
+    const colors = tileColors(work, tileColumns * tileRows);
+    let frameColors = 0;
     for (let y = 0; y < height; y += 1) {
       const tileRow = Math.floor(y / tileSize) * tileColumns;
       for (let x = 0; x < width; x += 1) {
@@ -166,12 +187,17 @@
           if (potionColors.red(r, g, b)) mask |= liquidBits.red;
           if (potionColors.pink(r, g, b)) mask |= liquidBits.pink;
           if (potionColors.purple(r, g, b)) mask |= liquidBits.purple;
-          if (mask) colors[tileRow + Math.floor(x / tileSize)] |= mask;
+          if (mask) {
+            frameColors |= mask;
+            colors[tileRow + Math.floor(x / tileSize)] |= mask;
+          }
         }
       }
     }
     // 第一個反光點為 [8, 4] 或 [16, 11]，第一個液體點為 [8, 10] 或 [14, 14]。
-    const nearby = expandTileColors(colors, tileColumns, tileRows,
+    if (!(frameColors & whiteBit) || !(frameColors & anyLiquid)) return null;
+    work.nearby ??= new Uint8Array(colors.length);
+    const nearby = expandTileColors(colors, work.nearby, tileColumns, tileRows,
       Math.ceil(16 * maxScale) + maxTolerance, 0, Math.ceil(14 * maxScale) + maxTolerance);
 
     let best = null;
@@ -212,11 +238,13 @@
   function findHazards({ width, height, data }) {
     const columns = Math.floor(width / warningStep);
     const rows = Math.floor(height / warningStep);
-    const cells = new Uint8Array(columns * rows);
-    if (!cells.length) return () => false;
+    if (!columns || !rows) return () => false;
+    let cells;
 
     const edge = at => {
-      const [r, g, b] = [data[at], data[at + 1], data[at + 2]];
+      const r = data[at];
+      const g = data[at + 1];
+      const b = data[at + 2];
       if (r >= 166 && g >= 38 && g <= 175 && r - g >= 40 && g - b >= 8 && r - b >= 76) return 1;
       if (b >= 175 && g >= 113 && b - r >= 70 && g - r >= 38) return 2;
       return 0;
@@ -288,6 +316,7 @@
           if (neighbors < (span.clipped ? 7 : 4)) continue;
           const mark = span.kind === 1 ? 1 : sideways ? 2 : 4;
           const last = Math.min(sideways ? columns : rows, Math.ceil(span.right / warningStep));
+          cells ??= new Uint8Array(columns * rows);
           for (let along = Math.floor(span.left / warningStep); along < last; along += 1) {
             cells[sideways ? line * columns + along : along * columns + line] |= mark;
           }
@@ -297,6 +326,8 @@
 
     scan(true);
     scan(false);
+    // 每張場景畫格使用自己的格網，舊的預警查詢閉包仍指向原本的畫格。
+    if (!cells) return () => false;
     return (x, y) => {
       const col = Math.floor(x * width / warningStep);
       const row = Math.floor(y * height / warningStep);
@@ -329,7 +360,7 @@
     let hazardsAt = -Infinity;
     let hazards = null;
     let frame;
-    const markers = { magnet: { detect: findMagnet }, potion: { detect: findPotion } };
+    const markers = { magnet: { detect: findMagnet, work: {} }, potion: { detect: findPotion, work: {} } };
 
     function close() {
       stopped = true;
@@ -379,7 +410,7 @@
         const state = markers[kind];
         if (state.scannedAt === scannedAt) return state.confirmed;
         const { pixels, x, y, w, h, width, height } = frame;
-        const marker = state.detect(pixels);
+        const marker = state.detect(pixels, state.work);
         const point = marker ? { x: (x + marker.x * w) / width, y: (y + marker.y * h) / height } : null;
         const previous = state.previous;
         const stable = point && previous && scannedAt - state.scannedAt <= 750 &&
