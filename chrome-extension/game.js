@@ -130,6 +130,8 @@
   const idleStatus = status.textContent;
   const saleReviewStatus = '請核對背包與本次販售結果，再關閉商店。';
   const merchantScreen = '.u2-scr-shop[aria-label="摩根 的商店"]';
+  const bulkSaleScreen = '.u2-scr-bulk';
+  const saleReturnTimeout = '販售流程後無法確認已返回獵人營地，刷圖已停止。';
   const commissionStatus = panel.getElementById('farm-commission');
   const limit = panel.getElementById('round-limit');
   const start = panel.getElementById('start');
@@ -501,13 +503,17 @@
       return { type: 'ring-bag', key: `ring-bag:${action.type}:${action.index ?? ''}`, action };
     }
 
-    const shop = document.querySelector(merchantScreen);
-    const bulk = document.querySelector('.u2-scr-bulk.u2b-eq .u2b-card');
-    if (visible(shop) && visible(bulk)) {
+    const shops = [...document.querySelectorAll(merchantScreen)].filter(visible);
+    if (shops.length > 1) return { type: 'unknown', key: 'merchant-dialog' };
+    const shop = shops[0];
+    const bulkLayers = [...document.querySelectorAll(bulkSaleScreen)].filter(visible);
+    const bulk = bulkLayers.length === 1 && bulkLayers[0].matches('.u2b-eq') ? bulkLayers[0].querySelector('.u2b-card') : null;
+    if (shop && visible(bulk)) {
       const action = merchant.planBulk(bulk, auditRings ? run?.ringAudit : undefined, config.saleCeiling);
       return { type: 'bulk-sale', key: `bulk:${action.fingerprint ?? 'unknown'}`, action, bulk, shop };
     }
-    if (visible(shop)) {
+    if (bulkLayers.length) return { type: 'unknown', key: 'bulk-dialog' };
+    if (shop) {
       const inventory = merchant.inventoryCount(shop);
       return { type: 'merchant', key: `merchant:${inventory}`, inventory,
         button: one(/^一鍵賣裝備$/u, shop), close: one(/^關閉$/u, shop) };
@@ -1398,6 +1404,41 @@
     action.button.click();
   }
 
+  function closeSaleShop(screen, now) {
+    if (!enabled(screen.close) || !commission.exposed(screen.close)) {
+      return halt('無法操作摩根商店的關閉按鈕，請確認遊戲畫面。');
+    }
+    run.saleReturn.closing = true;
+    return click(screen.close, screen, now, '關閉摩根商店，等待確認返回獵人營地。');
+  }
+
+  function beginSaleReturn(screen, now, inventory, message) {
+    run.phase = 'sale-return';
+    run.saleReturn = { inventory, expires: now + 9000 };
+    return screen.type === 'merchant' ? closeSaleShop(screen, now) : click(screen.action.button, screen, now, message);
+  }
+
+  function handleSaleReturn(screen, now) {
+    const returning = run.saleReturn;
+    if (now >= returning.expires) return halt(saleReturnTimeout);
+    if (screen.type === 'camp' && commission.exposed(screen.button)) {
+      if (returning.campButton !== screen.button) {
+        returning.campButton = screen.button;
+        returning.campAt = now;
+      }
+      if (now - returning.campAt < 260) return;
+      const ringMessage = run.ringsLocked ? `累計新上鎖 ${run.ringsLocked} 枚 Reboot 戒指。` : '';
+      const message = `已完成 ${run.done} 場，累計賣出 ${run.sold} 件裝備。本場出售上限為${merchant.saleCeilings[run.config.saleCeiling]}。${ringMessage}已返回獵人營地。`;
+      if (run.done >= run.limit) return halt(message);
+      run.phase = 'camp';
+      return report(message);
+    }
+    returning.campButton = null;
+    if (screen.type === 'merchant' && !returning.closing && screen.inventory === returning.inventory) {
+      return closeSaleShop(screen, now);
+    }
+  }
+
   function handleMerchant(screen, now) {
     const needsAudit = merchant.requiresRingAudit(run.config);
     if (screen.type === 'ring-bag') {
@@ -1435,6 +1476,7 @@
     }
 
     if (screen.type === 'camp') {
+      if (run.sale) return halt('售出畫面已關閉，但背包格數未核對成功。');
       if (needsAudit && !run.ringAudit) {
         if (run.ringLock || !screen.character) return halt('無法核對 Reboot 戒指的背包狀態，已停止販售。');
         return click(screen.character, screen, now, '打開角色背包，檢查 Reboot 戒指。');
@@ -1466,16 +1508,13 @@
           return;
         }
         run.sold += run.sale.count;
-        const ringMessage = run.ringsLocked ? `累計新上鎖 ${run.ringsLocked} 枚 Reboot 戒指。` : '';
-        const message = `已完成 ${run.done} 場，累計賣出 ${run.sold} 件裝備。本場出售上限為${merchant.saleCeilings[run.config.saleCeiling]}。${ringMessage}`;
-        if (run.done >= run.limit) return halt(message);
-        if (!screen.close) return halt(`${message} 請關閉商店再出發。`);
-        run.phase = 'camp';
-        return click(screen.close, screen, now, message);
+        return beginSaleReturn(screen, now, screen.inventory);
       }
-      if (screen.inventory === null || !screen.button || (needsAudit && screen.inventory !== run.ringAudit.size)) {
-        return halt('摩根商店的背包格數或一鍵賣入口無法核對。');
+      if (screen.inventory === null || (needsAudit && screen.inventory !== run.ringAudit.size)) {
+        return halt('摩根商店的背包格數無法核對。');
       }
+      if (screen.inventory === 0) return beginSaleReturn(screen, now, 0);
+      if (!enabled(screen.button) || !commission.exposed(screen.button)) return halt('摩根商店的一鍵賣入口無法操作。');
       run.inventoryBefore = screen.inventory;
       return click(screen.button, screen, now, '開啟一鍵賣裝備。');
     }
@@ -1497,6 +1536,9 @@
       return halt('一鍵賣二次確認前的裝備或篩選已變更，已停止販售。');
     }
     if (action.type === 'filter') return click(action.button, screen, now, `設定出售品階為${ceiling}。`);
+    if (action.type === 'empty') {
+      return beginSaleReturn(screen, now, run.inventoryBefore, `背包沒有${ceiling}的可售裝備，取消一鍵賣。`);
+    }
     if (action.count > run.inventoryBefore) return halt('待出售件數超出商店顯示的背包數量。');
     if (action.type === 'arm') {
       run.saleArm = { bulk, signature: action.signature, expires: now + 2400 };
@@ -1505,7 +1547,7 @@
     if (action.type === 'armed' && !receipt) return halt('一鍵賣已有外來二次確認，請手動核對。');
     run.saleArm = null;
     run.sale = { count: action.count, at: now };
-    return click(action.button, screen, now, action.count ? `送出本場 ${action.count} 件待售裝備。` : `背包沒有${ceiling}的可售裝備。`);
+    return click(action.button, screen, now, `送出本場 ${action.count} 件待售裝備。`);
   }
 
   const battleScreens = ['battle', 'chest', 'stored-upgrades', 'result'];
@@ -1527,8 +1569,9 @@
       case 'ring-bag':
         return (type === 'ring-bag' && key !== pending.key) || (type === 'camp' && Boolean(run.ringAudit));
       case 'merchant':
-        return type === (run.phase === 'camp' ? 'camp' : 'bulk-sale');
+        return type === (run.phase === 'sale-return' ? 'camp' : 'bulk-sale');
       case 'bulk-sale':
+        if (run.phase === 'sale-return') return type === 'merchant' || type === 'camp';
         return run.sale ? type === 'merchant' : type === 'bulk-sale' && key !== pending.key;
       default:
         return false;
@@ -1582,8 +1625,12 @@
     }
     const launchBattle = run.phase === 'launch' && screen.minimap && Boolean(readMinimap(screen.minimap)?.player);
     if (pending && !pendingProgress(pending, screen, stableCards, launchBattle)) {
+      if (run.phase === 'merchant' && run.sale && now - run.sale.at > 6000) {
+        return halt('送出一鍵賣後，無法確認背包格數。');
+      }
       if (now > pending.expires) halt(run.ringLock ? '未收到 Reboot 戒指已上鎖的確認，已停止販售。'
-        : run.phase === 'commission' ? '結算後未確認返回獵人營地或載入拓荒委託，已停止販售。' : '按鈕狀態沒有改變，請確認遊戲畫面。');
+        : run.phase === 'commission' ? '結算後未確認返回獵人營地或載入拓荒委託，已停止販售。'
+        : run.phase === 'sale-return' ? saleReturnTimeout : '按鈕狀態沒有改變，請確認遊戲畫面。');
       return;
     }
     if (pending?.takeButton && !pending.takeAccepted && screen.type === 'cards' && pending.key === screen.key) {
@@ -1606,6 +1653,7 @@
       run.phase = 'battle';
     }
     if (run.phase === 'commission') return handleCommission(screen, now);
+    if (run.phase === 'sale-return') return handleSaleReturn(screen, now);
     const inCamp = run.phase === 'camp';
     const selling = run.phase === 'merchant';
     const expected = selling ? ['camp', 'ring-bag', 'merchant', 'bulk-sale'].includes(screen.type) : inCamp ? ['camp', 'map'].includes(screen.type)
@@ -1678,6 +1726,7 @@
         run.inventoryBefore = null;
         run.sale = null;
         run.saleArm = null;
+        run.saleReturn = null;
         run.ringAudit = null;
         run.ringRoster = null;
         run.ringCheckedAt = null;
@@ -1809,7 +1858,7 @@
   window.addEventListener('pagehide', () => pauseRun(), { signal: lifecycle.signal });
   document.addEventListener('click', event => {
     if (!event.isTrusted) return;
-    if (run?.saleArm && event.target.closest?.('.u2-scr-bulk')) {
+    if (run?.saleArm && event.target.closest?.(bulkSaleScreen)) {
       halt('已偵測到手動操作一鍵賣，助手已停止販售。');
     }
     const active = run ?? suspended;

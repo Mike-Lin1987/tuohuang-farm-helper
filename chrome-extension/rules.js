@@ -13,7 +13,8 @@
   });
 
   const clean = (text = '') => text.normalize('NFKC').replace(/[\s\u200b-\u200d]+/gu, ' ').trim();
-  const jobs = Object.freeze(['英雄', '聖騎士', '黑騎士', '火毒', '冰雷', '主教', '箭神', '神射手', '夜使者', '暗影神偷', '拳霸', '槍神']);
+  const jobs = Object.freeze(['英雄', '聖騎士', '黑騎士', '火毒', '冰雷', '主教', '箭神', '神射手',
+    '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者']);
   const difficulties = Object.freeze(['普通', '困難', '惡夢', '地獄', '煉獄']);
   const maps = Object.freeze([
     { name: '冒險者修練場3', area: '楓之島' },
@@ -30,6 +31,8 @@
     箭神: ['暴風神射', '箭雨'], 夜使者: ['風魔手裏劍'],
     暗影神偷: [...profile.skills, profile.fallback, '落葉斬', '楓幣炸彈', '致命暗殺', '煙幕彈', '隱身術', '飛刀斬'],
     拳霸: ['魔龍降臨'], 槍神: ['瞬‧迅雷', '海盜魚雷'],
+    龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
+    影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
   });
   function skillName(value) {
     if (typeof value !== 'string') return '';

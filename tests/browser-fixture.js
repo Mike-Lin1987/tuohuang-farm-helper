@@ -6,6 +6,10 @@
   const fixtureOptions = new URLSearchParams(location.search);
   const talentActivation = fixtureOptions.get('talent-activation');
   const fixtureJob = fixtureOptions.get('job') || (talentActivation ? '英雄' : '暗影神偷');
+  const jobCards = fixtureOptions.has('job-cards') && {
+    龍魔導: ['火輪舞', '閃電球'],
+    影武者: ['狂刃風暴', '翔空落葉斬'],
+  }[fixtureJob];
   const missingOpening = fixtureOptions.get('opening-missing');
   const openingOrder = fixtureOptions.get('opening-order');
   const checkPickupRange = fixtureOptions.has('pickup-range');
@@ -129,7 +133,9 @@
     const index = String(nextSlot++);
     pockets.push({ index, uid: `裝備-${index}`, tier, name, locked });
   }
-  const initialTiers = saleTrial === 'all-blue' ? ['1', '1'] : saleTrial === 'empty' ? ['4'] : ['0', '1', '2', '3', '4'];
+  const zeroInventory = saleTrial?.startsWith('zero-');
+  const initialTiers = zeroInventory ? [] : saleTrial === 'all-blue' ? ['1', '1'] :
+    saleTrial?.startsWith('empty') ? ['4'] : ['0', '1', '2', '3', '4'];
   for (const tier of initialTiers) addItem(tier);
   if (rebootCase && rebootCase !== 'empty') {
     addItem('3', 'Reboot海賊之戒', true);
@@ -137,7 +143,7 @@
     addItem('1', 'Reboot披風');
     addItem('0', '已收藏的綠裝', true);
   }
-  if (saleTrial && saleTrial !== 'all-blue') {
+  if (saleTrial && !zeroInventory && saleTrial !== 'all-blue') {
     addItem('3', '已收藏金裝', true);
     addItem('3', '已強化金裝');
     pockets.at(-1).enhanced = true;
@@ -387,16 +393,19 @@
     dialog.setAttribute('aria-label', '技能天賦');
     const stage = node('div', '', 'u2-stage');
     stage.append(node('h3', '技能天賦' + fixtureJob));
-    for (const name of ['測試主動技能', '測試被動技能']) {
+    for (const name of jobCards || ['測試主動技能', '測試被動技能']) {
       const skill = button('', () => {}, 'u2t-sk');
       skill.append(node('span', name, 'lb'));
       stage.append(skill);
     }
-    const branch = button('', () => {}, 'u2t-nd');
-    const label = node('span', '測試分支', 'lb');
-    label.append(node('span', '加成', 'u2t-kd'));
-    branch.append(label);
-    stage.append(branch, button('返回', () => windows.replaceChildren()));
+    if (!jobCards) {
+      const branch = button('', () => {}, 'u2t-nd');
+      const label = node('span', '測試分支', 'lb');
+      label.append(node('span', '加成', 'u2t-kd'));
+      branch.append(label);
+      stage.append(branch);
+    }
+    stage.append(button('返回', () => windows.replaceChildren()));
     dialog.append(stage);
     windows.replaceChildren(dialog);
   }
@@ -712,6 +721,11 @@
       battle.append(inputCanvas);
     }
     hud.replaceChildren(battle);
+    if (jobCards) {
+      const status = node('div', '', 'oh-status');
+      status.append(node('div', fixtureJob, 'jb'));
+      hud.append(status);
+    }
     position = { x: 0.5, y: 0.5 };
     chest = null;
     gear = null;
@@ -733,6 +747,11 @@
     standingPickups = 0;
     lastStandingPickupAt = 0;
     keys.clear();
+    if (jobCards) {
+      cards('本局等級提升！Lv. 7', jobCards.map(name => [name, '強化・新技能', '', 0, 'Lv. 1']), () => {});
+      draw();
+      return;
+    }
     if (levelCardTrial) {
       if (levelCardTrial.startsWith('pending-talent')) {
         pendingTalentCards(levelCardTrial);
@@ -1211,8 +1230,23 @@
       showBulk(shop, inventory);
     });
     open.setAttribute('aria-label', '一鍵賣裝備');
-    const close = button('關閉', camp);
-    foot.append(inventory, open, close);
+    const close = button('關閉', () => {
+      if (saleTrial) record('關閉摩根商店');
+      camp();
+      if (saleTrial === 'empty-village-covered') {
+        const cover = node('div', '', 'fixture-cover');
+        Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: '100' });
+        document.getElementById('app').append(cover);
+      }
+    }, 'u2s-x');
+    close.setAttribute('data-act', 'x');
+    close.setAttribute('aria-label', '關閉');
+    foot.append(inventory);
+    if (saleTrial !== 'zero-hidden') {
+      if (saleTrial === 'zero-disabled') open.disabled = true;
+      foot.append(open);
+    }
+    foot.append(close);
     shop.append(foot);
     document.getElementById('app').append(shop);
   }
@@ -1225,7 +1259,12 @@
     let armed = saleTrial === 'foreign-arm';
     if (armed) Object.assign(filters, { tiers: new Set(['0', '1', '2', '3']), job: true, max: true, min: true, keep: false });
     function drawBulk() {
-      panel.replaceChildren(node('h3', '一鍵賣出裝備'));
+      const heading = node('h3', '一鍵賣出裝備', 'u2b-h');
+      const dismiss = button('', () => { record('點了一鍵賣標頭 X'); wrapper.remove(); }, 'u2b-x');
+      dismiss.setAttribute('data-act', 'no');
+      dismiss.setAttribute('aria-label', '關閉');
+      heading.append(dismiss);
+      panel.replaceChildren(heading);
       ['綠', '藍', '紫', '金', '紅'].forEach((label, index) => {
         const tier = String(index);
         const toggle = button(label, () => {
@@ -1260,15 +1299,21 @@
         panel.append(slot);
         previewSlots.set(item, slot);
       }
-      const cancel = button('取消', () => { record('取消空清單'); wrapper.remove(); });
+      const cancel = button('取消', () => {
+        record('取消空清單');
+        wrapper.remove();
+        if (saleTrial === 'empty-direct') camp();
+      }, 'no');
       cancel.setAttribute('data-act', 'no');
       const safe = !filters.tiers.has('4') && filters.job && filters.max && filters.min && !filters.keep && sellable.length > 0;
       const summary = node('div', '', 'u2b-sum');
       const count = node('span', '', sellable.length ? 'c' : 'none');
       if (sellable.length) count.append(node('b', String(sellable.length)));
+      else count.textContent = saleTrial === 'empty-loading' ? '載入中…' :
+        saleTrial === 'empty-retained' ? '全部都留下了' : '沒有符合條件的裝備';
       summary.append(count);
       panel.append(summary);
-      const commit = button(armed ? '再按一次確定' : `賣出 ${sellable.length} 件`, () => {
+      const commit = button(armed ? '再按一次確定' : sellable.length ? `賣出 ${sellable.length} 件` : '賣出', () => {
         if (rebootCase === 'swapped-preview') record('點擊置換預覽的販售確認');
         if (!safe) { record('販售範圍錯誤'); return; }
         if (!armed && sellable.some(item => Number(item.tier) > 1)) {
@@ -1287,11 +1332,22 @@
           inventory.textContent = `${pockets.length} / 240 格`;
           wrapper.remove();
         };
+        if (saleTrial === 'unconfirmed') return camp();
         if (saleTrial === 'reload') setTimeout(acknowledge, 4000);
         else acknowledge();
       }, `ok${armed ? ' arm' : ''}${sellable.length ? '' : ' off'}`);
       commit.setAttribute('data-act', 'ok');
-      panel.append(cancel, commit);
+      const footer = node('div', '', 'u2b-btns');
+      footer.append(cancel, commit);
+      panel.append(footer);
+      if (saleTrial === 'empty-covered' && !sellable.length) {
+        const cover = node('div', '', 'fixture-cover');
+        const parent = node('div', '');
+        parent.style.position = 'relative';
+        Object.assign(cover.style, { position: 'absolute', inset: '0', zIndex: '1' });
+        cancel.replaceWith(parent);
+        parent.append(cancel, cover);
+      }
       if (rebootCase === 'swapped-preview' && safe) {
         const ring = pockets.find(item => item.locked && item.name === 'Reboot戰士之戒');
         const ordinary = listed.find(item => item.tier === ring?.tier);
@@ -1986,6 +2042,7 @@
         openMerchant();
       } else camp();
     } else camp();
-  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || levelCardTrial) launch();
+  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || levelCardTrial ||
+    (jobCards && fixtureOptions.get('job-cards') === 'battle')) launch();
   else camp();
 })();

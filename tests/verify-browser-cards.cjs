@@ -5,6 +5,83 @@ const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.TUOHUANG_PLAYWRIGHT || 'playwright');
 
+async function verifyNewJobs(browser, fixture) {
+  const cases = [
+    { job: '龍魔導', otherJob: '影武者', alternate: '火輪舞', opening: '閃電球' },
+    { job: '影武者', otherJob: '龍魔導', alternate: '狂刃風暴', opening: '翔空落葉斬' },
+  ];
+  const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
+  try {
+    await context.addInitScript(() => { Math.random = () => 0; });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const panel = page.locator('#tuohuang-farm-controls');
+    const showSettings = () => panel.getByText('職業、技能與關卡', { exact: true }).click();
+    const selectJob = panel.locator('#farm-job');
+    const selectOpening = panel.locator('#farm-opening');
+    const status = panel.locator('[role=status]');
+    const matchStatus = text => status.filter({ hasText: text }).waitFor({ timeout: 7000 });
+    const fixtureFor = (job, stage) => `${fixture}?job=${encodeURIComponent(job)}&job-cards=${stage}`;
+
+    await page.goto(fixtureFor(cases[0].job, 'camp'));
+    await showSettings();
+    assert.equal(await selectJob.locator('option').count(), 14);
+    for (const { job, alternate, opening } of cases) {
+      assert.equal(await selectJob.locator(`option[value="${job}"]`).textContent(), job);
+      await selectJob.selectOption(job);
+      assert.equal(await selectOpening.inputValue(), '');
+      assert.equal(await panel.locator('#farm-opening-second').inputValue(), '');
+      assert.equal(await panel.locator('#farm-fallback').inputValue(), '');
+      const options = await selectOpening.locator('option').evaluateAll(entries => entries.map(option => option.value));
+      assert.ok(options.includes(alternate) && options.includes(opening));
+      assert.ok(!options.includes('迴旋斬'));
+      await selectOpening.selectOption(opening);
+    }
+
+    for (const { job, otherJob, alternate, opening } of cases) {
+      await page.goto(fixtureFor(job, 'camp'));
+      await showSettings();
+      await selectJob.selectOption(otherJob);
+      await panel.getByRole('button', { name: '開始', exact: true }).click();
+      await matchStatus(`請先在遊戲切換至「${otherJob}」。`);
+      await selectJob.selectOption(job);
+      assert.equal(await selectOpening.inputValue(), opening);
+      const game = page.locator('#app');
+      await game.getByRole('button', { name: '天賦', exact: true }).click();
+      await panel.getByText('補充技能清單', { exact: true }).click();
+      await panel.getByRole('button', { name: '讀取遊戲天賦', exact: true }).click();
+      await matchStatus(`已讀取「${job}」2 個技能名稱。`);
+      const seen = await page.evaluate(name => JSON.parse(localStorage.getItem('tuohuang-farm-settings')).seen[name], job);
+      assert.deepEqual(seen, [alternate, opening]);
+      await game.getByRole('button', { name: '返回', exact: true }).click();
+      await showSettings();
+      await panel.getByRole('button', { name: '開始', exact: true }).click();
+      await page.locator('#events').filter({ hasText: `選擇 ${opening}` }).waitFor({ timeout: 9000 });
+
+      const battlePage = await context.newPage();
+      try {
+        battlePage.on('pageerror', error => errors.push(error.message));
+        await battlePage.addInitScript(other => {
+          const key = 'tuohuang-farm-settings';
+          const preferences = JSON.parse(localStorage.getItem(key));
+          localStorage.setItem(key, JSON.stringify({ ...preferences, job: other, autoResume: true }));
+        }, otherJob);
+        await battlePage.goto(fixtureFor(job, 'battle'));
+        assert.equal(await battlePage.locator('#hud .oh-status > .jb').textContent(), job);
+        assert.equal(await battlePage.locator('#tuohuang-farm-controls #farm-job').inputValue(), otherJob);
+        await battlePage.locator('#events').filter({ hasText: `選擇 ${opening}` }).waitFor({ timeout: 9000 });
+      } finally {
+        await battlePage.close();
+      }
+    }
+    assert.deepEqual(errors, []);
+    console.log('Chromium fixture 通過：龍魔導與影武者的職業下拉、各自儲存技能、核對營地和天賦，以及依本局職業自動選卡。');
+  } finally {
+    await context.close();
+  }
+}
+
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined,
     headless: process.env.TUOHUANG_HEADFUL !== '1' });
@@ -99,6 +176,7 @@ async function verify() {
       }
     }
     console.log('Chromium fixture 通過：連續追抽、重抽久未恢復或次數未知時等待、為零或沒有按鈕時備援、手選後接續、取消移除及提示還原。');
+    await verifyNewJobs(browser, fixture);
   } finally {
     await browser.close();
   }

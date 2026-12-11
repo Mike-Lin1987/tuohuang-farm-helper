@@ -236,8 +236,25 @@ test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能�
   assert.equal(rules.cardAction([card('迴旋斬')], state({ plan, remainingRemovals: 0, remainingRerolls: 0 })).card?.name, '迴旋斬');
 });
 
+test('龍魔導與影武者列出各自的正式卡名，配法預設為空白', () => {
+  const newJobs = {
+    龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
+    影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
+  };
+  assert.equal(rules.jobs.length, 14);
+  for (const [job, skills] of Object.entries(newJobs)) {
+    assert.ok(rules.jobs.includes(job));
+    assert.deepEqual(rules.skillSuggestions[job], skills);
+    assert.deepEqual(rules.skillPlan(job), {
+      opening: '', secondOpening: '', skills: [], premiumSkills: [], fallback: '', removeSkills: [],
+    });
+    const plan = rules.skillPlan(job, { opening: skills[1], skills: [skills[2]] });
+    assert.equal(rules.chooseCard([card(skills[0]), card(skills[1])], true, false, false, plan)?.name, skills[1]);
+    assert.equal(rules.chooseCard([card(skills[0]), card(skills[2])], false, false, false, plan)?.name, skills[2]);
+  }
+});
+
 test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字', () => {
-  assert.equal(rules.jobs.length, 12);
   assert.deepEqual(rules.maps.map(stage => stage.name), [
     '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界', '時間神殿',
   ]);

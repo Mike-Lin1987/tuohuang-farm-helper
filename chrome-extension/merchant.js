@@ -17,7 +17,8 @@
   function inventoryCount(shop) {
     const count = shop.querySelector('.u2s-foot .u2s-cnt')?.innerText.trim().match(/^(\d+)\s*\/\s*(\d+)\s*格$/u);
     const used = Number(count?.[1]);
-    return Number.isSafeInteger(used) && used <= Number(count[2]) ? used : null;
+    const capacity = Number(count?.[2]);
+    return Number.isSafeInteger(used) && Number.isSafeInteger(capacity) && capacity > 0 && used <= capacity ? used : null;
   }
 
   function itemTier(item) {
@@ -125,10 +126,11 @@
     })) return stop('一鍵賣預覽與已核對的背包不符，已停止販售。');
 
     const effective = slots.filter(item => !item.out);
-    const empty = Boolean(panel.querySelector('.u2b-sum .none'));
-    if (!armed && empty && !effective.length && (count === null || count === 0) && submit.classList.contains('off')) {
-      const cancel = panel.querySelector('button[data-act="no"]');
-      return { type: 'empty', button: cancel?.innerText.trim() === '取消' ? cancel : null, count: 0, fingerprint };
+    const empty = panel.querySelector('.u2b-sum .none');
+    if (empty?.innerText.trim() === '沒有符合條件的裝備' && !slots.length && !summary &&
+        label === '賣出' && submit.classList.contains('off')) {
+      const cancels = [...panel.querySelectorAll('button[data-act="no"]')].filter(button => button.innerText.trim() === '取消');
+      return { type: 'empty', button: cancels.length === 1 ? cancels[0] : null, count: 0, fingerprint };
     }
     const buttonCount = label.match(/^賣出\s*(\d+(?:,\d{3})*)\s*件$/u);
     if (empty || !Number.isSafeInteger(count) || count <= 0 || count !== effective.length ||

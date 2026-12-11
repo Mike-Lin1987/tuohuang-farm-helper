@@ -84,7 +84,9 @@ async function blocked(browser, name, message, arm = false) {
   await trial(browser, { name, ceiling: 'gold' }, async page => {
     await wait(page, status(page), message);
     assert.deepEqual(await inventoryEntries(page), []);
-    assert.equal((await events(page)).includes('進入二次販售確認'), arm);
+    const log = await events(page);
+    assert.equal(log.includes('進入二次販售確認'), arm);
+    assert.doesNotMatch(log, /取消空清單|關閉摩根商店/u);
   });
 }
 
@@ -107,6 +109,25 @@ async function multipleRounds(browser) {
     assert.deepEqual(entries.map(entry => entry.sold.map(item => item.uid)),
       [['裝備-0', '裝備-1', '裝備-2'], ['裝備-7', '裝備-8']]);
     assert.deepEqual(entries.map(entry => entry.tiers), [['0', '1', '2'], ['0', '1', '2']]);
+  });
+}
+
+async function village(page) {
+  await page.locator('#hud').getByRole('button', { name: '出發拓荒', exact: true }).click({ trial: true, timeout: 3000 });
+  assert.equal(await page.locator('.u2-scr-shop, .u2-scr-bulk').filter({ visible: true }).count(), 0);
+}
+
+async function emptyToVillage(browser, name, { rounds = 1, ceiling = 'gold', cancel = true } = {}) {
+  await trial(browser, { name, ceiling, rounds }, async page => {
+    await wait(page, status(page), new RegExp(`已完成 ${rounds} 場，累計賣出 0 件`, 'u'), 35000);
+    await village(page);
+    const log = await events(page);
+    assert.equal((log.match(/取消空清單/gu) ?? []).length, cancel ? rounds : 0);
+    assert.equal((log.match(/完成第 \d+ 場/gu) ?? []).length, rounds);
+    assert.equal((log.match(/開啟一鍵賣/gu) ?? []).length, cancel ? rounds : 0);
+    assert.equal((log.match(/關閉摩根商店/gu) ?? []).length, name === 'empty-direct' ? 0 : rounds);
+    assert.doesNotMatch(log, /點了一鍵賣標頭 X/u);
+    assert.deepEqual(await inventoryEntries(page), []);
   });
 }
 
@@ -170,10 +191,24 @@ async function verify() {
     f8: () => stopAndChange(browser),
     reload: () => restored(browser),
     multi: () => multipleRounds(browser),
-    empty: () => trial(browser, { name: 'empty', ceiling: 'gold' }, async page => {
-      await wait(page, status(page), /累計賣出 0 件/u);
-      assert.match(await events(page), /取消空清單/u);
+    empty: () => emptyToVillage(browser, 'empty'),
+    'zero-hidden': () => emptyToVillage(browser, 'zero-hidden', { cancel: false }),
+    'zero-disabled': () => emptyToVillage(browser, 'zero-disabled', { cancel: false, ceiling: 'blue' }),
+    'empty-direct': () => emptyToVillage(browser, 'empty-direct'),
+    'empty-multi': () => emptyToVillage(browser, 'empty-multi', { rounds: 2 }),
+    'empty-loading': () => blocked(browser, 'empty-loading', /一鍵賣實售件數與預覽不符/u),
+    'empty-retained': () => blocked(browser, 'empty-retained', /一鍵賣實售件數與預覽不符/u),
+    'empty-covered': () => blocked(browser, 'empty-covered', /販售面板缺少可辨識且可操作的按鈕/u),
+    'empty-village-covered': () => trial(browser, { name: 'empty-village-covered', ceiling: 'gold' }, async page => {
+      await wait(page, status(page), /無法確認已返回獵人營地/u);
+      assert.match(await events(page), /取消空清單[\s\S]*關閉摩根商店/u);
       assert.deepEqual(await inventoryEntries(page), []);
+      assert.equal(await page.locator('#app .fixture-cover').count(), 1);
+    }),
+    unconfirmed: () => trial(browser, { name: 'unconfirmed', ceiling: 'gold' }, async page => {
+      await wait(page, status(page), /無法確認背包格數/u);
+      assert.equal((await inventoryEntries(page)).length, 1);
+      assert.doesNotMatch(await events(page), /關閉摩根商店/u);
     }),
     'restore-gold': () => restoredCeiling(browser, 'gold', ['裝備-0', '裝備-1', '裝備-2', '裝備-3']),
     'restore-invalid': () => restoredCeiling(browser, ['gold'], ['裝備-0', '裝備-1']),
