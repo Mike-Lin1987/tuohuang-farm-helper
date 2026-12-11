@@ -144,8 +144,6 @@
   const potionHealthThreshold = 70;
   const cardSettleMs = 300;
   const incompleteCardLevelWaitMs = 1600;
-  const nestConfirmMs = 250;
-  const nestMissingMs = 520;
   const aquaBossConfirmationMs = 650;
   const standingCastWindowMs = 650;
   const standingCastRearmMs = 550;
@@ -888,7 +886,7 @@
     const pixelRatio = canvas.width / Math.max(1, canvas.clientWidth);
     const temple = run.templeOpening;
     const previous = temple ? run.position ?? null : run.position;
-    const marks = rules.analyzeMinimap(image, previous, pixelRatio, run.battleMap?.name === '龍之谷',
+    const marks = rules.analyzeMinimap(image, previous, pixelRatio, !run.battleMap || run.battleMap.name === '龍之谷',
       run.battleMap?.name === '水世界' ? aquaPhase : undefined, run.minimapWork);
     if (includeImage) marks.image = image;
     if (temple) {
@@ -945,67 +943,56 @@
     run.standUntil = now + stationaryPickupPauseMs;
   }
 
-  function sidestep(position, destination, side, now) {
+  function sidestep(position, destination, side, now, step = 0.016) {
     const horizontal = Math.abs(destination.x - position.x) > Math.abs(destination.y - position.y);
-    return { x: position.x + (horizontal ? 0 : 0.016 * side),
-      y: position.y + (horizontal ? 0.016 * side : 0), until: now + 1400 };
+    return { x: position.x + (horizontal ? 0 : step * side),
+      y: position.y + (horizontal ? step * side : 0), until: now + 1400 };
   }
 
-  function trackDragonNest(point, now) {
-    if (run.battleMap?.name !== '龍之谷') return null;
-    if (point) {
-      if (!run.egg || distance(point, run.egg.point) > 0.024) {
-        run.egg = { point, firstSeen: now, seenAt: now, ready: false, position: null, movedAt: 0,
-          blocks: 0, blockedAt: null, detour: null, warning: null };
-      }
-      run.egg.seenAt = now;
-      run.egg.ready ||= now - run.egg.firstSeen >= nestConfirmMs;
-    } else if (run.egg && now - run.egg.seenAt >= nestMissingMs) {
-      run.egg = null;
+  function rememberCenterTrail(position) {
+    run.centerReturn = null;
+    const trail = run.centerTrail;
+    if (trail.length) {
+      const gap = distance(position, trail.at(-1));
+      if (gap < 0.010) return;
+      if (gap > 0.048) trail.length = 0;
     }
-    return run.egg;
+    trail.push(position);
+    if (trail.length > 96) trail.shift();
   }
 
-  function walkToDragonNest(egg, position, now, move) {
-    clearPickup();
-    if (egg.warning) {
-      hold([]);
-      egg.position = null;
-      return report('等龍蛋巢和回程的紅色預警解除。');
+  function walkBackToCenter(position, now, move, templePatrol) {
+    const recovery = run.centerReturn ??= { attempt: 0, goal: null, progressAt: 0, remaining: 0, waitUntil: 0 };
+    const trail = run.centerTrail;
+    if (recovery.waitUntil > now) {
+      if (move([])) return rememberCenterTrail(position);
+      return report('回程受阻，先在原地等待，稍後再試。');
     }
-    if (egg.blockedAt && distance(egg.blockedAt, position) > 0.024) {
-      egg.blockedAt = null;
-      egg.blocks = 0;
+    if (recovery.waitUntil) Object.assign(recovery, { attempt: 0, waitUntil: 0 });
+    if (recovery.attempt === 0) {
+      while (trail.length && !rules.movement(position, trail.at(-1), 0.0075).length) trail.pop();
+      if (!trail.length) recovery.attempt = 1;
     }
-    if (egg.detour && (now >= egg.detour.until || distance(position, egg.detour) <= 0.008)) {
-      egg.detour = null;
-      egg.position = null;
+
+    const probing = recovery.attempt === 2 || recovery.attempt === 4;
+    const goal = recovery.attempt === 0 ? trail.at(-1) : probing
+      ? recovery.goal ?? sidestep(position, run.anchor, recovery.attempt === 2 ? 1 : -1, now, 0.038) : run.anchor;
+    const keys = rules.movement(position, goal, 0.0075);
+    const remaining = distance(position, goal);
+    if (!recovery.progressAt || recovery.goal !== goal || recovery.remaining - remaining >= 0.006) {
+      Object.assign(recovery, { goal, progressAt: now, remaining });
     }
-    const destination = egg.detour ?? egg.point;
-    const heading = egg.detour ? rules.movement(position, destination, 0.005) : rules.nestMovement(position, destination);
-    const keys = egg.ready && egg.seenAt === now && !egg.blockedAt ? heading : [];
-    if (!keys.length) {
-      hold([]);
-      egg.position = null;
-      if (egg.blockedAt) return report('無法繼續靠近龍蛋巢，等待標記解除。');
-      if (!egg.ready || egg.seenAt !== now) return report('確認小地圖上的龍蛋巢。');
-      return report('已站在龍蛋巢，等待事件結束。');
+    if (!keys.length || !onMinimap(goal) || now - recovery.progressAt >= 1400) {
+      if (move([])) return rememberCenterTrail(position);
+      recovery.attempt += 1;
+      recovery.goal = null;
+      recovery.progressAt = 0;
+      // 一輪回程最多試原路、直行與兩側繞路，之後放鍵等待，其他副本流程仍可繼續。
+      if (recovery.attempt > 5) recovery.waitUntil = now + 2800;
+      return;
     }
-    if (!egg.position || distance(position, egg.position) >= 0.006) {
-      egg.position = position;
-      egg.movedAt = now;
-    } else if (now - egg.movedAt > 1700) {
-      egg.blocks += 1;
-      egg.position = null;
-      const detour = sidestep(position, egg.point, egg.blocks % 2 === 1 ? 1 : -1, now);
-      egg.detour = egg.blocks <= 2 && onMinimap(detour) ? detour : null;
-      if (egg.blocks >= 3) egg.blockedAt = position;
-      hold([]);
-      return report(egg.blockedAt ? '無法繼續靠近龍蛋巢，等待標記解除。' : '嘗試繞路靠近龍蛋巢。');
-    }
-    const pulseMs = !egg.detour && distance(position, egg.point) <= 0.028 ? 50 : 0;
-    if (move(keys, pulseMs)) return;
-    return report('走向小地圖標記的龍蛋巢。');
+    if (move(keys, remaining <= 0.024 ? 65 : 0)) return rememberCenterTrail(position);
+    report(templePatrol ? '正在返回定位點附近的待機範圍。' : '正在返回中央待機範圍。');
   }
 
   function readAquaBoss() {
@@ -1148,6 +1135,7 @@
     if (noPickup && !passage) return standWithoutPickup();
     if (!marks?.player) {
       hold([]);
+      if (run.centerReturn) run.centerReturn.progressAt = 0;
       if (stationary) return report('原地站樁，等待辨識小地圖位置。');
       run.missingAt ||= now;
       if (now - run.missingAt > 2600) halt('小地圖玩家位置無法辨識，已停止。');
@@ -1161,7 +1149,6 @@
     }
     const projection = boss && rules.aquaProjection(canvas.width, canvas.height, canvas.width / Math.max(1, canvas.clientWidth));
     const aquaPosition = projection && projection.toChart(position);
-    const egg = trackDragonNest(marks.egg, now);
     const scene = prepareMagnetView();
     const warnings = scene && run.magnetView.readHazards(now);
     if (warnings && run.warningFrame?.read !== warnings) run.warningFrame = { read: warnings, position };
@@ -1206,7 +1193,6 @@
       hold(dodge ?? keys, dodge && !passage ? 0 : pulseMs);
       if (!dodge) return false;
       run.progressAt = 0;
-      if (egg) egg.position = null;
       if (boss) boss.standingSince = 0;
       report(dodge.length ? '避開地面的紅色預警。' : '前方紅色預警，等待可通行方向。');
       return true;
@@ -1219,13 +1205,16 @@
       return walkToTempleTurn(passage.position, position, now, move);
     }
     run.anchor ??= position;
-    if (egg) {
-      egg.warning = rules.watchNestWarning(egg.warning, warnings, unsafe, allowed,
-        (egg.point.x - position.x) * groundWidth, (egg.point.y - position.y) * groundHeight);
-    }
-    if (unsafe?.(0, 0) && move([])) return;
     const anchorDistance = distance(run.anchor, position);
     const outsidePatrol = !rules.inPatrolArea(run.anchor, position, 0.009);
+    if (stationary || !outsidePatrol || distance(position, previous) > 0.048) {
+      run.centerTrail.length = 0;
+      run.centerReturn = null;
+    }
+    if (unsafe?.(0, 0) && move([])) {
+      if (!stationary) rememberCenterTrail(position);
+      return;
+    }
     if (!outsidePatrol) run.returnToAnchor = false;
     else if (!stationary && anchorDistance > pickupRadius + pickupOvershoot) run.returnToAnchor = true;
     const canPickUp = point => {
@@ -1234,7 +1223,7 @@
       return fromAnchor <= pickupRadius || (stationary && !noPickup && fromAnchor <= stationaryPickupLimit &&
         distance(position, point) <= stationaryNearbyPickupRadius);
     };
-    const canHeal = point => egg || boss ? distance(position, point) <= pickupRadius &&
+    const canHeal = point => boss ? distance(position, point) <= pickupRadius &&
       (!projection || rules.aquaPassage(aquaPosition, projection.toChart(point), 0)) : canPickUp(point);
     run.missingAt = 0;
     run.ignored = run.ignored.filter(mark => mark.until > now);
@@ -1250,15 +1239,16 @@
     const follow = (kind, withinRange = canPickUp) => run.targetKind === kind && withinRange(run.target) &&
       (!stationary || distance(position, run.target) > 0.018) &&
       now - run.sceneSeenAt <= sceneTrackingGraceMs ? run.target : null;
-    const lowHealth = (!run.returnToAnchor || egg || boss) && needsHealing();
+    const lowHealth = (!run.returnToAnchor || boss) && needsHealing();
     const potionPoint = lowHealth ? sceneTarget(scene, position, now, 'potion') : null;
     const seenPotion = potionPoint && canHeal(potionPoint) &&
       (!stationary || run.targetKind !== 'potion' || distance(potionPoint, run.target) <= 0.030) ? potionPoint : null;
     const potion = seenPotion ?? (lowHealth ? follow('potion', canHeal) : null);
-    if (egg && !potion) return walkToDragonNest(egg, position, now, move);
-    if (egg) egg.position = null;
     if (boss) {
-      if (!potion) return walkToAquaBoss(boss, aquaPosition, now, move);
+      if (!potion) {
+        if (!stationary) rememberCenterTrail(position);
+        return walkToAquaBoss(boss, aquaPosition, now, move);
+      }
       boss.standingSince = 0;
     }
     const magnetPoint = !potion && !run.returnToAnchor ? sceneTarget(scene, position, now, 'magnet') : null;
@@ -1303,13 +1293,23 @@
       run.target = candidates[0] ?? null;
       run.targetKind = run.target ? 'loot' : null;
     }
-    const returning = !stationary && outsidePatrol && !run.target;
-    if (run.detour && ((!run.target && !returning) || now > run.detour.until || distance(position, run.detour) < 0.015)) {
+    const patrolWaiting = !stationary && !potion && now < run.patrolWaitUntil;
+    if (!stationary && outsidePatrol && (!run.target || patrolWaiting)) {
+      run.progressAt = 0;
+      run.blocks = 0;
+      return walkBackToCenter(position, now, move, templePatrol);
+    }
+    if (!stationary) rememberCenterTrail(position);
+    if (patrolWaiting) {
+      if (move([])) return;
+      return report('附近走位受阻，先在原地等待，稍後再試。');
+    }
+    if (run.detour && (!run.target || now > run.detour.until || distance(position, run.detour) < 0.015)) {
       run.detour = null;
     }
 
     const [dx, dy] = route[run.waypoint];
-    const destination = run.detour ?? run.target ?? (returning ? run.anchor : { x: run.anchor.x + dx, y: run.anchor.y + dy });
+    const destination = run.detour ?? run.target ?? { x: run.anchor.x + dx, y: run.anchor.y + dy };
     const keys = rules.movement(position, destination, run.target && !run.detour ? 0.0065 : 0.010);
     if (!keys.length) {
       hold([]);
@@ -1340,25 +1340,28 @@
       hold([]);
       run.progressAt = 0;
       run.blocks += 1;
-      if (run.blocks >= 5) return halt('走位沒有進展。可能被地形擋住，或遊戲未接受方向鍵。');
-      if ((run.target || returning) && run.blocks <= 2) {
+      if (run.blocks >= 5 && stationary) return halt('走位沒有進展。可能被地形擋住，或遊戲未接受方向鍵。');
+      if (run.target && run.blocks <= 2) {
         const detour = sidestep(position, destination, run.blocks % 2 === 1 ? 1 : -1, now);
-        const detourLimit = returning || egg ? Math.max(pickupRadius, anchorDistance) : pickupRadius;
-        run.detour = onMinimap(detour) && distance(run.anchor, detour) <= detourLimit ? detour : null;
+        run.detour = onMinimap(detour) && distance(run.anchor, detour) <= pickupRadius ? detour : null;
       } else {
         if (run.target) run.ignored.push({ ...run.target, kind: run.targetKind, until: now + 5000 });
         if (stationary) return pauseAfterPickup(now);
         clearPickup();
         run.waypoint = (run.waypoint + 1) % route.length;
+        if (run.blocks >= 5) {
+          run.blocks = 0;
+          run.patrolWaitUntil = now + 2800;
+        }
       }
       return;
     }
-    if (move(keys, 0, !returning && !run.detour && run.targetKind !== 'potion')) return;
+    if (move(keys, 0, !run.detour && run.targetKind !== 'potion')) return;
     const walking = run.targetKind === 'potion' ? '血量 70% 以下，優先走向補血藥水。'
       : run.targetKind === 'magnet' ? '優先走向磁鐵。' : run.target ? '朝寶箱或裝備移動。'
       : templePatrol ? '在定位點附近小範圍走位。'
       : run.resumed ? '在接續位置附近小範圍走位。' : '在出生點附近小範圍走位。';
-    report(returning && !potion ? (templePatrol ? '返回定位點附近的待機範圍。' : '回到中央待機範圍。') : walking);
+    report(walking);
   }
 
   function standWithoutPickup() {
@@ -1369,10 +1372,10 @@
   function newPatrol() {
     run.magnetView?.close();
     Object.assign(run, { anchor: null, position: undefined, minimap: null, copy: null, context: null, minimapWork: null, missingAt: 0, target: null,
-      targetKind: null, scene: null, magnetView: null, sceneSeenAt: -Infinity, egg: null, aquaBoss: null, warningFrame: null,
+      targetKind: null, scene: null, magnetView: null, sceneSeenAt: -Infinity, aquaBoss: null, warningFrame: null,
       standingCasts: {},
       dodge: { keys: [], position: null, movedAt: 0, blocked: '', blockedUntil: 0 },
-      lastLoot: [], ignored: [], waypoint: 0, pickupAt: 0,
+      lastLoot: [], ignored: [], waypoint: 0, pickupAt: 0, centerTrail: [], centerReturn: null, patrolWaitUntil: 0,
       progressAt: 0, blocks: 0, clearPosition: null, detour: null, startedWalking: false, walkReadyAt: 0, standUntil: 0, returnToAnchor: false,
       openingPicked: new Set(), pendingOpening: null, pendingCastToggle: null, finishedCastToggles: new Set(),
       templeOpening: run.battleMap?.name === '時間神殿' ? { phase: 'waiting', cards: [] } : null });
@@ -1606,7 +1609,7 @@
       run.templeOpening.progressAt = 0;
       run.templeOpening.waitingAt = 0;
     }
-    if (run.egg && screen.type !== 'battle') run.egg.position = null;
+    if (run.centerReturn && screen.type !== 'battle') run.centerReturn.progressAt = 0;
     if (run.aquaBoss && screen.type !== 'battle') {
       if (!battleMinimap()) run.aquaBoss = null;
       else {
@@ -1697,7 +1700,10 @@
       }
     } else {
       if (screen.type === 'cards') return handleCards(screen, now, stableCards);
-      if (run.phase === 'battle' && ['battle', 'stored-upgrades'].includes(screen.type) && switchSkillsToMoving(now)) return;
+      if (run.phase === 'battle' && ['battle', 'stored-upgrades'].includes(screen.type) && switchSkillsToMoving(now)) {
+        if (run.centerReturn) run.centerReturn.progressAt = 0;
+        return;
+      }
       if (screen.type === 'battle' && run.phase === 'battle') return walk(screen.minimap, now);
       if (screen.type === 'stored-upgrades' && run.phase === 'battle') {
         run.progressAt = 0;
@@ -1775,6 +1781,7 @@
       run.cardView = null;
       run.unknownAt = 0;
       run.missingAt = 0;
+      if (run.centerReturn) run.centerReturn.progressAt = 0;
       if (run.templeOpening) {
         run.templeOpening.waitingAt = 0;
         run.templeOpening.progressAt = 0;

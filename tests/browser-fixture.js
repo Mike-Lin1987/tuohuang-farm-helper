@@ -29,6 +29,8 @@
   const upgradeTrial = fixtureOptions.has('upgrade-trial');
   const standingTrial = fixtureOptions.has('standing-trial');
   const standingEdge = fixtureOptions.has('standing-edge');
+  const centerReturnTrial = fixtureOptions.get('center-return');
+  const sealedReturn = ['sealed', 'sealed-auto'].includes(centerReturnTrial);
   const castTrial = fixtureOptions.get('cast-trial');
   const movingCastCards = fixtureOptions.get('moving-cast-cards');
   const levelCardTrial = fixtureOptions.get('level-cards');
@@ -63,8 +65,8 @@
   let magnet;
   let potion;
   let nest;
-  let nestHeldAt;
-  let nestArrived;
+  let nestOnlyUntil;
+  let nestLootAt;
   let warning;
   let warningShown;
   let pickupChaseAt;
@@ -82,6 +84,7 @@
   let castPractice;
   let aqua;
   let temple;
+  let centerReturn;
   // 公開小地圖的房間及通道圖層。獨立於擴充功能的地圖辨識與路徑判斷。
   const templeRooms = [[0, 0, 420, 330], [1041, -1508, 430, 360], [1071, -2589, 430, 360], [1280, -3958, 430, 360],
     [2917, -928, 620, 480], [-999, -3382, 620, 480], [3399, -3283, 620, 480], [2344, -1019, 520, 365],
@@ -687,6 +690,12 @@
     const canvas = document.createElement('canvas');
     canvas.width = 168;
     canvas.height = 132;
+    if (nestTrial) {
+      canvas.width *= 2;
+      canvas.height *= 2;
+      canvas.style.width = '168px';
+      canvas.style.height = '132px';
+    }
     aqua = !autoResumeTrial && aquaTrial && map.name === '水世界' ? {} : null;
     temple = !autoResumeTrial && map.name === '時間神殿' ? {} : null;
     if (temple) {
@@ -732,8 +741,8 @@
     magnet = null;
     potion = null;
     nest = null;
-    nestHeldAt = 0;
-    nestArrived = false;
+    nestOnlyUntil = 0;
+    nestLootAt = 0;
     warning = null;
     warningShown = false;
     pickupChaseAt = 0;
@@ -746,6 +755,7 @@
     exceededPickupRange = false;
     standingPickups = 0;
     lastStandingPickupAt = 0;
+    centerReturn = centerReturnTrial && round === 2 ? { stage: 'outbound' } : null;
     keys.clear();
     if (jobCards) {
       cards('本局等級提升！Lv. 7', jobCards.map(name => [name, '強化・新技能', '', 0, 'Lv. 1']), () => {});
@@ -855,7 +865,7 @@
     if (nestTrial) {
       const begin = () => { openingQuietAt = performance.now(); };
       if (nestTrial === 'resume') begin();
-      else cards('選一個起手技能', [['迴旋斬']], begin);
+      else cards('選一個起手技能', [[fixtureJob === '英雄' ? '進階鬥氣' : '迴旋斬']], begin);
       draw();
       return;
     }
@@ -1057,8 +1067,9 @@
       return;
     }
     if (fixtureJob === '英雄') {
-      cards('選一個起手技能', [['迴旋斬'], ['究極突刺']], () => {
-        cards('本局等級提升！Lv. 2', [['迴旋斬', '紅色強化'], ['反射之盾', '橙色強化', '', 500]],
+      const opener = centerReturnTrial ? '進階鬥氣' : '迴旋斬';
+      cards('選一個起手技能', [[opener], ['究極突刺']], () => {
+        cards('本局等級提升！Lv. 2', [[opener, '紅色強化'], ['反射之盾', '橙色強化', '', 500]],
           () => { openingQuietAt = performance.now(); });
       });
       draw();
@@ -1380,6 +1391,7 @@
       return;
     }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (nestTrial) ctx.setTransform(2, 0, 0, 2, 0, 0);
     if (chest) dot(ctx, chest, '#ffd04b', true);
     if (gear) dot(ctx, gear, '#55ffaa', true);
     if (castPractice?.hasTarget) {
@@ -1390,8 +1402,8 @@
     }
     if (checkPickupRange && spawned) dot(ctx, distantMarker, '#ffd04b', true);
     if (nest) {
-      const x = nest.x * canvas.width;
-      const y = nest.y * canvas.height;
+      const x = nest.x * 168;
+      const y = nest.y * 132;
       ctx.strokeStyle = '#ffb43c';
       ctx.globalAlpha = 0.55;
       ctx.lineWidth = 1.4;
@@ -1412,6 +1424,7 @@
       ctx.fillText('蛋', x, y + 0.5);
     }
     if (!hidePlayer) dot(ctx, position, '#fff', false);
+    if (nestTrial) ctx.resetTransform();
     drawScene(battle.querySelector('#gl'));
   }
 
@@ -1823,18 +1836,67 @@
     draw();
   }
 
+  function tickCenterReturn(dx, dy) {
+    const scenario = centerReturn;
+    const now = performance.now();
+    const moving = dx || dy;
+    const next = { x: position.x + 0.0021 * dx, y: position.y + 0.0021 * dy };
+    // 兩條通道呈直角，從第二件裝備直接返回中央會撞到內側牆面。
+    const passable = next.y >= 0.476 && next.x >= 0.47 && next.x <= 0.633 &&
+      (next.y <= 0.524 || (next.x >= 0.575 && next.y <= 0.657));
+    if (passable && !scenario.locked) position = next;
+    if (scenario.stage === 'outbound' && openingQuietAt && now - openingQuietAt >= 700) {
+      scenario.stage = 'corner';
+      gear = { x: 0.60, y: 0.50 };
+      if (centerReturnTrial === 'blocked-pickup') {
+        scenario.locked = true;
+        record('第 2 場中央附近的裝備掉落後封路');
+      }
+    }
+    if (gear && Math.hypot(gear.x - position.x, gear.y - position.y) < 0.013) {
+      gear = null;
+      if (centerReturnTrial === 'blocked-pickup') {
+        record('第 2 場解封後撿到原裝備');
+        end();
+        return;
+      }
+      if (scenario.stage === 'corner') {
+        scenario.stage = 'far-side';
+        gear = { x: 0.60, y: 0.63 };
+        record('經過轉角，第二件裝備出現在通道末端');
+      } else {
+        scenario.stage = 'returning';
+        if (sealedReturn) scenario.locked = true;
+        record('第 2 場撿到通道末端裝備');
+      }
+    }
+    if (scenario.stage === 'returning') {
+      if (moving && (!passable || scenario.locked) && !scenario.blocked) {
+        scenario.blocked = true;
+        record('第 2 場回程遇到障礙');
+      }
+      if (!moving && scenario.locked && scenario.blocked) scenario.releasedAt ||= now;
+      else scenario.releasedAt = 0;
+      if (scenario.releasedAt && now - scenario.releasedAt >= 200 && !scenario.cardShown) {
+        scenario.cardShown = true;
+        cards('本局等級提升！Lv. 3', [['反射之盾']], () => record('第 2 場封路期間完成升級選卡'));
+      }
+      if (Math.hypot(position.x - 0.50, position.y - 0.50) <= 0.066) {
+        record('第 2 場沿通道回到原中央');
+        end();
+      }
+    }
+    draw();
+  }
+
   setInterval(() => {
     if (!battle?.isConnected || modal.childElementCount) return;
-    if (!spawned && openingQuietAt && performance.now() - openingQuietAt >= 1400) {
+    if (!centerReturn && !spawned && openingQuietAt && performance.now() - openingQuietAt >= 1400) {
       spawned = true;
       if (nestTrial) {
-        nest = { x: 0.75, y: 0.5 };
+        nest = { x: 0.60, y: 0.50 };
+        nestOnlyUntil = performance.now() + 1400;
         record('龍蛋巢出現');
-        if (warningTrial && warningTrial !== 'standing') {
-          warning = { x: warningTrial === 'inside' ? 0.5 : 0.567, y: 0.5, rx: 100, ry: 61,
-            until: performance.now() + 4000, wasInside: warningTrial === 'inside', crossed: false };
-          record('地面出現紅色預警');
-        }
       } else if (pickupWarningTrial) {
         healthFill.style.transform = 'translateX(-30%)';
         record('血量降到 70%');
@@ -1854,6 +1916,7 @@
     if (castPractice) return tickCastPractice(dx, dy);
     if (temple) return tickTemple(dx, dy);
     if (aqua) return tickAqua(dx, dy);
+    if (centerReturn) return tickCenterReturn(dx, dy);
     const step = pickupWarningTrial ? 0.00075 : 0.0021;
     position.x += step * dx;
     position.y += step * dy;
@@ -1887,47 +1950,25 @@
     }
     if (nestTrial) {
       const now = performance.now();
-      if (warning) {
-        const dyPx = (position.y - warning.y) * 4500 / warning.ry;
-        const inZone = warning.line ? Math.abs(dyPx) < 1 : Math.hypot((position.x - warning.x) * 6000 / warning.rx, dyPx) < 1;
-        if (warning.wasInside && !inZone) {
-          record('走出紅色預警');
-          warning.wasInside = false;
-        }
-        if (inZone && !warning.wasInside && !warning.crossed) {
-          warning.crossed = true;
-          record('失敗：誤闖紅色預警');
-          battle.remove();
-          return;
-        }
-        if (now >= warning.until) {
-          if (!warning.crossed && warningTrial === 'ahead') record('預警前方保持安全');
-          record('地面預警解除');
-          warning = null;
+      if (nestOnlyUntil) {
+        if (dx || dy) {
+          record('失敗：只有龍蛋時發出方向鍵');
+          nestOnlyUntil = 0;
+        } else if (now >= nestOnlyUntil) {
+          record('只有龍蛋時保持原位');
+          nestOnlyUntil = 0;
+          gear = { x: 0.58, y: 0.65 };
+          record('龍蛋仍在，另有真正裝備掉落');
         }
       }
-      if (nest && Math.hypot(nest.x - position.x, nest.y - position.y) < 0.011 && !dx && !dy) {
-        nestHeldAt ||= now;
-        if (!nestArrived && now - nestHeldAt >= 145) {
-          record('抵達龍蛋巢並放開方向鍵');
-          nestArrived = true;
-        }
-        if (warningTrial === 'standing' && !warningShown && now - nestHeldAt >= 300) {
-          warningShown = true;
-          warning = { x: nest.x, y: nest.y, rx: 850, ry: 52, until: now + 2700, wasInside: true, crossed: false, line: true };
-          record('站在龍蛋巢時出現紅色長帶');
-        }
-        if (!warning && now - nestHeldAt >= 1200) {
-          record('持續站在龍蛋巢，龍蛋標記解除');
-          nest = null;
-        }
-      } else {
-        if (nest && nestArrived && !warning) record('龍蛋巢解除前移動');
-        nestHeldAt = 0;
-        nestArrived = false;
+      if (gear && Math.hypot(gear.x - position.x, gear.y - position.y) < 0.013) {
+        gear = null;
+        nestLootAt = now;
+        record('龍蛋仍在，已撿到真正裝備');
       }
-      if (spawned && !nest && (globalThis.TuohuangRules.inPatrolArea({ x: 0.5, y: 0.5 }, position, 0.009) || standingTrial)) {
-        if (!standingTrial) record('回到中央待機範圍');
+      const atCenter = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.066;
+      if (nestLootAt && (nestTrial === 'stationary' ? !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
+        record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，已回到原中央');
         end();
       }
       draw();
@@ -2010,6 +2051,11 @@
     }
     draw();
   }, 24);
+  if (sealedReturn || centerReturnTrial === 'blocked-pickup') {
+    document.body.prepend(button('測試解除封路', () => {
+      if (centerReturn) centerReturn.locked = false;
+    }));
+  }
   if (autoResumeTrial) {
     const controls = node('div', '', 'fixture-battle-controls');
     controls.setAttribute('aria-label', '測試控制');

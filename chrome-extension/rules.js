@@ -536,69 +536,41 @@
     return [Math.cos(angle), Math.sin(angle)];
   });
 
-  function findDragonNest({ width, height, data }, pixelRatio, work) {
-    const size = width * height;
-    if (work.orange?.length !== size) {
-      work.orange = new Uint8Array(size);
-      work.candidate = new Uint8Array(size);
-    } else {
-      work.orange.fill(0);
-      work.candidate.fill(0);
-    }
-    const { orange, candidate } = work;
-    const centers = [];
-    const offset = Math.round(6.6 * pixelRatio);
-    const margin = Math.ceil(7.6 * pixelRatio);
-    const seeds = [[offset, 0], [-offset, 0], [0, offset], [0, -offset]];
-    for (let i = 0; i < orange.length; i += 1) {
-      const at = 4 * i;
-      const r = data[at];
-      const g = data[at + 1];
-      const b = data[at + 2];
-      if (data[at + 3] < 155 || r < 195 || b > 85) continue;
-      const hue = (g - b) / (r - b);
-      if (hue < 0.56 || hue > 0.67) continue;
-      orange[i] = 1;
-      const col = i % width;
-      const row = Math.floor(i / width);
-      for (const [dx, dy] of seeds) {
-        const x = col + dx;
-        const y = row + dy;
-        if (x >= margin && x <= width - margin && y >= margin && y <= height - margin) {
-          candidate[y * width + x] = 1;
-        }
-      }
-    }
-    // 實線的抗鋸齒像素會混色。以各方向取樣內圈，跳過透明度較低的脈動外圈。
-    const radii = [6.6, 6.0, 7.2, 5.7, 7.5];
-    for (let y = margin; y <= height - margin; y += 1) {
-      for (let x = margin; x <= width - margin; x += 1) {
-        if (!candidate[y * width + x]) continue;
-        const dark = (dx, dy) => {
-          const at = 4 * (Math.floor(y + dy * pixelRatio) * width + Math.floor(x + dx * pixelRatio));
+  const nestRingRadii = [6.6, 6.0, 7.2, 5.7, 7.5];
+
+  function isNestOrange(data, at) {
+    const r = data[at];
+    const b = data[at + 2];
+    if (data[at + 3] < 155 || r < 195 || b > 85) return false;
+    const hue = (data[at + 1] - b) / (r - b);
+    return hue >= 0.56 && hue <= 0.67;
+  }
+
+  function isDragonNestRing({ width, height, data }, point, pixelRatio) {
+    const centerX = point.x * width;
+    const centerY = point.y * height;
+    const margin = 8 * pixelRatio;
+    const offsets = [0, -pixelRatio, pixelRatio, -2 * pixelRatio, 2 * pixelRatio];
+    // 只核對可能誤認為掉落的橙色環，辨識深色底和不透明的 6.6 CSS px 內圈。
+    for (const dy of offsets) {
+      for (const dx of offsets) {
+        const x = centerX + dx;
+        const y = centerY + dy;
+        if (x < margin || x >= width - margin || y < margin || y >= height - margin) continue;
+        const sample = (vx, vy) => 4 * (Math.floor(y + vy * pixelRatio) * width + Math.floor(x + vx * pixelRatio));
+        const dark = (vx, vy) => {
+          const at = sample(vx, vy);
           return data[at + 3] >= 155 && data[at] < 100 && data[at + 1] < 100 && data[at + 2] < 100;
         };
         if (dark(-4, 0) + dark(4, 0) + dark(0, -4) + dark(0, 4) < 2) continue;
         let matches = 0;
-        let fit = 0;
-        for (const [dx, dy] of ringAngles) {
-          for (const radius of radii) {
-            const col = Math.floor(x + dx * radius * pixelRatio);
-            const row = Math.floor(y + dy * radius * pixelRatio);
-            if (col >= 0 && col < width && row >= 0 && row < height && orange[row * width + col]) {
-              matches += 1;
-              fit += 1 - Math.abs(radius - 6.6) / 2;
-              break;
-            }
-          }
+        for (const [vx, vy] of ringAngles) {
+          if (nestRingRadii.some(radius => isNestOrange(data, sample(vx * radius, vy * radius)))) matches += 1;
         }
-        if (matches >= 10) centers.push({ x: x / width, y: y / height, fit });
+        if (matches >= 10) return true;
       }
     }
-    centers.sort((a, b) => b.fit - a.fit);
-    const best = centers[0];
-    if (!best || centers.some(point => distance(point, best) > 4 * pixelRatio / Math.min(width, height))) return null;
-    return { x: best.x, y: best.y };
+    return false;
   }
 
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true, aquaPhase = undefined, work = {}) {
@@ -636,10 +608,12 @@
       let top = height;
       let right = 0;
       let bottom = 0;
+      let nestOrange = false;
       stack[0] = i;
       groups[i] = 0;
       for (let cursor = 0; cursor < length; cursor += 1) {
         const at = stack[cursor];
+        if (inspectNest && kind === 2 && !nestOrange) nestOrange = isNestOrange(data, 4 * at);
         const x = at % width;
         const y = Math.floor(at / width);
         left = Math.min(left, x);
@@ -691,14 +665,14 @@
       if (kind > 1 && (kind < 7 || aquaticLootRing) && round && density >= 0.14 && density <= 0.75 &&
           w >= scale * 4 && h >= scale * 4 &&
           w <= scale * 15 && h <= scale * 15 && length >= 9 && left > 0 && top > 0 && right < width - 1 && bottom < height - 1) {
-        loot.push(point);
+        if (!nestOrange || !isDragonNestRing(image, point, pixelRatio)) {
+          loot.push(point);
+        }
       }
     }
-    const egg = inspectNest ? findDragonNest(image, pixelRatio, work) : null;
-    const drops = egg ? loot.filter(mark => distance(egg, mark) > 4 * pixelRatio / Math.min(width, height)) : loot;
     const aqua = aquaPhase && aquaProjection(width, height, pixelRatio);
     const boss = aqua && bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[aquaPhase]) <= 9);
-    const result = { loot: drops, egg, ...(aquatic ? { boss: boss ?? null } : {}) };
+    const result = { loot, ...(aquatic ? { boss: boss ?? null } : {}) };
     if (previous === null) return { ...result, player: players.length === 1 ? players[0] : null };
     players.sort((a, b) => distance(a, previous) - distance(b, previous));
     const player = players[0];
@@ -712,10 +686,6 @@
     if (Math.abs(dx) > tolerance) keys.push(dx > 0 ? 'ArrowRight' : 'ArrowLeft');
     if (Math.abs(dy) > tolerance) keys.push(dy > 0 ? 'ArrowDown' : 'ArrowUp');
     return keys;
-  }
-
-  function nestMovement(from, to) {
-    return distance(from, to) <= 0.0065 ? [] : movement(from, to, 0.0045);
   }
 
   const compass = [
@@ -785,31 +755,8 @@
     return best;
   }
 
-  function watchNestWarning(previous, frame, unsafe, visible, x, y) {
-    if (!unsafe) return previous;
-    const length = Math.hypot(x, y);
-    if ((visible(x, y) && unsafe(x, y)) || (length <= 48 && unsafe(0, 0))) {
-      return { frame, clearFrames: 0 };
-    }
-    if (!previous || previous.frame === frame) return previous;
-    if (!visible(0, 0)) return { frame, clearFrames: 0 };
-
-    // 巢在擷取範圍外時，只確認目前可見的回程，接近途中會繼續檢查。
-    const steps = Math.max(1, Math.ceil(length / 8));
-    let clearDistance = 0;
-    for (let step = 0; step <= steps; step += 1) {
-      const dx = x * step / steps;
-      const dy = y * step / steps;
-      if (!visible(dx, dy)) break;
-      if (unsafe(dx, dy)) return { frame, clearFrames: 0 };
-      clearDistance = length * step / steps;
-    }
-    const clearFrames = clearDistance >= Math.min(length, 48) ? previous.clearFrames + 1 : 0;
-    return clearFrames >= 3 ? null : { frame, clearFrames };
-  }
-
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, movement, nestMovement, avoidWarning, watchNestWarning, distance, inPatrolArea,
+    dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, movement, avoidWarning, distance, inPatrolArea,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage });
   if (typeof module === 'object') module.exports = api;

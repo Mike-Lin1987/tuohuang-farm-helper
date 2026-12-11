@@ -582,32 +582,31 @@ test('水世界不能從水之都直穿海岸，並可由三個方向通過狹�
   }
 });
 
-test('龍蛋巢在多種像素比以內圈定位，不當成掉落，也不誤認黃金飛龍', () => {
+test('多個龍蛋巢在不同像素比都不算掉落，旁邊的真寶箱仍保留', () => {
   const work = {};
   for (const pixelRatio of [1, 1.5, 2]) {
-    const width = 132 * pixelRatio;
-    const height = 104 * pixelRatio;
+    const width = 168 * pixelRatio;
+    const height = 132 * pixelRatio;
     const data = new Uint8ClampedArray(width * height * 4);
-    const x0 = 90 * pixelRatio;
-    const y0 = 63 * pixelRatio;
+    const y0 = 66 * pixelRatio;
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
-        const radius = Math.hypot(x + 0.5 - x0, y + 0.5 - y0) / pixelRatio;
-        const goldRadius = Math.hypot(x + 0.5 - 38 * pixelRatio, y + 0.5 - y0) / pixelRatio;
-        const color = radius < 3 ? [255, 255, 255, 255]
-          : radius >= 5.8 && radius <= 7.4 ? [255, 180, 60, 255]
-            : radius < 6.6 ? [12, 16, 24, 217]
-              : radius >= 8.7 && radius <= 10.1 ? [255, 180, 60, 140]
-                : goldRadius >= 5.8 && goldRadius <= 7.4 ? [255, 200, 60, 255] : null;
+        const radiusAt = center => Math.hypot(x + 0.5 - center * pixelRatio, y + 0.5 - y0) / pixelRatio;
+        const radius = Math.min(radiusAt(44), radiusAt(101));
+        const goldRadius = radiusAt(118);
+        const color = radiusAt(101) < 3 ? [255, 255, 255, 255]
+          : radius >= 5.8 && radius <= 7.4 ? [255, 180, 60, 255] : radius < 6.6 ? [12, 16, 24, 217]
+            : radius >= 8.7 && radius <= 10.1 ? [255, 180, 60, 140]
+              : goldRadius >= 3.85 && goldRadius <= 6.15 ? [255, 208, 75, 255] : null;
         if (color) data.set(color, (y * width + x) * 4);
       }
     }
-    const read = () => rules.analyzeMinimap({ width, height, data }, null, pixelRatio, true, undefined, work);
-    const { player, egg, loot } = read();
-    assert.ok(egg && rules.distance(egg, player) < 0.012);
-    assert.ok(loot.every(mark => rules.distance(egg, mark) > 0.04));
-    for (let i = 0; i < data.length; i += 4) if (data[i + 1] === 180) data[i + 1] = 200;
-    assert.equal(read().egg, null);
+    const read = excludeNest => rules.analyzeMinimap({ width, height, data }, null, pixelRatio, excludeNest, undefined, work);
+    const { player, loot } = read(true);
+    assert.ok(Math.abs(player.x * 168 - 101) < 1);
+    assert.equal(loot.length, 1, `DPR ${pixelRatio}`);
+    assert.ok(Math.abs(loot[0].x * 168 - 118) < 1);
+    if (pixelRatio === 2) assert.equal(read(false).loot.length, 3);
   }
 });
 
@@ -629,28 +628,6 @@ test('大片紅區會搜尋到可視邊界，只有連續安全的出口才移�
   assert.deepEqual(rules.avoidWarning(x => x < 265, visible, []), ['ArrowRight']);
   assert.deepEqual(rules.avoidWarning(x => x < 265 || x >= 271, visible, []), []);
   assert.deepEqual(rules.avoidWarning(() => true, visible, []), []);
-});
-
-test('巢被覆蓋時等待新畫格，即使退到巢已超出擷取範圍也能分段返回', () => {
-  const visible = x => Math.abs(x) < 105;
-  const safe = () => false;
-  const routeBlocked = x => x >= 35 && x <= 65;
-  let state = rules.watchNestWarning(null, 1, x => x >= 25, visible, 38, 0);
-  assert.deepEqual(state, { frame: 1, clearFrames: 0 });
-  state = rules.watchNestWarning(state, 2, safe, visible, 180, 0);
-  assert.equal(state.clearFrames, 1);
-  assert.equal(rules.watchNestWarning(state, 2, safe, visible, 180, 0), state);
-  state = rules.watchNestWarning(state, 3, routeBlocked, visible, 180, 0);
-  assert.equal(state.clearFrames, 0);
-  state = rules.watchNestWarning(state, 4, safe, visible, 180, 0);
-  state = rules.watchNestWarning(state, 5, safe, visible, 180, 0);
-  assert.equal(rules.watchNestWarning(state, 6, safe, visible, 180, 0), null);
-});
-
-test('沿對角線接近龍蛋巢時，仍要進入圓形站位範圍才停步', () => {
-  const nest = { x: 0.75, y: 0.5 };
-  assert.deepEqual(rules.nestMovement({ x: 0.74405, y: 0.49242 }, nest), ['ArrowRight', 'ArrowDown']);
-  assert.deepEqual(rules.nestMovement({ x: 0.751, y: 0.497 }, nest), []);
 });
 
 test('中途接續能從整張小地圖定位，白點不唯一時等待辨識', () => {

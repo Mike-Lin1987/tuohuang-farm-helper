@@ -133,11 +133,11 @@ async function verify() {
     await wait(page, '[role=status]', /已完成 2 場，累計賣出 6 件/u);
     assert.equal((await text(events(page))).match(/一鍵賣出綠藍/gu).length, 2);
     await page.reload();
-    await wait(page, '[role=status]', /請核對背包與本次販售結果，再關閉商店/u);
-    assert.equal((await text(events(page))).match(/一鍵賣出綠藍/gu).length, 2);
-    assert.equal(await gameButton(page, '一鍵賣裝備').isVisible(), true);
-    await gameButton(page, '關閉').click();
     await wait(page, '[role=status]', /營地可開始，副本中可接續本場/u);
+    assert.equal((await text(events(page))).match(/一鍵賣出綠藍/gu).length, 2);
+    assert.equal(await gameButton(page, '一鍵賣裝備').isVisible(), false);
+    assert.equal(await gameButton(page, '出發拓荒').isEnabled(), true);
+    assert.equal(await panel(page).getByRole('button', { name: '開始', exact: true }).isEnabled(), true);
     assert.deepEqual(main.errors, []);
     await context.close();
 
