@@ -529,7 +529,8 @@
       const upgrade = !opening && !itemsOnly && !chest;
       const standardUpgrade = upgrade && /^本局等級提升/u.test(heading);
       const remove = chooser.querySelector('button.ic-btn.remove');
-      const reroll = one(/^重抽(?:\s*\(|$)/u, chooser, visible);
+      const rerollButtons = standardUpgrade ? [...chooser.querySelectorAll('button.ic-btn.reroll')].filter(visible) : [];
+      const reroll = rerollButtons.length === 1 ? rerollButtons[0] : one(/^重抽(?:\s*\(|$)/u, chooser, visible);
       const skip = chest ? one(/^放棄\s*\(都不要\)$/u, chooser) : null;
       const cardButtons = chooser === cardWindow || skillChest
         ? [...chooser.querySelectorAll('button.ic-card')]
@@ -565,7 +566,7 @@
       const fingerprint = JSON.stringify([heading, controls, ...offered.map(c => [c.name, c.text, c.tag, c.tier, c.level])]);
       const availability = [remove, reroll, skip].map(enabled).concat(offered.map(card => card.enabled)).join(',');
       return { type: 'cards', key: `cards:${fingerprint}`, chooser, heading, ready, waiting: standardUpgrade ? waiting : '', canUseVerifiedLevels,
-        levelCards, availability, cards: offered.filter(card => card.enabled), remove, reroll, skip, chest,
+        availability, cards: offered.filter(card => card.enabled), remove, reroll, skip, chest,
         skillChest, itemsOnly, opening, openingCards: opening && !remove?.classList.contains('on') ? offered : [], upgrade, standardUpgrade };
     }
 
@@ -673,8 +674,14 @@
     const learned = rules.skillNames(icons.map(icon => icon.alt));
     for (const skill of learned) run.openingPicked.add(skill);
     const pendingOpeners = run.openingTargets.filter(skill => !run.openingPicked.has(skill));
-    const pendingTalents = screen.upgrade && !screen.levelCards && screen.cards.filter(rules.isNewTalent).length > 1
-      ? readPendingOpeningTalents(icons) : [];
+    const hasReroll = Boolean(screen.reroll);
+    const canReroll = enabled(screen.reroll);
+    const remainingRerolls = Number(reserve?.[1]);
+    const checkPendingTalents = screen.standardUpgrade
+      ? screen.cards.some(rules.isNewTalent) || (hasReroll && remainingRerolls !== 0)
+      : screen.upgrade && screen.cards.filter(rules.isNewTalent).length > 1;
+    const pendingTalents = checkPendingTalents
+      ? (run.cardView.pendingTalents ??= readPendingTalents(icons, screen.standardUpgrade)) : [];
     if (!screen.itemsOnly) settings.remember(job, screen.cards.filter(card =>
       opening || /新技能|天賦|已啟用|(?:紅色|橙色|橘色|金色|紫色|藍色|綠色)強化/u.test(card.tag ?? '')).map(card => card.name));
     const action = rules.cardAction(screen.cards, {
@@ -682,7 +689,7 @@
       upgrade: screen.standardUpgrade,
       canSkip: enabled(screen.skip), removing,
       canRemove: enabled(screen.remove), remainingRemovals: Number(remaining?.[1]),
-      canReroll: enabled(screen.reroll), remainingRerolls: Number(reserve?.[1]),
+      canReroll, hasReroll, remainingRerolls,
     });
     if (run.config.stationary && !run.config.noPickup && screen.chest && ['take', 'skip-chest'].includes(action.type)) pauseAfterPickup(now);
     switch (action.type) {
@@ -697,8 +704,12 @@
       case 'remove-card': return click(action.card.button, screen, now, `移除 ${action.card.name}`);
       case 'cancel-removal': return click(screen.remove, screen, now, '取消移除，重新判斷。');
       case 'reroll': return click(screen.reroll, screen, now,
-        opening && pendingOpeners.length ? `重抽，尋找起手技能「${pendingOpeners[0]}」。` : '使用重抽。');
+        opening && pendingOpeners.length ? `重抽，尋找起手技能「${pendingOpeners[0]}」。` :
+          screen.standardUpgrade && pendingTalents.length ? '重抽，尋找待抽天賦。' : '使用重抽。');
       default:
+        if (action.awaitingTalentReroll) return report(Number.isFinite(remainingRerolls)
+          ? '待抽天賦缺席，等待重抽按鈕可以使用。也可手動選卡。'
+          : '待抽天賦缺席，等待顯示剩餘重抽次數。也可手動選卡。');
         run.manualChoice = { chooser: screen.chooser, key: screen.key, availability: screen.availability };
         if (action.awaitingQuality) return report('技能升級寶箱的強化品質尚未辨識，等待手動選卡。');
         if (action.awaitingOpeners) return report(`等待起手技能「${pendingOpeners.join('、')}」，手動選卡後會繼續。`);
@@ -715,30 +726,37 @@
     opening.cards = screen.openingCards;
   }
 
-  function readPendingOpeningTalents(icons) {
+  function readPendingTalents(icons, allLearned) {
     const hud = document.querySelector('#hud .ih');
     if (!hud) return [];
+    const slots = new Map(icons.filter(visible).map(icon => [rules.skillName(icon.alt), icon.closest('.ih-slot')])
+      .filter(([name, slot]) => name && visible(slot)));
+    if (!slots.size) return [];
+    const skills = allLearned ? [...new Set([...run.openingTargets, ...slots.keys()])] : run.openingTargets;
     const tipSelector = '.ih-tip:not(.rbt):not([hidden])';
-    const tipTitle = tip => clean(tip?.querySelector('.hd b')?.textContent ?? '');
-    const original = tipTitle(hud.querySelector(tipSelector));
-    const slotFor = name => icons.find(icon => clean(icon.alt) === name)?.closest('.ih-slot');
+    const visibleTips = () => [...hud.querySelectorAll(tipSelector)].filter(visible);
+    const tipTitle = tip => rules.skillName(tip?.querySelector('.hd b')?.textContent);
+    const original = visibleTips().map(tipTitle).find(name => slots.has(name));
     const names = [];
     try {
-      for (const skill of run.openingTargets) {
-        const slot = slotFor(skill);
-        if (!visible(slot)) continue;
+      if (original) slots.get(original).dispatchEvent(new Event('pointerleave'));
+      for (const skill of skills) {
+        const slot = slots.get(skill);
+        if (!slot) continue;
         slot.dispatchEvent(new Event('pointerenter'));
         try {
-          const tip = hud.querySelector(tipSelector);
-          if (tipTitle(tip) !== skill) continue;
-          const pending = tip.querySelector('.ln.wait span')?.textContent ?? '';
-          names.push(...pending.split(/[（(]/u, 1)[0].split('、'));
+          const tip = visibleTips().find(candidate => tipTitle(candidate) === skill);
+          for (const row of tip?.querySelectorAll('.ln.wait') ?? []) {
+            if (!visible(row)) continue;
+            const pending = clean(row.innerText).replace(/^待抽\s*:?\s*/u, '');
+            names.push(...pending.split('(', 1)[0].split('、'));
+          }
         } finally {
           slot.dispatchEvent(new Event('pointerleave'));
         }
       }
     } finally {
-      if (original) slotFor(original)?.dispatchEvent(new Event('pointerenter'));
+      if (original) slots.get(original).dispatchEvent(new Event('pointerenter'));
     }
     return rules.skillNames(names);
   }

@@ -223,7 +223,7 @@
   }
 
   function cardAction(cards, { opening, itemsOnly, chest, skillChest, upgrade, canSkip, removing,
-    canRemove, canReroll, remainingRemovals, remainingRerolls, plan = profile, pendingOpeners, pendingTalents = [] }) {
+    canRemove, canReroll, hasReroll, remainingRemovals, remainingRerolls, plan = profile, pendingOpeners, pendingTalents = [] }) {
     if (skillChest) {
       const ranked = cards.map(card => ({ card, rank: quality(card) }));
       if (!ranked.length || ranked.some(entry => !entry.rank)) return { type: 'pause', awaitingQuality: true };
@@ -231,6 +231,9 @@
       return { type: 'take', card: ranked[0].card };
     }
     const standardUpgrade = upgrade && !opening && !itemsOnly && !chest;
+    const talents = !opening && !itemsOnly && !chest ? cards.filter(isNewTalent) : [];
+    const talentByOrder = names => talents.length
+      ? names.map(name => talents.find(card => skillName(card.name) === name)).find(Boolean) : undefined;
     if (standardUpgrade) {
       const hasLevel = cards.some(card => card.enabled !== false && isSkillLevel(card.level));
       const newSkills = cards.filter(card => {
@@ -249,15 +252,22 @@
         .map(name => newSkills.find(card => skillName(card.name) === name)).find(Boolean);
       if (unlearned) return removing ? { type: 'cancel-removal' } :
         { type: 'take', card: unlearned, pickedOpening: skillName(unlearned.name) };
-      const card = chooseLevelCard(cards, plan);
+      const target = talentByOrder(pendingTalents);
+      if (target) return removing ? { type: 'cancel-removal' } : { type: 'take', card: target };
+      const rerollsKnown = Number.isFinite(remainingRerolls);
+      const hasRerolls = rerollsKnown && remainingRerolls > 0;
+      if (pendingTalents.length && (hasRerolls || (hasReroll && !rerollsKnown))) {
+        if (removing) return { type: 'cancel-removal' };
+        if (hasRerolls && canReroll) return { type: 'reroll' };
+        return { type: 'pause', awaitingTalentReroll: true };
+      }
+      const card = talentByOrder(plan.skills) ?? talents[0] ?? chooseLevelCard(cards, plan);
       if (card) return removing ? { type: 'cancel-removal' } : { type: 'take', card };
     }
     const openingHand = opening && !itemsOnly && !chest;
     const openerChoices = openingHand && remainingRerolls !== 0
       ? (pendingOpeners ?? openingSkills(plan)).slice(0, 1) : pendingOpeners;
-    const talents = !opening && !itemsOnly && !chest ? cards.filter(isNewTalent) : [];
-    const talent = [...pendingTalents, ...plan.skills].map(name => talents.find(candidate => skillName(candidate.name) === name))
-      .find(Boolean) ?? talents[0];
+    const talent = talentByOrder([...pendingTalents, ...plan.skills]) ?? talents[0];
     const card = openerChoices?.length
       ? (standardUpgrade ? null : chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices)) ?? talent
       : talent ?? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices);
@@ -795,7 +805,7 @@
     return clearFrames >= 3 ? null : { frame, clearFrames };
   }
 
-  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
+  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
     dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, movement, nestMovement, avoidWarning, watchNestWarning, distance, inPatrolArea,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage });

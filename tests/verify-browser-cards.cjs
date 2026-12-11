@@ -56,6 +56,49 @@ async function verify() {
       }
     }
     console.log('Chromium fixture 通過：長清單與可點 Lv 隨機；一般升級先補啟用 Lv. 10 和晚顯示標籤的 Lv. 12 起手，再依清單選牌。');
+    const pendingCases = [
+      ['pending-talent', ['重抽', '重抽已恢復', '重抽', '選擇 鬥氣爆發', '選擇 反射之盾']],
+      ['pending-talent-exhausted', ['取消移除', '重抽', '重抽', '選擇 戰意喪失', '選擇 反射之盾']],
+      ['pending-talent-blocked', ['顯示重抽剩 0', '選擇 戰意喪失', '選擇 反射之盾']],
+      ['pending-talent-unknown', ['顯示重抽剩 0', '選擇 反射之盾', '選擇 反射之盾']],
+      ['pending-talent-manual', ['持續等待重抽', '選擇 戰意喪失', '選擇 反射之盾']],
+      ['pending-talent-no-reroll', ['選擇 戰意喪失', '選擇 反射之盾']],
+    ];
+    for (const [scenario, expected] of pendingCases) {
+      const talentContext = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
+      try {
+        await talentContext.addInitScript(() => {
+          localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
+            plans: { 英雄: { opening: '聲勢', skills: ['反射之盾'], premiumSkills: ['反射之盾'] } } }));
+        });
+        const talentPage = await talentContext.newPage();
+        const talentErrors = [];
+        talentPage.on('pageerror', error => talentErrors.push(error.message));
+        await talentPage.goto(`${fixture}?level-cards=${scenario}&job=英雄`);
+        const talentPanel = talentPage.locator('#tuohuang-farm-controls');
+        await talentPanel.getByRole('button', { name: '接續本場', exact: true }).click();
+        const talentEvents = talentPage.locator('#events');
+        try {
+          if (scenario === 'pending-talent-manual') {
+            await talentEvents.filter({ hasText: '持續等待重抽' }).waitFor({ timeout: 8000 });
+            assert.match(await talentPanel.locator('[role=status]').textContent(), /也可手動選卡/u);
+            await talentPage.locator('#modal .ic-card').filter({ hasText: '戰意喪失' }).click();
+          }
+          await talentEvents.filter({ hasText: '完成待抽天賦回放' }).waitFor({ timeout: 10000 });
+        } catch (error) {
+          const status = await talentPanel.locator('[role=status]').textContent();
+          throw new Error(`${scenario} 沒有完成\n${status}\n${await talentEvents.textContent()}\n${talentErrors.join('\n')}`, { cause: error });
+        }
+        const talentLog = await talentEvents.textContent();
+        assert.deepEqual(talentLog.match(/^(?:重抽|重抽已恢復|顯示重抽剩 0|持續等待重抽|取消移除|選擇 .+)$/gmu), expected, scenario);
+        assert.doesNotMatch(talentLog, /^移除 |尚未完整|尚未顯示/mu);
+        assert.equal(await talentPage.locator('#hud .ih-tip .hd b').textContent(), '聲勢', scenario);
+        assert.deepEqual(talentErrors, []);
+      } finally {
+        await talentContext.close();
+      }
+    }
+    console.log('Chromium fixture 通過：連續追抽、重抽久未恢復或次數未知時等待、為零或沒有按鈕時備援、手選後接續、取消移除及提示還原。');
   } finally {
     await browser.close();
   }

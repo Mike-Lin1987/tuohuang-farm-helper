@@ -8,11 +8,48 @@ const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), lev
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
+test('一般升級的單張待抽鬥氣爆發優先於紅色反射之盾', () => {
+  const plan = rules.skillPlan('英雄', { skills: ['反射之盾'], premiumSkills: ['反射之盾'] });
+  const shield = { ...card('反射之盾', '紅色強化'), level: 'Lv. 8 → 9' };
+  const combo = talent('鬥氣爆發', '啟用 Lv. 10');
+  const options = state({ plan, upgrade: true, pendingOpeners: [], pendingTalents: [combo.name] });
+  assert.deepEqual(rules.cardAction([shield, combo], options), { type: 'take', card: combo });
+});
+
+test('一般升級追抽待抽天賦，等重抽可用或次數歸零', () => {
+  const plan = rules.skillPlan('英雄', { opening: '聲勢', premiumSkills: ['反射之盾'] });
+  const shield = { ...card('反射之盾', '紅色強化'), level: 'Lv. 8 → 9' };
+  const combo = talent('鬥氣爆發', '啟用 Lv. 10');
+  const other = talent('其他天賦', '啟用 Lv. 3');
+  const opener = { ...card('聲勢', '強化・新技能'), level: 'Lv. 1' };
+  const options = state({ plan, upgrade: true, pendingOpeners: ['聲勢'], pendingTalents: [combo.name], hasReroll: true });
+  assert.deepEqual(rules.cardAction([shield, other], options), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([shield], options), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([shield, other], { ...options, removing: true }), { type: 'cancel-removal' });
+  for (const controls of [{ canReroll: false }, { remainingRerolls: NaN }]) {
+    const waiting = { ...options, ...controls };
+    assert.deepEqual(rules.cardAction([shield, other], waiting), { type: 'pause', awaitingTalentReroll: true });
+    assert.deepEqual(rules.cardAction([shield], waiting), { type: 'pause', awaitingTalentReroll: true });
+    assert.equal(rules.cardAction([shield, combo], waiting).card, combo);
+    assert.equal(rules.cardAction([shield, other, opener], waiting).card, opener);
+  }
+  assert.deepEqual(rules.cardAction([card('落葉斬')], { ...options, canReroll: false, removing: true }),
+    { type: 'cancel-removal' });
+  assert.equal(rules.cardAction([shield, combo, opener], options).card, opener);
+  assert.equal(rules.cardAction([shield, combo, other], { ...options, pendingTalents: [other.name, combo.name] }).card, other);
+  for (const controls of [{ remainingRerolls: 0 }, { remainingRerolls: NaN, hasReroll: false, canReroll: false }]) {
+    assert.equal(rules.cardAction([shield, other], { ...options, ...controls }).card, other);
+    assert.equal(rules.cardAction([shield], { ...options, ...controls }).card, shield);
+  }
+  assert.equal(rules.cardAction([shield, other], { ...options, pendingTalents: [] }).card, other);
+  assert.equal(rules.cardAction([shield], { ...options, pendingTalents: [] }).card, shield);
+});
+
 test('一般升級的完整 Lv 卡依未補起手及使用者長清單順序選擇', () => {
   const plan = rules.skillPlan('英雄', { opening: '聲勢', skills: [...Array.from({ length: 128 }, (_, i) => `自訂技能${i}`),
     '反射之盾', '究極突刺'], removeSkills: ['落葉斬'] });
   const preferred = { ...card('反射之盾'), level: 'Ｌｖ． ２ → ３（滿級）' };
-  const other = { ...talent('究極突刺'), level: '啟用 Lv. 4（滿）' };
+  const other = { ...card('究極突刺'), level: 'Lv. 4 → 5' };
   const opener = { ...card('聲勢', '強化 · 新技能'), level: 'Lv. 10' };
   const openerWithActivation = { ...opener, level: '　啟用Ｌｖ．１２（滿級）　' };
   const openerWithoutLevel = card('聲勢', '強化・新技能');
@@ -31,7 +68,7 @@ test('一般升級的完整 Lv 卡依未補起手及使用者長清單順序選�
 test('一般升級無已設定 Lv 技能時從可點 Lv 卡均勻抽取，保留其他階段', t => {
   const plan = rules.skillPlan('英雄', {});
   const first = { ...card('戰技甲'), level: 'Lv. 1' };
-  const second = talent('戰技乙', '啟用 Lv. 13');
+  const second = { ...card('戰技乙'), level: 'Lv. 13' };
   const disabled = { ...card('無法選擇'), level: 'Lv. 3', enabled: false };
   const item = { ...card('補血', '', '不是 Lv. 1 技能'), level: '道具' };
   const random = t.mock.method(Math, 'random', () => 0);
@@ -61,10 +98,10 @@ test('一般升級先補任意正整數等級的首次啟用，並維持起手�
   assert.equal(choose([preferred, passive]), passive);
   for (const impostor of [{ ...first, enabled: false }, { ...first, tag: '已啟用・升級' },
     { ...first, tag: '道具' }, talent('戰意喪失', 'Lv. 9 → 10'), talent('戰意喪失', '啟用 Lv. 9 → 10'),
-    talent('戰意喪失', '啟用 Lv. 0'), { ...first, level: '', text: first.level }, talent('未指定天賦')]) {
+    talent('戰意喪失', '啟用 Lv. 0'), { ...first, level: '', text: first.level }]) {
     assert.equal(choose([preferred, impostor]), preferred);
   }
-  assert.equal(choose([preferred, first], { pendingOpeners: [] }), preferred);
+  assert.equal(choose([preferred, first], { pendingOpeners: [] }), first);
   const upgrade = { ...first, tag: '已啟用・升級', level: 'Lv. 9 → 10' };
   assert.deepEqual(rules.cardAction([upgrade], options), { type: 'take', card: upgrade });
   assert.deepEqual(rules.cardAction([first], options), { type: 'take', card: first, pickedOpening: first.name });

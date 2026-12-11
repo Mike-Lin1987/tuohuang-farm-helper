@@ -1,13 +1,13 @@
-# 安裝拓荒之地刷圖助手 v0.2.27
+# 安裝拓荒之地刷圖助手 v0.2.28
 
-請在 [v0.2.27 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.27) 的 Assets 下載所需檔案。
+請在 [v0.2.28 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.28) 的 Assets 下載所需檔案。
 
-- Windows 安裝包為 `tuohuang-farm-helper-windows-v0.2.27.zip`，內含擴充功能及 Windows 更新器。
-- 手動安裝或更新請使用 `tuohuang-farm-helper-v0.2.27.zip`。
+- Windows 安裝包為 `tuohuang-farm-helper-windows-v0.2.28.zip`，內含擴充功能及 Windows 更新器。
+- 手動安裝或更新請使用 `tuohuang-farm-helper-v0.2.28.zip`。
 
 ## Windows 10／11 電腦已啟用自動更新
 
-更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。可用同包 `README.md` 的狀態指令確認已套用 v0.2.27，再重開 Chrome。
+更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。可用同包 `README.md` 的狀態指令確認已套用 v0.2.28，再重開 Chrome。
 
 ## Windows 10／11 首次安裝並啟用自動更新
 

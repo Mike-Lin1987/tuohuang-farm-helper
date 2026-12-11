@@ -433,7 +433,7 @@
     windows.replaceChildren(view);
   }
 
-  function cards(title, options, onTake, removals = 0, rerolls = 0, removing = false) {
+  function cards(title, options, onTake, removals = 0, rerolls = 0, removing = false, onReroll) {
     const layer = node('section', '', 'modal-layer ic-dim');
     const box = node('article', '', 'ic-win');
     const row = node('section', '', 'ic-row');
@@ -504,19 +504,20 @@
     }
     const remove = button(removing ? '取消移除' : `移除一張（剩 ${removals}）`,
       () => {
-        if (removing && talentActivation) record('取消移除');
-        cards(title, options, onTake, removals, rerolls, !removing);
+        if (removing && (talentActivation || onReroll)) record('取消移除');
+        cards(title, options, onTake, removals, rerolls, !removing, onReroll);
       }, `ic-btn remove${removing ? ' on' : ''}`);
     remove.disabled = removals === 0;
     const reroll = button(`重抽（剩 ${rerolls}）`, () => {
       record('重抽');
+      if (onReroll) return onReroll(--rerolls, reroll);
       if (openingOrder && title === '選一個起手技能') {
         const next = rerolls === 1 && openingOrder === 'first' ? [['迴旋斬'], ['致命暗殺']] : [['致命暗殺'], ['煙幕彈']];
         return cards(title, next, onTake, removals, rerolls - 1);
       }
       cards(title, title === '選一個起手技能' ? [['迴旋斬']] : [['快速舞斬']], onTake, removals, rerolls - 1);
     }, 'ic-btn reroll');
-    reroll.disabled = rerolls === 0;
+    reroll.disabled = rerolls === 0 || Boolean(onReroll && removing);
     box.append(node('h3', title, 'ic-title'), row, remove, reroll);
     const current = openingOrder && title === '選一個起手技能' && modal.querySelector('.ic-win');
     if (current) {
@@ -600,6 +601,72 @@
     return { slot, mask, cooldown };
   }
 
+  function pendingTalentCards(scenario) {
+    const hit = scenario === 'pending-talent';
+    const title = '本局等級提升！Lv. 7';
+    const shield = ['反射之盾', '紅色強化', '', 0, 'Lv. 8 → 9'];
+    const combo = ['鬥氣爆發', '天賦', '', 0, '啟用 Lv. 10'];
+    const other = ['戰意喪失', '天賦', '', 0, '啟用 Lv. 3'];
+    const skillBar = node('div', '', 'ih-skills');
+    battle.append(skillBar);
+    let tip;
+    let pending = true;
+    const showTip = name => {
+      tip?.remove();
+      tip = node('div', '', 'ih-tip');
+      const header = node('div', '', 'hd');
+      header.append(node('b', name === '進階鬥氣' ? `${name} Lv.10` : name));
+      tip.append(header);
+      if (name === '進階鬥氣') {
+        const lines = [['天賦', '戰意喪失', 'ln']];
+        if (pending) lines.push(['待抽', '鬥氣爆發（營地已學，這一局抽到天賦卡才生效）', 'ln wait']);
+        for (const [label, value, classes] of lines) {
+          const row = node('div', '', classes);
+          row.append(node('span', label), node('span', value));
+          tip.append(row);
+        }
+      }
+      battle.append(tip);
+    };
+    for (const name of ['進階鬥氣', '聲勢']) {
+      const { slot } = castSlot(skillBar, name);
+      slot.addEventListener('pointerenter', () => showTip(name));
+      slot.addEventListener('pointerleave', () => tip?.remove());
+    }
+    showTip('聲勢');
+    const onTake = name => {
+      if (name === combo[0]) pending = false;
+      cards(title, [shield, ['戰意喪失', '已啟用・升級', '', 0, 'Lv. 3 → 4']],
+        () => record('完成待抽天賦回放'), 0, hit ? 2 : 0);
+    };
+    const hand = scenario === 'pending-talent-unknown' ? [shield] : [shield, other];
+    cards(title, hand, onTake, 2, 2, scenario === 'pending-talent-exhausted', (left, reroll) => {
+      if (hit && left === 0) return cards(title, [shield, combo], onTake, 2, 0);
+      // 遊戲可在同一牌窗重抽到同一手，此時剩餘次數是唯一變化。
+      reroll.textContent = `重抽（剩 ${left}）`;
+      reroll.disabled = hit || left === 0;
+      if (hit) setTimeout(() => {
+        record('重抽已恢復');
+        reroll.disabled = false;
+      }, 3200);
+    });
+    const reroll = modal.querySelector('.ic-btn.reroll');
+    if (scenario === 'pending-talent-no-reroll') {
+      reroll.remove();
+    } else if (scenario === 'pending-talent-manual') {
+      reroll.disabled = true;
+      setTimeout(() => record('持續等待重抽'), 3200);
+    } else if (scenario === 'pending-talent-blocked' || scenario === 'pending-talent-unknown') {
+      if (scenario === 'pending-talent-blocked') reroll.disabled = true;
+      else reroll.textContent = '載入中';
+      setTimeout(() => {
+        record('顯示重抽剩 0');
+        reroll.textContent = '重抽（剩 0）';
+        reroll.disabled = true;
+      }, 3200);
+    }
+  }
+
   function launch(reloading = false) {
     round += 1;
     fixturePhase = 'fight';
@@ -667,6 +734,11 @@
     lastStandingPickupAt = 0;
     keys.clear();
     if (levelCardTrial) {
+      if (levelCardTrial.startsWith('pending-talent')) {
+        pendingTalentCards(levelCardTrial);
+        draw();
+        return;
+      }
       const waitCard = ['反射之盾', '紅色強化', '', 700, 'Lv. 2 → 3', 625];
       const openingHands = new Map([
         ['opening', [
@@ -682,9 +754,9 @@
         ]],
       ]);
       const hands = openingHands.get(levelCardTrial) ?? [
-        [waitCard, ['次要技能', '天賦', '', 0, '啟用 Lv. 4（滿）'], ['欄位未回傳的天賦', '天賦', '', 0, '']],
+        [waitCard, ['次要技能', '藍色強化', '', 0, 'Lv. 4 → 5'], ['欄位未回傳的天賦', '天賦', '', 0, '']],
         [['補血', '', '敘述包含 Lv. 3', 0, '道具'], ['戰技甲', '', '', 0, 'Lv. 1'],
-          ['戰技乙', '天賦', '', 0, '啟用Ｌｖ．１３（滿）'], ['不可點戰技', '', '', 0, 'Lv. 2'], ['等級空白', '天賦', '', 0, '']],
+          ['戰技乙', '藍色強化', '', 0, 'Ｌｖ．１２ → １３（滿）'], ['不可點戰技', '', '', 0, 'Lv. 2'], ['等級空白', '天賦', '', 0, '']],
       ];
       const next = hand => {
         cards('本局等級提升！Lv. 7', hands[hand], () => {
