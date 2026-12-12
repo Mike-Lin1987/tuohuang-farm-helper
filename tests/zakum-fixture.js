@@ -12,7 +12,9 @@
     windows.replaceChildren();
     modal.replaceChildren();
   }
-  function battle() {
+  function battle({ hint = '', intro = '', job = '', party = false, spectator = false } = {}) {
+    windows.replaceChildren();
+    modal.replaceChildren();
     hud.innerHTML = '<div class="ih"><div class="ix-mini"><canvas width="132" height="104"></canvas></div></div>';
     const canvas = hud.querySelector('canvas');
     const ctx = canvas.getContext('2d');
@@ -22,25 +24,137 @@
     ctx.beginPath();
     ctx.arc(66, 52, 2.5, 0, Math.PI * 2);
     ctx.fill();
+    const frame = hud.querySelector('.ih');
+    frame.insertAdjacentHTML('beforeend', '<div class="ix-ann"><div class="ix-ann-in intro"><b><span></span></b></div></div>' +
+      '<div class="ih-next"></div><button aria-label="開啟寶箱" data-log="開啟寶箱">開啟寶箱</button>' +
+      '<div class="ix-minibar"><button data-mz="xl" data-log="更改地圖">更改地圖</button></div>' +
+      '<div class="ih-skills"><button class="ih-slot tog off" data-log="更改施放"><img class="ih-ico" alt="瞬步連擊"></button></div>');
+    setHint(hint);
+    frame.querySelector('.ix-ann').hidden = !intro;
+    frame.querySelector('.ix-ann span').textContent = intro;
+    if (job) {
+      hud.insertAdjacentHTML('beforeend', '<div class="oh-status"><span class="jb"></span></div>');
+      hud.querySelector('.jb').textContent = job;
+    }
+    if (party) frame.insertAdjacentHTML('beforeend', '<div class="ix-team">隊伍</div>');
+    if (spectator) frame.insertAdjacentHTML('beforeend', '<button class="ix-spec">觀戰中：玩家</button>');
   }
-  function cards() {
-    modal.innerHTML = '<div class="modal-layer ic-dim"><section class="ic-win"><h2 class="ic-title">選一個起手技能</h2>' +
-      '<button class="ic-card"><span class="ic-name">迴旋斬</span></button></section></div>';
+  function setHint(hint) {
+    hud.querySelector('.ih-next').textContent = hint;
+  }
+  function room(stage = '殘暴炎魔・困難 × 2', job = '暗影神偷') {
+    camp();
+    windows.innerHTML = '<div class="crm crm-st" data-phase="search"><div class="cv-where"><div class="cv-banner"><b></b></div></div>' +
+      '<div class="cv-cards"><button class="me" data-who="self"><span class="pc-tab"></span></button></div>' +
+      '<button class="cv-go" data-act="start" data-log="出發">出發<small>一個人挑戰</small></button></div>';
+    windows.querySelector('.cv-banner > b').textContent = stage;
+    windows.querySelector('.pc-tab').textContent = job;
+  }
+  function loading(stage = '殘暴炎魔・困難', job = '英雄') {
+    room();
+    windows.querySelector('.crm').insertAdjacentHTML('beforeend', '<div class="cv-load"><div class="cv-lhead">' +
+      '<div class="cv-banner"><b></b></div></div><div class="cv-lcards">' +
+      '<div class="pc"><span class="pc-tab">暗影神偷</span></div><div class="pc"><span class="pc-tab"></span>' +
+      '<span class="pc-you">你</span></div></div></div>');
+    windows.querySelector('.cv-lhead .cv-banner > b').textContent = stage;
+    windows.querySelector('.cv-lcards .pc:has(.pc-you) .pc-tab').textContent = job;
+  }
+  function cards(title = '選一個起手技能', options = [{ name: '迴旋斬' }], accepted = 'close') {
+    modal.innerHTML = '<div class="modal-layer ic-dim"><section class="ic-win"><div class="ic-title"></div></section></div>';
+    const chooser = modal.querySelector('.ic-win');
+    chooser.querySelector('.ic-title').textContent = title;
+    for (const { name, tag, level, tier, disabled } of options) {
+      const button = document.createElement('button');
+      button.className = 'ic-card active';
+      button.dataset.log = name;
+      button.disabled = Boolean(disabled);
+      if (tier !== undefined) button.dataset.tier = tier;
+      for (const [cls, text] of [['ic-name', name], ['ic-tag', tag], ['ic-bar-t', level]]) {
+        if (!text) continue;
+        const span = document.createElement('span');
+        span.className = cls;
+        span.textContent = text;
+        button.append(span);
+      }
+      button.addEventListener('click', () => {
+        if (typeof accepted === 'function') return accepted(button);
+        if (accepted === 'close') modal.replaceChildren();
+        if (accepted === 'wait') {
+          button.classList.add('chosen');
+          for (const card of chooser.querySelectorAll('.ic-card')) card.disabled = true;
+          if (!chooser.querySelector('.waiting')) chooser.insertAdjacentHTML('beforeend', '<div class="waiting">等待隊友選好技能…</div>');
+        }
+      });
+      chooser.append(button);
+    }
+  }
+  function openingWithControls() {
+    let name = '落葉斬';
+    let removing = false;
+    let removals = 1;
+    let rerolls = 1;
+    function showHand() {
+      cards('選一個起手技能', [{ name }], () => {
+        if (!removing) return modal.replaceChildren();
+        removing = false;
+        removals = 0;
+        name = '飛刀斬';
+        showHand();
+      });
+      const chooser = modal.querySelector('.ic-win');
+      chooser.insertAdjacentHTML('beforeend', '<button class="ic-btn remove" data-log="移除"></button>' +
+        '<button class="ic-btn reroll" data-log="重抽"></button>');
+      const remove = chooser.querySelector('.remove');
+      remove.disabled = !removals;
+      remove.classList.toggle('on', removing);
+      remove.textContent = removing ? '取消移除' : `移除一張 (剩 ${removals})`;
+      remove.onclick = () => { removing = !removing; showHand(); };
+      const reroll = chooser.querySelector('.reroll');
+      reroll.disabled = !rerolls;
+      reroll.textContent = `重抽 (剩 ${rerolls})`;
+      reroll.onclick = () => { rerolls = 0; name = '迴旋斬'; showHand(); };
+    }
+    showHand();
+  }
+  function reward() {
+    modal.insertAdjacentHTML('beforeend', '<div class="modal-layer ic-dim"><div class="rc-win"><h2 class="rc-plate">通關寶箱</h2>' +
+      '<button class="rc-seat">選這個</button><button class="rc-ok">收下</button></div></div>');
+  }
+  function result() {
+    windows.innerHTML = '<div class="u2-scr-result"><div class="ir2 win"><div class="ttl"><b><span>討伐成功</span></b>' +
+      '<i>殘暴炎魔祭壇</i></div><button data-act="back">回到獵人營地</button></div></div>';
+  }
+  function storedUpgrades(count) {
+    hud.querySelector('.ih-lvup')?.remove();
+    const button = document.createElement('button');
+    button.className = 'ih-pause ih-lvup';
+    button.setAttribute('aria-label', '選升級卡');
+    button.dataset.log = '選升級卡';
+    const counter = document.createElement('i');
+    counter.className = 'ih-bag-n ih-lvup-n';
+    counter.textContent = count;
+    button.append(counter);
+    button.addEventListener('click', () => {
+      button.remove();
+      cards('本局等級提升！Lv. 2', [{ name: '迴旋斬', tag: '藍色強化', level: 'Lv. 1 → 2' }]);
+    });
+    hud.querySelector('.ih').append(button);
   }
 
   if (scenario === 'room') {
     camp();
     windows.innerHTML = '<div class="crm crm-st" data-phase="idle"><button data-act="codeopen">密碼房</button></div>';
   } else if (scenario === 'result') {
-    windows.innerHTML = '<div class="u2-scr-result"><div class="ir2 win"><div class="ttl"><b><span>討伐成功</span></b>' +
-      '<i>殘暴炎魔祭壇</i></div><button data-act="back">回到獵人營地</button></div></div>';
+    result();
+  } else if (scenario === 'raid-reload' || scenario === 'party-reload') {
+    const reload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
+    battle({ hint: !reload && scenario === 'raid-reload' ? '封印圖騰 1／4' : '', party: !reload && scenario === 'party-reload' });
+    if (!reload && scenario === 'raid-reload') cards();
   } else if (scenario !== 'camp') {
     battle();
-    if (scenario === 'reward') {
-      modal.innerHTML = '<div class="modal-layer ic-dim"><div class="rc-win"><h2 class="rc-plate">通關寶箱</h2>' +
-        '<button class="rc-seat">選這個</button><button class="rc-ok">收下</button></div></div>';
-    } else {
-      if (scenario === 'raid') hud.querySelector('.ih').insertAdjacentHTML('beforeend', '<div class="ih-next">封印圖騰 1／4</div>');
+    if (scenario === 'reward') reward();
+    else {
+      if (scenario === 'raid') setHint('封印圖騰 1／4');
       if (scenario === 'party') hud.querySelector('.ih').insertAdjacentHTML('beforeend', '<div class="ix-team">隊伍</div>');
       cards();
     }
@@ -48,10 +162,12 @@
 
   document.getElementById('app').addEventListener('click', event => {
     const button = event.target.closest('button');
-    if (button) record(button.innerText);
-  });
-  document.addEventListener('keydown', event => {
-    if (!event.isTrusted && /^(?:Arrow|KeyF)/u.test(event.code)) record(event.code);
+    if (button) record(button.dataset.log ? `${event.isTrusted ? '手動' : '自動'} ${button.dataset.log}` : button.innerText);
+  }, { capture: true });
+  for (const type of ['keydown', 'keyup']) document.addEventListener(type, event => {
+    if (event.isTrusted && /^(?:Arrow|Key[WASD])/.test(event.code)) record(`手動 ${type} ${event.code}`);
+    if (!event.isTrusted && /^(?:Arrow|Key[WASDF])/.test(event.code)) record(`自動 ${type} ${event.code}`);
   });
   globalThis.returnToFixtureCamp = camp;
+  globalThis.raidFixture = { camp, battle, setHint, cards, openingWithControls, room, loading, reward, result, storedUpgrades };
 })();

@@ -4,16 +4,16 @@
 
 **使用前請留意帳號風險。** [遊戲正式用戶端的使用提示](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。助手會在遊戲頁面載入腳本，建議僅在獲准的環境中測試。
 
-v0.2.37 修正單人副本結算時，標題還在淡入或回營按鈕暫時不能點就停止的問題。助手會在同一個結算畫面等候最多 4 秒，確認地圖和按鈕後只點一次回營。多人房、炎魔及獎勵畫面仍由玩家操作。
+v0.2.38 新增[單人和組隊炎魔選卡](#炎魔副本只接續選卡)。在營地勾選「自動接續本場」，再手動進入炎魔。助手依本人職業配法選技能，走位、開箱和結算由你操作。
 
 ## 開始使用
 
-手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.37/tuohuang-farm-helper-v0.2.37.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.37/tuohuang-farm-helper-windows-v0.2.37.zip)。[v0.2.37 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.37) · [繁體中文安裝指南](INSTALL-zh-TW.md)
+手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.38/tuohuang-farm-helper-v0.2.38.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.38/tuohuang-farm-helper-windows-v0.2.38.zip)。[v0.2.38 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.38) · [繁體中文安裝指南](INSTALL-zh-TW.md)
 
 1. 等目前這一局結束並回到營地。
 2. 解壓手動安裝 ZIP。在 Chrome 開啟 `chrome://extensions`，啟用「開發人員模式」，用「載入未封裝項目」選取包含 `manifest.json` 的資料夾。使用專案原始碼時，請選 `chrome-extension` 資料夾。
 3. 重新整理遊戲頁並進入單人營地。先在遊戲選好職業，再從左下角展開「職業、技能與關卡」，設定配法、關卡與場次。按助手的「開始」可依設定出發，也可以從遊戲手動進入副本，由助手自動接手。
-4. 要接手時在遊戲視窗按 `F8` 或「停止」。用方向鍵或 WASD 手動走位也會停止。
+4. 在遊戲視窗按 `F8` 或「停止」可暫停助手。一般刷圖時按方向鍵或 WASD 也會停止。炎魔副本可自由走位，選卡仍會繼續。
 
 面板上的「執行方式」可選「依場次」或「依掛網時間」。時間模式可設定 0.25 至 12 小時，面板會顯示剩餘時間。遊戲暫停或切到其他分頁時，時間仍照實際時間計算。時間到後會完成正在打的那場及結算，再回營停止開新場。
 
@@ -85,7 +85,17 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 建議開啟遊戲的「背景運行」。三種走位模式都支援「遊戲畫面可見時，失焦繼續刷圖」，預設勾選。可將遊戲獨立開在一個 Chrome 視窗，保持畫面可見，再切去操作其他視窗。戰鬥分頁隱藏時，助手會放開方向鍵、暫停操作。勾選「自動接續本場」後，回到可操作的戰鬥畫面就會接回原場次。
 
-## 副本中途接續
+## 炎魔副本只接續選卡
+
+1. 在營地先載入助手，選好本人的職業和技能順序，勾選「自動接續本場」。手動進入單人或組隊「殘暴炎魔」，不用更改刷圖模式或地圖。
+2. 助手會從出發、讀取或戰鬥畫面確認炎魔，依本人職業配法選起手與升級技能。若無法讀出本人職業，使用面板所選的職業。只有隊伍欄、沒有炎魔線索時，請先手選。辨識後會接續下一手。
+3. 方向鍵和 WASD 可自由走位。按 F8 或「停止」可暫停本場選卡，按「接續本場」恢復。選完等隊友時不會重複點擊，遇到無法確認的牌可手選後繼續。
+
+有累積升級時會按「選升級卡」。技能升級寶箱或戰鬥命令已顯示技能牌時，依強化品質選擇。待抽天賦只讀取你已展開的技能提示。進場、走位、拾取、開箱、領獎及結算由你操作。炎魔不計入一般刷圖場次，不會交委託、賣裝或自動出發下一場。
+
+已辨識的炎魔或組隊場次在同分頁、同遊戲路徑重新整理時，助手會等待畫面恢復，避免切回一般刷圖。若你首次在副本中載入助手，或已清除分頁資料，畫面又沒有炎魔或隊伍提示，助手可能將它視為一般單人副本。建議先在營地載入，再手動出發。
+
+## 一般副本中途接續
 
 左下角的「自動接續本場」預設勾選。你手動進副本或在戰鬥中載入助手時，等戰鬥畫面或起手牌穩定，助手就會接手。第一次接手算第 1 場。做完每場的選卡、結算及委託與販售流程後，才會依設定出發刷下一場。
 
@@ -124,7 +134,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 - 可選 14 種職業，包含龍魔導與影武者。切換職業會載入各自的下拉選項和儲存的配法。龍魔導與影武者的起手技能預設未設定。技能清單會累積已看過的卡片。也可以在遊戲打開同職業的「天賦」頁，按助手的「讀取遊戲天賦」，或在「補充技能清單」加入其他卡名。
 - 一般刷圖可選冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界及時間神殿（建議 Lv.130～150）。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。 [官方遊戲入口](https://tuohuang.app/game/)
-- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.37/docs/project/map-analysis-v025.md)
+- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.38/docs/project/map-analysis-v025.md)
 - 「起手優先技能 1／2」各可從下拉選一招。開場先依「自動移除優先」的順序移除當前牌面上列名的技能，即使同手已經出現技能 1。每次移除都會換掉整手，助手會等新牌顯示完整再判斷。
 - 沒有可移除的指定技能時，先選起手技能 1。缺技能 1 就用「重抽」，即使還有移除次數也會重抽。確認重抽用完後，牌面有技能 2 就先拿，後續升級再找技能 1。兩招都沒出現時會等你手動選卡，選完繼續。只設定一個起手欄位時，就找該欄的技能。
 - 優先、紅橙優先和自動移除優先可從下拉選單加入多招，再用上下箭頭調整順序。每一列可從下拉選單替換技能或移除該順位。
@@ -171,7 +181,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 `node tests/verify-browser-sale.cjs` 使用獨立的模擬背包，逐件比對三種品階上限的實售結果，也涵蓋同名 R 戒、300 格背包、兩種回營按鈕、同名委託、額外提示、二次確認、暫停、重載及連刷。以 `TUOHUANG_WALK_CASE=zoom` 執行 `node tests/verify-browser-walk.cjs` 可分別測中尺寸、特大放大、縮放中部分遮切與分離白點。
 
-`node tests/verify-browser-zakum.cjs` 回放已停用模式、組隊及獎勵畫面，檢查助手不會接管。
+`node tests/verify-browser-zakum.cjs` 回放單人及組隊炎魔的起手牌、連續升級、本人職業辨識、手動走位和停止接續，並檢查一般組隊、觀戰、通關寶箱、結算及舊版紀錄不會觸發操作。
 
 `node tests/verify-browser-difficulty.cjs` 回放先選關再核對難度、逐場解鎖及關卡鎖定。
 
