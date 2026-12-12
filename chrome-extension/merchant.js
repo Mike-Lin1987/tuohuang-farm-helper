@@ -14,12 +14,15 @@
     ['最低等級', 'button[data-lo="all"]', '不限'],
   ];
 
-  function inventoryCount(shop) {
+  function inventoryUsage(shop) {
     const count = shop.querySelector('.u2s-foot .u2s-cnt')?.innerText.trim().match(/^(\d+)\s*\/\s*(\d+)\s*格$/u);
     const used = Number(count?.[1]);
     const capacity = Number(count?.[2]);
-    return Number.isSafeInteger(used) && Number.isSafeInteger(capacity) && capacity > 0 && used <= capacity ? used : null;
+    return Number.isSafeInteger(used) && Number.isSafeInteger(capacity) && capacity > 0 && used <= capacity ? { used, capacity } : null;
   }
+
+  const inventoryCount = shop => inventoryUsage(shop)?.used ?? null;
+  const validIndex = (index, capacity = Infinity) => slotIndex.test(index) && Number.isSafeInteger(Number(index)) && Number(index) < capacity;
 
   function itemTier(item) {
     const classes = [...item.classList].filter(name => /^u2-t\d+$/u.test(name));
@@ -37,15 +40,18 @@
 
     const grid = panel.querySelector('.u2c-bag[data-keep="bag"]');
     const usage = panel.innerText.match(/已使用\s*(\d+)\s*\/\s*(\d+)\s*格/u);
+    const used = Number(usage?.[1]);
+    const capacity = Number(usage?.[2]);
     const cells = [...(grid?.querySelectorAll(':scope > button[data-index]') ?? [])];
     const occupied = cells.filter(cell => cell.classList.contains('u2-tier'));
-    if (!usage || cells.length !== Number(usage[2]) || occupied.length !== Number(usage[1])) {
+    if (!Number.isSafeInteger(used) || !Number.isSafeInteger(capacity) || capacity <= 0 || used > capacity) return { type: 'stop' };
+    if (cells.length !== capacity || occupied.length !== used) {
       return { type: 'all', button: named(panel, '全部') };
     }
 
     const items = new Map();
     const indexes = cells.map(cell => cell.getAttribute('data-index'));
-    if (indexes.some(index => !slotIndex.test(index)) || new Set(indexes).size !== Number(usage[2])) return { type: 'stop' };
+    if (indexes.some(index => !validIndex(index, capacity)) || new Set(indexes).size !== capacity) return { type: 'stop' };
     let pending;
     for (const cell of occupied) {
       const index = cell.getAttribute('data-index');
@@ -75,7 +81,7 @@
     }));
   }
 
-  function planBulk(panel, checkedItems, requestedCeiling) {
+  function planBulk(panel, checkedItems, requestedCeiling, capacity) {
     const ceiling = saleCeiling(requestedCeiling);
     const limit = ceilingLimits[ceiling];
     const quality = [...panel.querySelectorAll('button[data-tier]')];
@@ -115,7 +121,7 @@
     if (armed && candidate) return stop('一鍵賣等待二次確認時篩選已變更，已停止販售。');
     if (candidate) return { type: 'filter', button: candidate, fingerprint };
 
-    if ((limit > 1 && !checkedItems) || slots.some(item => !slotIndex.test(item.index) || !item.uid?.trim() ||
+    if ((limit > 1 && !checkedItems) || slots.some(item => !validIndex(item.index, capacity) || !item.uid?.trim() ||
       item.tier === null || Number(item.tier) > limit) || new Set(slots.map(item => item.index)).size !== slots.length ||
       new Set(slots.map(item => item.uid)).size !== slots.length) {
       return stop('一鍵賣的裝備身分或品階無法核對，已停止販售。');
@@ -143,7 +149,7 @@
     return { type: armed ? 'armed' : needsConfirmation ? 'arm' : 'sell', button: submit, count, signature, fingerprint };
   }
 
-  const merchant = Object.freeze({ saleCeilings, saleCeiling, requiresRingAudit, inventoryCount, itemTier,
+  const merchant = Object.freeze({ saleCeilings, saleCeiling, requiresRingAudit, inventoryCount, inventoryUsage, itemTier,
     isRebootRing, planRebootInventory, sameInventory, planBulk });
   if (typeof module === 'object') module.exports = merchant;
   else globalThis.TuohuangMerchant = merchant;

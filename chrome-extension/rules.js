@@ -605,11 +605,14 @@
     '雲彩露臺＜4＞': [7893, 7260], 龍之谷: [6808, 6606], 水世界: [9600, 6523], 時間神殿: [5693, 6092],
   });
 
-  function minimapEnemyDistance({ width, height, data }, player, mapName, dpr, radius) {
+  function minimapWorldScale(width, height, mapName, pixelRatio) {
     const span = minimapWorldSpans[mapName];
-    if (!span) return Infinity;
-    // 小地圖以相同比例縮放整張地形，四邊各留 6 CSS px。
-    const scale = Math.min((width - 12 * dpr) / span[0], (height - 12 * dpr) / span[1]);
+    return span ? Math.min((width - 12 * pixelRatio) / span[0], (height - 12 * pixelRatio) / span[1]) : 0;
+  }
+
+  function minimapEnemyDistance({ width, height, data }, player, mapName, dpr, radius) {
+    // 小地圖等比例縮放整張地形，四邊留白與標記使用相同的繪圖比例。
+    const scale = minimapWorldScale(width, height, mapName, dpr);
     if (scale <= 0) return Infinity;
     const px = player.x * width;
     const py = player.y * height;
@@ -682,8 +685,35 @@
     return false;
   }
 
+  function isMinimapDropRing({ width, height, data }, point, ratio, kind) {
+    const x = point.x * width;
+    const y = point.y * height;
+    const color = kind >= 7 ? 6 : kind;
+    const sample = (dx, dy, radius) => {
+      const px = Math.floor(x + dx * radius * ratio);
+      const py = Math.floor(y + dy * radius * ratio);
+      return px >= 0 && py >= 0 && px < width && py < height ? 4 * (py * width + px) : data.length;
+    };
+    return [4.6, 5, 6.4].some(radius => {
+      let rim = 0;
+      let dark = 0;
+      for (const [dx, dy] of ringAngles) {
+        if ([-0.6, 0, 0.6].some(offset => {
+          const at = sample(dx, dy, radius + offset);
+          return pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === color;
+        })) rim += 1;
+        if (color === 6) {
+          const at = sample(dx, dy, radius * 0.72);
+          if (data[at + 3] >= 125 && Math.max(data[at], data[at + 1], data[at + 2]) < 100) dark += 1;
+        }
+      }
+      // 同色的呼吸外環可能連到本體。以固定半徑的內圈核對，紅圈另確認實心怪物沒有的深色底。
+      return rim >= 8 && (color !== 6 || dark >= 4);
+    });
+  }
+
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
-    aquaPhase = undefined, work = {}, strictPlayer = false) {
+    aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -692,8 +722,10 @@
     }
     const { groups, stack } = work;
     const aquatic = aquaPhase !== undefined;
-    const scale = aquatic ? pixelRatio : Math.min(width, height) / 132;
+    const scale = aquatic || gameMarkers ? pixelRatio : Math.min(width, height) / 132;
+    const playerMinSize = gameMarkers ? Math.max(2, Math.floor(3.5 * pixelRatio)) : 2;
     const playerMaxSize = strictPlayer ? Math.ceil(pixelRatio * 6 + 1) : scale * 8;
+    const lootMaxSize = (gameMarkers ? 22 : 15) * scale;
     const bosses = [];
     for (let i = 0; i < groups.length; i += 1) {
       const j = i * 4;
@@ -710,6 +742,7 @@
     }
 
     const players = [];
+    const whiteFragments = [];
     const loot = [];
     for (let i = 0; i < groups.length; i += 1) {
       const kind = groups[i];
@@ -748,10 +781,14 @@
       const round = w / h >= 0.66 && w / h <= 1.55;
       const middle = 4 * (Math.floor(point.y * height) * width + Math.floor(point.x * width));
       // 冰原的白點是 3 CSS px 半徑的實心白色；白色的藥水外框中心不是白點。
-      if (kind === 1 && round && density >= (strictPlayer ? 0.60 : 0.47) &&
-          w >= 2 && h >= 2 && w <= playerMaxSize && h <= playerMaxSize &&
-          (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], data[middle + 3]) === 1)) {
-        players.push(point);
+      if (kind === 1 && (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], data[middle + 3]) === 1)) {
+        if (round && density >= (strictPlayer ? 0.60 : 0.47) && w >= playerMinSize && h >= playerMinSize &&
+            w <= playerMaxSize && h <= playerMaxSize) {
+          players.push(point);
+        } else if (gameMarkers && density >= 0.50 && Math.min(w, h) >= Math.max(2, Math.floor(1.75 * pixelRatio)) &&
+            Math.max(w, h) >= playerMinSize && Math.max(w, h) <= playerMaxSize) {
+          whiteFragments.push(point);
+        }
       }
       if (kind === 7 && round && density >= 0.68 && Math.min(w, h) >= 4 * scale &&
           Math.max(w, h) <= 10 * scale) {
@@ -778,7 +815,8 @@
           Math.abs(data[middle + 1] - data[middle + 2]) <= 2);
       if (kind > 1 && (kind < 7 || aquaticLootRing) && round && density >= 0.14 && density <= 0.75 &&
           w >= scale * 4 && h >= scale * 4 &&
-          w <= scale * 15 && h <= scale * 15 && length >= 9 && left > 0 && top > 0 && right < width - 1 && bottom < height - 1) {
+          w <= lootMaxSize && h <= lootMaxSize && length >= 9 && left > 0 && top > 0 && right < width - 1 && bottom < height - 1) {
+        if (gameMarkers && !isMinimapDropRing(image, point, scale, kind)) continue;
         if (!nestOrange || !isDragonNestRing(image, point, pixelRatio)) {
           loot.push(point);
         }
@@ -787,6 +825,11 @@
     const aqua = aquaPhase && aquaProjection(width, height, pixelRatio);
     const boss = aqua && bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[aquaPhase]) <= 9);
     const result = { loot, ...(aquatic ? { boss: boss ?? null } : {}) };
+    // 兩個實心白點接近時，後繪製的深色描邊可以遮掉其中一部分。
+    if (players.length === 1 && whiteFragments.some(point =>
+      Math.hypot((point.x - players[0].x) * width, (point.y - players[0].y) * height) <= 7 * pixelRatio)) {
+      return { ...result, player: null };
+    }
     if (previous === null) return { ...result, player: players.length === 1 ? players[0] : null };
     players.sort((a, b) => distance(a, previous) - distance(b, previous));
     const player = players[0];
@@ -870,7 +913,7 @@
   }
 
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, movement, avoidWarning, distance, inPatrolArea,
+    dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage });

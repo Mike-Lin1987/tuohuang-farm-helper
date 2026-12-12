@@ -215,11 +215,54 @@ async function verifyIgnoreNest(browser, stationary) {
   }
 }
 
+async function verifyMinimapZoom(browser, mode) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 1250 }, deviceScaleFactor: 1.25 });
+  const page = await context.newPage();
+  const controls = page.locator('.fixture-battle-controls');
+  const state = attribute => controls.getAttribute(attribute);
+  const gameControl = name => page.getByRole('button', { name, exact: true }).click({ timeout: 4000 });
+  try {
+    await context.addInitScript(() => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
+      movement: 'stationary-pickup', map: '巨大的樹木', autoResume: false,
+    })));
+    await page.goto(`${fixture}?auto-resume-trial=hud&start-map=巨大的樹木&native-mini=${mode}`);
+    await gameControl('出發拓荒');
+    await gameControl('出發');
+    await resume(page);
+    await gameControl('重播小地圖的紅色敵群');
+    await status(page).filter({ hasText: '原地站樁，等待下一件掉落' }).waitFor({ timeout: 3500 });
+    await page.waitForTimeout(480);
+    assert.equal(await state('data-direction-presses'), '0');
+    await gameControl('重播小地圖掉落');
+    if (mode === 'transition' || mode === 'separate') {
+      await page.waitForFunction(() => document.querySelector('.fixture-battle-controls').dataset.directions === 'ArrowRight');
+      await gameControl('切換小地圖放大並聚集白點');
+      assert.equal(await state('data-directions-at-zoom'), '', '點擊縮放當下先放鍵');
+      await status(page).filter({ hasText: '等待辨識小地圖位置' }).waitFor({ timeout: 3500 });
+      const presses = await state('data-presses-at-zoom');
+      await page.waitForTimeout(900);
+      assert.equal(await state('data-directions'), '');
+      assert.equal(await state('data-direction-presses'), presses, '縮放及白點歧義期間皆無新的方向鍵');
+      await gameControl('顯示玩家白點');
+    }
+    await waitForEvent(page, '走到裝備', 4200);
+    await gameControl('藥水圖示');
+    await status(page).filter({ hasText: '可在小地圖眼睛選單顯示藥水' }).waitFor({ timeout: 3500 });
+    assert.equal(await page.locator('.ix-minibar [data-mk="potion"].on').count(), 0);
+    console.log(`小地圖縮放 ${mode} 通過`);
+  } finally {
+    await context.close();
+  }
+}
+
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined,
     headless: process.env.TUOHUANG_HEADFUL !== '1' });
   try {
     const only = process.env.TUOHUANG_WALK_CASE;
+    if (!only || only === 'zoom') {
+      for (const mode of ['medium', 'max', 'transition', 'separate']) await verifyMinimapZoom(browser, mode);
+    }
     if (!only || only === 'pickup') await verifyStandingEdge(browser);
     if (!only || only === 'cast') {
       await verifyCast(browser, '英雄', '究極突刺', 'standing');

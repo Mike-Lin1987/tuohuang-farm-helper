@@ -15,11 +15,16 @@
   const checkPickupRange = fixtureOptions.has('pickup-range');
   const rebootCase = fixtureOptions.get('reboot');
   const saleTrial = fixtureOptions.get('sale-trial');
+  const resultUI = fixtureOptions.get('result-ui');
+  const expandedBag = saleTrial === 'expanded' || saleTrial === 'expanded-invalid';
+  const equipmentCapacity = expandedBag ? 300 : 240;
   const commissionCase = fixtureOptions.get('commission') || 'empty';
+  const variantCommission = commissionCase.startsWith('variants');
   const commissionOpen = fixtureOptions.get('commission-open');
   const commissionResume = fixtureOptions.has('commission-resume');
   const quickRounds = fixtureOptions.has('quick-rounds');
   const autoResumeTrial = fixtureOptions.get('auto-resume-trial');
+  const presetTrial = fixtureOptions.get('preset-trial');
   const iceRegression = fixtureOptions.has('ice-regression');
   const terraceTrial = fixtureOptions.has('terrace-trial');
   const iceNative = fixtureOptions.has('ice-native');
@@ -27,6 +32,12 @@
   let iceMovementBlocked = fixtureOptions.has('ice-blocked');
   const startPlayerX = Number(fixtureOptions.get('start-player-x') || 0.5);
   const startPlayerY = Number(fixtureOptions.get('start-player-y') || 0.5);
+  const difficultyTrial = fixtureOptions.get('new-difficulty');
+  const modernCards = fixtureOptions.get('modern-cards');
+  const nativeMini = fixtureOptions.get('native-mini');
+  let nativeZoom = nativeMini === 'max' ? 3.3 : 1;
+  let nativeEnemies = false;
+  const nativeDpr = () => Math.min(window.devicePixelRatio, 2) * nativeZoom ** 0.4;
   const fixtureSessionKey = `fixture-auto-resume:${autoResumeTrial}`;
   const fixtureSession = autoResumeTrial && JSON.parse(sessionStorage.getItem(fixtureSessionKey));
   const repeatedCards = fixtureOptions.get('same-cards');
@@ -159,10 +170,14 @@
     addItem('3', '已收藏金裝', true);
     addItem('3', '已強化金裝');
     pockets.at(-1).enhanced = true;
-    if (['rings', 'reordered', 'false-lock'].includes(saleTrial)) {
+    if (expandedBag || ['rings', 'reordered', 'false-lock'].includes(saleTrial)) {
       addItem('3', 'Reboot戰士之戒');
       addItem('3', 'Reboot戰士之戒', saleTrial === 'false-lock');
-      if (saleTrial === 'rings') {
+      if (expandedBag) {
+        pockets[0].index = '257';
+        pockets.at(-2).index = '256';
+        pockets.at(-1).index = '299';
+      } else if (saleTrial === 'rings') {
         pockets.at(-2).index = '200';
         pockets.at(-1).index = '225';
       }
@@ -192,6 +207,17 @@
     return control;
   };
 
+  function confirmation(message) {
+    const layer = node('div', '', 'modal-layer');
+    const notice = node('div', '', 'notice');
+    notice.setAttribute('role', 'alertdialog');
+    notice.append(node('p', message, 'notice-msg'),
+      button('確定', () => record('失敗：按下額外確認')),
+      button('取消', () => layer.remove()));
+    layer.append(notice);
+    modal.append(layer);
+  }
+
   function camp() {
     fixturePhase = 'camp';
     saveFixture();
@@ -202,11 +228,126 @@
     campWalkAt = 0;
     merchantAttempts = 0;
     hud.replaceChildren(node('span', fixtureJob), button('出發拓荒', () => chooseMap()), button('天賦', showTalent), button('角色', showCharacter));
+    if (presetTrial) addPresetCampControls();
     if (commissionCase !== 'missing-entry') {
       const entry = button('拓荒委託', showCommission, 'u2h-bingo');
       entry.setAttribute('aria-label', '拓荒委託');
       hud.append(entry);
     }
+  }
+
+  function addPresetCampControls() {
+    const keys = node('div', '', 'u2h-keys');
+    const toggle = button('', () => setCollapsed(!keys.classList.contains('shut')), 'u2h-tg');
+    const menu = button('選單', () => {
+      const dialog = presetDialog('menu', '選單');
+      const stage = node('div', '', 'u2-stage');
+      const tile = button('', () => {
+        dialog.remove();
+        record('設定:等待載入');
+        if (presetTrial !== 'no-settings') setTimeout(showPresetSettings, presetTrial === 'slow' ? 1250 : 160);
+      }, 'u2-tile');
+      tile.dataset.id = 'set';
+      tile.append(node('span', '音量・效能'), node('b', '設定'));
+      stage.append(tile);
+      dialog.append(stage);
+      windows.append(dialog);
+    }, 'u2h-key');
+    menu.setAttribute('aria-label', '選單');
+    function setCollapsed(collapsed) {
+      keys.classList.toggle('shut', collapsed);
+      toggle.setAttribute('aria-label', collapsed ? '展開按鈕' : '收起按鈕');
+      menu.hidden = collapsed;
+    }
+    setCollapsed(presetTrial === 'collapsed');
+    keys.append(menu, toggle);
+    hud.append(keys);
+  }
+
+  function presetDialog(screen, name) {
+    const dialog = node('div', '', `u2-root u2-scr-${screen}`);
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-label', name);
+    return dialog;
+  }
+
+  function showPresetSettings() {
+    const state = JSON.parse(localStorage.getItem('fixture-preset-settings')) ??
+      { mini: 'md', perf: 'off', dmgn: '50', fxa: '80', stack: true, mates: true,
+        shake: true, mfollow: true, bgrun: false, volume: '70' };
+    const save = (key, value) => {
+      record(`設定:${key}=${value}`);
+      state[key] = value;
+      localStorage.setItem('fixture-preset-settings', JSON.stringify(state));
+    };
+    const dialog = presetDialog('settings', '設定');
+    const top = node('div', '', 'u2-top');
+    const back = button('返回', () => dialog.remove(), 'u2-back');
+    back.dataset.act = 'close';
+    back.setAttribute('aria-label', '返回');
+    top.append(back);
+    const stage = node('div', '', 'u2-stage');
+    for (const [key, values] of [['mini', ['md', 'xl']], ['perf', ['off', 'auto']]]) {
+      const radios = values.map(value => {
+        const radio = button(value, () => {
+          save(key, value);
+          for (const peer of radios) peer.setAttribute('aria-checked', String(peer === radio));
+        });
+        radio.dataset[key] = value;
+        radio.setAttribute('role', 'radio');
+        radio.setAttribute('aria-checked', String(state[key] === value));
+        return radio;
+      });
+      stage.append(...radios);
+    }
+    for (const key of ['dmgn', 'fxa', 'volume']) {
+      const value = node('b', `${state[key]}%`);
+      value.dataset.val = key;
+      const range = document.createElement('input');
+      Object.assign(range, { type: 'range', min: '20', max: '100', step: '10', value: state[key] });
+      range.dataset[key] = '';
+      range.addEventListener('input', () => { value.textContent = `${range.value}%`; });
+      range.addEventListener('change', () => save(key, range.value));
+      stage.append(value, range);
+    }
+    for (const key of ['stack', 'mates', 'shake', 'mfollow', 'bgrun']) {
+      if (key === 'shake' && presetTrial === 'missing') continue;
+      const toggle = button(key, () => {
+        save(key, !state[key]);
+        toggle.setAttribute('aria-checked', String(state[key]));
+      });
+      toggle.dataset.act = key;
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-checked', String(state[key]));
+      stage.append(toggle);
+    }
+    dialog.append(top, stage);
+    windows.append(dialog);
+  }
+
+  function addPresetMinimap(battle) {
+    const bar = node('div', '', 'ix-minibar');
+    Object.assign(bar.style, { position: 'relative', zIndex: 1 });
+    let level = 3;
+    const pop = node('div', '', 'pop');
+    pop.hidden = true;
+    const smaller = button('小地圖縮小', () => {
+      record('小地圖:縮小');
+      smaller.disabled = --level === 0;
+    });
+    smaller.dataset.mz = '-1';
+    smaller.setAttribute('aria-label', '小地圖縮小');
+    const filters = button('小地圖顯示哪些掉落', () => { pop.hidden = !pop.hidden; });
+    filters.dataset.mf = '';
+    filters.setAttribute('aria-label', '小地圖顯示哪些掉落');
+    for (const key of ['equip', 'potion', 'magnet', 'chest', 'coin']) {
+      const marker = button(key, () => record(`小地圖:${key}=${marker.classList.toggle('on')}`),
+        ['potion', 'chest'].includes(key) ? 'on' : '');
+      marker.dataset.mk = key;
+      pop.append(marker);
+    }
+    bar.append(pop, smaller, filters);
+    battle.prepend(bar);
   }
 
   function showCommission(prepared = false) {
@@ -216,6 +357,7 @@
     panel.setAttribute('aria-label', '拓荒委託');
     Object.assign(panel.style, { position: 'fixed', left: '25%', top: '8%', background: '#d6e6dd', padding: '12px', zIndex: 10 });
     const board = node('section', '', 'u2q-board');
+    const header = node('header');
     const grid = node('div', '', 'u2q-cells');
     Object.assign(grid.style, { display: 'grid', gridTemplateColumns: 'repeat(3, 112px)', gap: '5px' });
     const close = button('關閉', () => { record('關閉拓荒委託'); panel.remove(); }, 'u2s-x');
@@ -227,6 +369,7 @@
     let armedAt = selection === null ? 0 : performance.now();
     let pending = false;
     let changed = false;
+    let pickedUID = null;
 
     const missions = Array.from({ length: 9 }, (_, id) => ({ name: `已交委託 ${id}`, kind: 'quest' }));
     for (const id of [5, 6, 7, 8]) missions[id] = null;
@@ -247,26 +390,48 @@
       missions[5] = { name: '月靈戟', kind: 'item' };
       missions[6] = { name: '已上鎖的紫裝', kind: 'item' };
     }
+    if (variantCommission || commissionCase === 'single-affix') {
+      missions[5] = { name: '紫鋼劍', kind: 'item' };
+      missions[6] = { name: donationNames[1], kind: 'item' };
+    }
+
+    const itemIcon = (item, id) => {
+      const img = node('img', '');
+      img.alt = '';
+      img.src = `data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#${item?.index ?? id}${changed ? '-changed' : ''}`;
+      return img;
+    };
 
     function drawCommission() {
       grid.replaceChildren();
+      header.replaceChildren();
       missions.forEach((mission, id) => {
-        const item = mission && pockets.find(entry => entry.name === mission.name && !entry.locked);
+        const candidates = mission ? pockets.filter(entry => entry.name === mission.name && !entry.locked && entry.tier !== '4') : [];
+        if (variantCommission) candidates.sort((a, b) => Number(b.uid === pickedUID) - Number(a.uid === pickedUID) ||
+          Number(Boolean(a.affixed)) - Number(Boolean(b.affixed)) || Number(a.tier) - Number(b.tier));
+        const item = candidates[0];
         const lit = stamped.has(id);
         const ready = !lit && (item || mission?.consumable || mission?.kind === 'gold');
-        const armed = ready && selection === id && !pending;
+        const armed = ready && selection === id;
         const card = button('', event => {
           if (event.target.closest('.re')) return record('失敗：試圖換格');
-          if (!ready || item?.tier === '3' || item?.tier === '4' || mission.multiple || !item || /Reboot/u.test(item.name)) {
+          if (!ready || mission.multiple || !item || /Reboot/u.test(item.name)) {
             return record(`失敗：點擊禁止的委託格 ${id}`);
           }
           if (selection !== id) {
             armedAt = performance.now();
             selection = id;
+            pickedUID = null;
             changed = commissionCase === 'changed';
             record(`開始核對委託格 ${id} ${item.name}`);
           } else if (performance.now() - armedAt <= 350) {
             record('失敗：連點太快');
+          } else if (item.tier === '3') {
+            record('失敗：試圖上交金裝');
+          } else if (item.affixed) {
+            confirmation(`要交出去的這件「${item.name}」有詞條。交出去就拿不回來，確定要上交嗎？`);
+            record('開啟委託額外確認');
+            return;
           } else if (commissionCase === 'failed') {
             pending = true;
             record(`委託格 ${id} 送出但未蓋章`);
@@ -274,6 +439,7 @@
             record('失敗：交付已更換的候選');
           } else {
             selection = null;
+            if (variantCommission && id === 5) record(`委託實際扣除 ${item.uid} 品階 ${item.tier}`);
             stamped.add(id);
             pockets = pockets.filter(entry => entry !== item);
             record(`交付委託格 ${id} ${item.name}`);
@@ -289,9 +455,7 @@
         if (mission?.multiple) card.append(node('em', '2/2', 'cn'));
         if (ready) {
           const art = node('span', '', 'art');
-          const img = node('img', '');
-          img.alt = '';
-          img.src = `data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7#${item?.index ?? id}${changed ? '-changed' : ''}`;
+          const img = itemIcon(item, id);
           if (item) {
             const own = node('span', '', `u2q-own u2-tier u2-t${item.tier}`);
             own.append(img);
@@ -301,11 +465,30 @@
             pending && id === selection ? '處理中' : armed ? '再點一次' : '上交', armed ? 'act go arm' : 'act go'));
         } else if (!lit && mission) card.append(node('span', '換格', 'act re'));
         grid.append(card);
+        if (armed && variantCommission && candidates.length > 1) {
+          const row = node('div', '', 'u2q-bar pk');
+          row.append(node('em', '交哪一件'));
+          for (const candidate of candidates.slice(0, 9)) {
+            const control = button('', () => {
+              pickedUID = candidate.uid;
+              armedAt = performance.now();
+              record(`委託明確選擇 ${candidate.uid} 品階 ${candidate.tier}`);
+              if (commissionCase === 'variants-change') candidate.uid = '已替換委託-UID';
+              drawCommission();
+            }, `u2s-slot u2q-own u2-tier u2-t${candidate.tier}${candidate === item ? ' on' : ''}`);
+            control.dataset.pick = candidate.uid;
+            control.dataset.tip = `pk:${candidate.index}`;
+            control.append(itemIcon(candidate, id));
+            if (candidate.affixed) control.append(node('u'));
+            row.append(control);
+          }
+          header.append(row);
+        }
       });
     }
 
     drawCommission();
-    board.append(grid, reward);
+    board.append(header, grid, reward);
     panel.append(close, board);
     document.getElementById('app').append(panel);
     if (commissionCase === 'covered') {
@@ -344,18 +527,18 @@
       const filter = button('全部', () => { all = true; drawCharacter(); });
       const grid = node('div', '', 'u2c-bag');
       grid.setAttribute('data-keep', 'bag');
-      if (saleTrial === 'rings') Object.assign(grid.style, {
+      if (saleTrial === 'rings' || expandedBag) Object.assign(grid.style, {
         display: 'grid', width: '160px', height: '55px', overflow: 'auto', gridTemplateColumns: 'repeat(8, 20px)',
         gridAutoRows: '20px',
       });
       const items = new Map(pockets.map(item => [item.index, item]));
-      for (let index = 0; index < (all ? 240 : 1); index += 1) {
+      for (let index = 0; index < (all ? equipmentCapacity : 1); index += 1) {
         const item = items.get(String(index));
         const classes = ['u2c-cell'];
         if (item) classes.push('u2-tier', `u2-t${item.tier}`);
         if (item === selected && item) classes.push('sel');
         const slot = button('', () => { selected = item; drawCharacter(); }, classes.join(' '));
-        slot.setAttribute('data-index', String(index));
+        slot.setAttribute('data-index', String(saleTrial === 'expanded-invalid' && index === 298 ? equipmentCapacity : index));
         if (item) slot.setAttribute('aria-label', item.name);
         if (item?.locked) {
           const lockIcon = node('span', '', 'lk');
@@ -364,7 +547,7 @@
         }
         grid.append(slot);
       }
-      panel.append(filter, grid, node('p', `已使用 ${pockets.length} / 240 格`));
+      panel.append(filter, grid, node('p', `已使用 ${pockets.length} / ${equipmentCapacity} 格`));
       if (!selected) return;
       const detail = node('aside', '', 'u2c-detail');
       const heading = node('div', '', 'u2c-ht');
@@ -423,6 +606,7 @@
   }
 
   function chooseMap(preview = null) {
+    if (difficultyTrial) return chooseCurrentMap(preview !== null);
     const view = node('section', '出發拓荒');
     view.append(button(`難度設定 ${difficulty}`, () => chooseMap(difficulty)));
     if (preview !== null) {
@@ -451,6 +635,66 @@
     }
     view.append(node('h3', `${map.area} ${map.name} 建議 Lv.${map.band}`));
     view.append(button('出發', () => launch()));
+    windows.replaceChildren(view);
+  }
+
+  function chooseCurrentMap(open = false) {
+    const cap = map.name === '巨大的樹木' ? (round ? 3 : 1) : 4;
+    const view = node('section', '出發拓荒', 'u2-root u2-exp');
+    view.setAttribute('role', 'dialog');
+    view.setAttribute('aria-label', '出發拓荒');
+    const diff = button('', () => {
+      record(`查看 ${map.name} 的難度`);
+      chooseCurrentMap(true);
+    }, 'u2-diffbtn');
+    diff.setAttribute('aria-label', '難度設定');
+    if (difficultyTrial === 'daily-preview' && map === fixtureMaps[0]) diff.style.visibility = 'hidden';
+    diff.innerHTML = `<span class="tx"><em>難度設定</em><b>${difficulty}<i>×2.5</i></b></span>`;
+    view.append(diff);
+    for (const stage of fixtureMaps) {
+      const locked = difficultyTrial === 'locked-map' && stage.name === '巨大的樹木';
+      const select = button('', () => {
+        record(`${locked ? '誤點鎖定關卡' : '選擇關卡'} ${stage.name}`);
+        map = stage;
+        if (map.name === '巨大的樹木' && difficulties.indexOf(difficulty) > cap) difficulty = '普通';
+        chooseCurrentMap();
+      }, `u2-map${stage === map ? ' on' : ''}${locked ? ' off' : ''}`);
+      select.innerHTML = `<b>${stage.name}</b><span>${stage.area}</span><i>${locked ? '未解鎖' : 'Lv.' + stage.band}</i>`;
+      view.append(select);
+    }
+    if (open) {
+      const dialog = node('aside', '', 'u2x-dc');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-label', '難度設定');
+      const options = node('div', '', 'u2x-ticks');
+      difficulties.forEach((name, rank) => {
+        const locked = rank > cap;
+        const option = button(name, () => {
+          record(`${locked ? '誤點鎖定難度' : '選擇難度'} ${name}`);
+          if (!locked) difficulty = name;
+          chooseCurrentMap(true);
+        }, `${difficulty === name ? 'on' : ''}${locked ? ' lk' : ''}`);
+        option.dataset.k = rank;
+        options.append(option);
+      });
+      const ok = button('確定', () => {
+        record(`關閉 ${map.name} 的難度`);
+        chooseCurrentMap();
+      });
+      ok.setAttribute('data-ok', '');
+      dialog.append(options, ok);
+      view.append(dialog);
+    }
+    const desktop = node('div', '', 'u2d-cb');
+    const mobile = node('div', '', 'u2x-gobar');
+    const go = button('出發', () => launch(), 'u2-go');
+    if (difficultyTrial === 'daily-preview' && map === fixtureMaps[0]) go.disabled = true;
+    go.dataset.act = 'go';
+    desktop.append(go);
+    const mobileGo = button('出發', () => go.click(), 'u2-go');
+    mobileGo.disabled = go.disabled;
+    mobile.append(mobileGo);
+    view.append(desktop, mobile);
     windows.replaceChildren(view);
   }
 
@@ -701,6 +945,7 @@
     const canvas = document.createElement('canvas');
     canvas.width = 168;
     canvas.height = 132;
+    if (nativeMini) sizeNativeMinimap(canvas, mini);
     if (terraceTrial) {
       canvas.width = 297;
       canvas.height = 233;
@@ -741,6 +986,25 @@
     scene.height = 640;
     mini.append(canvas);
     battle.append(scene, mini);
+    if (nativeMini) {
+      const bar = node('div', '', 'ix-minibar');
+      Object.assign(bar.style, { position: 'relative', zIndex: 1 });
+      const potionIcon = button('藥水圖示', () => potionIcon.classList.toggle('on'), 'on');
+      potionIcon.dataset.mk = 'potion';
+      const zoom = button('切換小地圖放大並聚集白點', () => {
+        const control = document.querySelector('.fixture-battle-controls');
+        control.dataset.directionsAtZoom = control.dataset.directions ?? '';
+        control.dataset.pressesAtZoom = control.dataset.directionPresses;
+        nativeZoom = nativeZoom === 1 ? 3.3 : 1;
+        sizeNativeMinimap(canvas, mini);
+        extraWhiteDot = { x: position.x + (nativeMini === 'separate' ? 0.032 : 0.009), y: position.y };
+        draw();
+      });
+      zoom.dataset.mz = '1';
+      bar.append(zoom, potionIcon);
+      battle.prepend(bar);
+    }
+    if (presetTrial && presetTrial !== 'no-map') addPresetMinimap(battle);
     if (autoResumeTrial) {
       if (fixtureOptions.has('start-map') && !iceRegression && !terraceTrial) {
         const announcement = node('div', '', 'ix-ann');
@@ -876,6 +1140,11 @@
         cards('選一個起手技能', [['迴旋斬']], () => { fixturePhase = 'fight'; saveFixture(); });
         fixturePhase = 'opening';
         saveFixture();
+        if (presetTrial === 'late-cards') {
+          const opening = modal.querySelector('button.ic-card');
+          opening.disabled = true;
+          setTimeout(() => { opening.disabled = false; }, 6450);
+        }
       }
       draw();
       return;
@@ -956,6 +1225,36 @@
         potion = pickupWarningTrial ? { x: 0.447, y: 0.5 } : { x: 0.477, y: 0.51 };
         record('血量 71%，地上出現藥水');
       });
+      draw();
+      return;
+    }
+    if (modernCards) {
+      if (modernCards === 'opening') {
+        cards('選一個起手技能', [['煙幕彈'], ['飛刀斬'], ['隱身術'], ['迴旋斬']], () => {}, 1, 2);
+        const fourth = modal.querySelectorAll('button.ic-card')[3];
+        const name = fourth.querySelector('.ic-name');
+        fourth.disabled = name.hidden = true;
+        setTimeout(() => {
+          if (!fourth.isConnected) return;
+          fourth.disabled = name.hidden = false;
+          record('第四張牌可選');
+        }, 1250);
+      } else {
+        const queued = button('', () => {
+          queued.remove();
+          record('打開累積選卡');
+          cards('本局等級提升！Lv. 2', [['迴旋斬', '藍色強化', '', 0, 'Lv. 1 → 2']], () => {
+            const box = modernCards === 'stored';
+            const reward = box ? [['低品質強化', '藍色強化'], ['最高品質強化', '紅色強化']] :
+              [['祝福加持'], ['瞬步連擊']];
+            cards(box ? '技能升級寶箱：選一招升級' : '戰鬥命令：選一招升級', reward, () => record('已完成累積選卡'));
+            if (!box) for (const card of modal.querySelectorAll('button.ic-card')) card.dataset.tier = '0';
+          });
+        }, 'ih-pause ih-lvup');
+        queued.setAttribute('aria-label', '選升級卡');
+        queued.append(node('i', modernCards === 'stored' ? '99+' : '2', 'ih-lvup-n'));
+        battle.append(queued);
+      }
       draw();
       return;
     }
@@ -1236,6 +1535,14 @@
     } else if (!reloading && commissionCase === 'purple') {
       addItem('2', '月靈戟');
       addItem('2', '已上鎖的紫裝', true);
+    } else if (!reloading && (variantCommission || commissionCase === 'single-affix')) {
+      addItem('3', '紫鋼劍');
+      if (commissionCase !== 'variants-gold') {
+        addItem('0', '紫鋼劍');
+        pockets.at(-1).affixed = commissionCase !== 'variants' && commissionCase !== 'variants-change';
+        if (commissionCase === 'single-affix') pockets.splice(-2, 1);
+      }
+      addItem('1', donationNames[1]);
     } else if (!reloading && commissionCase !== 'empty') {
       if (round === 1) {
         addItem('0', donationNames[0]);
@@ -1246,11 +1553,39 @@
     const layer = node('div', '', 'u2-scr-result');
     const result = node('section', '', 'ir2 win');
     if (map.name === '時間神殿') record('結算顯示：拓荒成功 時間神殿');
-    result.append(node('h3', '拓荒成功'), node('div', map.name), button('回到獵人營地', () => {
+    const title = node('div', '', 'ttl');
+    title.append(node('b', '拓荒成功'), node('i', resultUI === 'wrong-map' ? '未選取的正式地圖' : map.name));
+    const back = button(resultUI ? '回營地' : '回到獵人營地', () => {
       record('回營地');
       camp();
       if (commissionOpen) showCommission(commissionOpen === 'armed');
-    }));
+    }, 'u2-go');
+    const footer = node('div', '', 'ft');
+    if (resultUI) {
+      if (resultUI !== 'no-back-action') back.dataset.act = 'back';
+      const again = button('再打一場', () => record('失敗：從結算再打一場'), 'u2-go two lb');
+      again.dataset.act = resultUI === 'party' ? 'lobby' : 'again';
+      footer.append(again);
+      const sell = button('賣出', () => record('失敗：從結算賣出'));
+      sell.dataset.act = 'sell';
+      const sale = node('div', '結算販售設定', 'sell');
+      sale.hidden = resultUI !== 'sell-open';
+      result.append(sell, sale);
+      if (resultUI === 'wrong-map') result.append(node('p', map.name));
+      if (resultUI === 'confirm') confirmation('等待玩家確認');
+      if (resultUI === 'covered') {
+        const cover = node('div', '', 'fixture-cover');
+        Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: 100 });
+        document.getElementById('app').append(cover);
+      }
+      if (resultUI === 'duplicate') {
+        const decoy = button('回營地', () => record('失敗：點擊重複回營'), 'u2-go');
+        decoy.dataset.act = 'back';
+        footer.append(decoy);
+      }
+    }
+    footer.append(back);
+    result.append(title, footer);
     layer.append(result);
     document.getElementById('app').append(layer);
     saveFixture();
@@ -1268,7 +1603,7 @@
     shop.setAttribute('role', 'dialog');
     shop.setAttribute('aria-label', '摩根 的商店');
     const foot = node('div', '', 'u2s-foot');
-    const inventory = node('span', `${pockets.length} / 240 格`, 'u2s-cnt');
+    const inventory = node('span', `${pockets.length} / ${equipmentCapacity} 格`, 'u2s-cnt');
     const open = button('一鍵賣', () => {
       record('開啟一鍵賣');
       showBulk(shop, inventory);
@@ -1373,7 +1708,7 @@
           record(`販售帳本 ${JSON.stringify({ tiers: [...filters.tiers].sort(), sold: sellable, kept: pockets })}`);
         } else record(`一鍵賣出綠藍 ${sellable.length} 件`);
         const acknowledge = () => {
-          inventory.textContent = `${pockets.length} / 240 格`;
+          inventory.textContent = `${pockets.length} / ${equipmentCapacity} 格`;
           wrapper.remove();
         };
         if (saleTrial === 'unconfirmed') return camp();
@@ -1413,6 +1748,11 @@
     const canvas = battle?.querySelector('.ix-mini canvas');
     if (!canvas || !battle.isConnected) return;
     const ctx = canvas.getContext('2d');
+    if (nativeMini && !terraceTrial) {
+      drawNativeMinimap(ctx);
+      drawScene(battle.querySelector('#gl'));
+      return;
+    }
     if (terraceTrial) {
       drawTerraceSample(ctx);
       drawScene(battle.querySelector('#gl'));
@@ -1491,6 +1831,50 @@
     if (extraWhiteDot) dot(ctx, extraWhiteDot, '#fff', false);
     if (nestTrial) ctx.resetTransform();
     drawScene(battle.querySelector('#gl'));
+  }
+
+  function sizeNativeMinimap(canvas, mini) {
+    const large = nativeMini !== 'medium';
+    const width = large ? 238 : 132;
+    const height = large ? 187 : 104;
+    const backing = Math.min(window.devicePixelRatio, 2) * nativeZoom;
+    canvas.style.width = width + 'px';
+    canvas.style.height = height + 'px';
+    canvas.width = Math.round(width * backing);
+    canvas.height = Math.round(height * backing);
+    mini.classList.toggle('big', nativeZoom > 1);
+    mini.style.transform = nativeZoom > 1 ? `scale(${nativeZoom})` : '';
+  }
+
+  function drawNativeMinimap(ctx) {
+    const { width, height } = ctx.canvas;
+    const ratio = nativeDpr();
+    const mark = (p, radius, fill, stroke, lineWidth = 1.2) => {
+      ctx.beginPath();
+      ctx.arc(p.x * width, p.y * height, radius * ratio, 0, Math.PI * 2);
+      if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+      }
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = lineWidth * ratio;
+        ctx.stroke();
+      }
+    };
+    ctx.clearRect(0, 0, width, height);
+    if (nativeEnemies) for (const x of [0.55, 0.558, 0.565]) {
+      mark({ x, y: 0.52 }, 1.5, '#ff4a4a');
+    }
+    if (gear) {
+      const box = nativeMini === 'medium';
+      const color = box ? '#ffd04b' : '#43caff';
+      if (box) mark(gear, 8.7, null, 'rgba(255,208,75,.65)', 1.4);
+      mark(gear, box ? 6.4 : 4.6, 'rgba(12,16,24,.82)', color, 1.6);
+      mark(gear, 2.1, color);
+    }
+    if (!hidePlayer) mark(position, 3, '#fff', '#000b');
+    if (extraWhiteDot) mark(extraWhiteDot, 3, '#fff', '#000b');
   }
 
   function drawTerraceSample(ctx) {
@@ -2168,6 +2552,9 @@
     const controls = node('div', '', 'fixture-battle-controls');
     controls.setAttribute('aria-label', '測試控制');
     controls.dataset.directionPresses = '0';
+    if (nativeMini) controls.append(
+      button('重播小地圖的紅色敵群', () => { nativeEnemies = true; draw(); }),
+      button('重播小地圖掉落', () => { gear = { x: 0.554, y: 0.50 }; draw(); }));
     if (terraceTrial) controls.append(
       button('露臺外圍掉落', () => { gear = { x: 0.663, y: 0.608 }; draw(); }),
       button('露臺中央掉落', () => { gear = { x: 0.548, y: 0.514 }; draw(); }));
@@ -2291,7 +2678,7 @@
         openMerchant();
       } else camp();
     } else camp();
-  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || levelCardTrial ||
+  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || levelCardTrial || modernCards ||
     (jobCards && fixtureOptions.get('job-cards') === 'battle')) launch();
   else camp();
 })();

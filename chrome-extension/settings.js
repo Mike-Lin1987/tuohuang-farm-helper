@@ -4,8 +4,8 @@
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
     openingSkills, removalName, retainedSkills } = globalThis.TuohuangRules;
   const { saleCeiling, saleCeilings } = globalThis.TuohuangMerchant;
-  const { map: zakumMap } = globalThis.TuohuangZakum;
   const storageKey = 'tuohuang-farm-settings';
+  const presetKey = 'tuohuang-farm-preset-v1';
   const rebootMap = '冒險者修練場3';
   const movementModes = Object.freeze({
     patrol: '一般走位',
@@ -45,14 +45,66 @@
     let preferences = initial;
     let plan;
     let normalMap = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
+    let presetTab = null;
+    const preset = { autoResume: false, minimap: null };
 
-    function save(changes) {
+    function save(changes, announceFailure = true) {
       preferences = { ...(load() ?? preferences), ...changes };
       try {
         localStorage.setItem(storageKey, JSON.stringify(preferences));
+        return true;
       } catch {
-        report('瀏覽器無法儲存設定，本頁仍可使用。');
+        if (announceFailure) report('瀏覽器無法儲存設定，本頁仍可使用。');
+        return false;
       }
+    }
+
+    function syncAutoResume() {
+      autoResume.checked = preset.autoResume || (load() ?? preferences).autoResume !== false;
+    }
+
+    function savePreset(changes) {
+      Object.assign(preset, changes);
+      if (presetTab === null) return false;
+      try {
+        if (preset.autoResume || preset.minimap) {
+          sessionStorage.setItem(presetKey, JSON.stringify({ ...preset, tab: presetTab, path: location.pathname }));
+        } else sessionStorage.removeItem(presetKey);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function restorePreset(tab, restoring) {
+      presetTab = tab;
+      try {
+        const saved = sessionStorage.getItem(presetKey);
+        const state = JSON.parse(saved);
+        if (restoring && tab !== null && state?.tab === tab && state.path === location.pathname) {
+          preset.autoResume = state.autoResume === true;
+          preset.minimap = ['waiting', 'battle'].includes(state.minimap) ? state.minimap : null;
+        } else if (saved) sessionStorage.removeItem(presetKey);
+      } catch {
+        // 本頁仍可使用設定，重載後依全站偏好。
+      }
+      syncAutoResume();
+      return preset.minimap;
+    }
+
+    function applyPreset() {
+      const missing = [];
+      movement.value = 'stationary-pickup';
+      continueWhenUnfocused.checked = true;
+      const changes = { movement: movement.value, stationary: true, continueWhenUnfocused: true };
+      const current = load() ?? preferences;
+      if (Object.entries(changes).some(([key, value]) => current[key] !== value) && !save(changes, false)) {
+        missing.push('走位與失焦設定儲存');
+      }
+      if (current.autoResume === false && !savePreset({ autoResume: true })) missing.push('自動接續重載保留');
+      syncAutoResume();
+      showSummary();
+      return missing;
     }
 
     function setOptions(select, names, value, emptyLabel, unavailable = () => '') {
@@ -140,32 +192,32 @@
       showSkills();
     }
 
-    function saveRunOptions() {
+    function showSummary() {
       const reboot = mode.value === 'reboot';
-      const zakum = mode.value === 'zakum';
-      if (!reboot && !zakum) normalMap = map.value;
+      const modes = `${reboot ? ' · 刷 R 戒' : ''} · ${movementModes[movement.value]}`;
+      const details = `${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
+      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${details}`;
+    }
+
+    function saveRunOptions() {
+      if (mode.value !== 'reboot') normalMap = map.value;
       save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
         saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
         continueWhenUnfocused: continueWhenUnfocused.checked });
-      const modes = `${reboot ? ' · 刷 R 戒' : ''} · ${movementModes[movement.value]}`;
-      const details = zakum ? ' · 自動推進 · 保留裝備' : `${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
-      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${details}`;
+      showSummary();
     }
 
     function showRunMap() {
       const reboot = mode.value === 'reboot';
-      const zakum = mode.value === 'zakum';
-      map.value = zakum ? zakumMap.name : reboot ? rebootMap : normalMap;
-      map.disabled = reboot || zakum;
-      sale.disabled = movement.disabled = zakum;
+      map.value = reboot ? rebootMap : normalMap;
+      map.disabled = reboot;
       saveRunOptions();
     }
 
     job.replaceChildren(...jobs.map(name => new Option(name, name)));
-    map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)), new Option(zakumMap.name, zakumMap.name));
-    map.lastElementChild.disabled = true;
+    map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
     job.value = jobs.includes(initial.job) ? initial.job : profile.job;
-    mode.value = ['reboot', 'zakum'].includes(initial.mode) ? initial.mode : 'normal';
+    mode.value = initial.mode === 'reboot' ? 'reboot' : 'normal';
     sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
     sale.value = saleCeiling(initial.saleCeiling);
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
@@ -190,10 +242,13 @@
     sale.addEventListener('change', saveRunOptions);
     movement.addEventListener('change', saveRunOptions);
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
-    autoResume.addEventListener('change', () => save({ autoResume: autoResume.checked }));
+    autoResume.addEventListener('change', () => {
+      if (preset.autoResume) savePreset({ autoResume: false });
+      save({ autoResume: autoResume.checked });
+    });
     window.addEventListener('storage', event => {
-      if (autoResume.isConnected && (event.key === storageKey || event.key === null)) {
-        autoResume.checked = load()?.autoResume !== false;
+      if (autoResume.isConnected && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) {
+        syncAutoResume();
       }
     }, { signal });
     opening.addEventListener('change', () => savePlan({ opening: opening.value }));
@@ -238,14 +293,17 @@
 
     return {
       autoResume: () => autoResume.checked,
+      applyPreset,
+      restorePreset,
+      savePresetMinimap: minimap => savePreset({ minimap }),
+      retiredMode: initial.mode !== undefined && initial.mode !== mode.value,
       runTiming: { mode: initial.runTimingMode, minutes: initial.runTimingMinutes },
       saveRunTiming: (mode, minutes) => save({ runTimingMode: mode, runTimingMinutes: minutes }),
       getConfig(observedJob = job.value) {
         const reboot = mode.value === 'reboot';
-        const zakum = mode.value === 'zakum';
-        return { job: observedJob, map: zakum ? zakumMap : maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
-          difficulty: clean(difficulty.value), reboot, zakum, saleCeiling: saleCeiling(sale.value),
-          stationary: !zakum && movement.value !== 'patrol', noPickup: !zakum && movement.value === 'stationary-no-pickup',
+        return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
+          difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value),
+          stationary: movement.value !== 'patrol', noPickup: movement.value === 'stationary-no-pickup',
           continueWhenUnfocused: continueWhenUnfocused.checked,
           plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
       },

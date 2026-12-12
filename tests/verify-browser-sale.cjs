@@ -117,17 +117,70 @@ async function village(page) {
   assert.equal(await page.locator('.u2-scr-shop, .u2-scr-bulk').filter({ visible: true }).count(), 0);
 }
 
-async function emptyToVillage(browser, name, { rounds = 1, ceiling = 'gold', cancel = true } = {}) {
-  await trial(browser, { name, ceiling, rounds }, async page => {
+async function emptyToVillage(browser, name, { rounds = 1, ceiling = 'gold', cancel = true, extra = '' } = {}) {
+  await trial(browser, { name, ceiling, rounds, extra }, async page => {
     await wait(page, status(page), new RegExp(`已完成 ${rounds} 場，累計賣出 0 件`, 'u'), 35000);
     await village(page);
     const log = await events(page);
     assert.equal((log.match(/取消空清單/gu) ?? []).length, cancel ? rounds : 0);
     assert.equal((log.match(/完成第 \d+ 場/gu) ?? []).length, rounds);
+    assert.equal((log.match(/^回營地$/gmu) ?? []).length, rounds);
     assert.equal((log.match(/開啟一鍵賣/gu) ?? []).length, cancel ? rounds : 0);
     assert.equal((log.match(/關閉摩根商店/gu) ?? []).length, name === 'empty-direct' ? 0 : rounds);
-    assert.doesNotMatch(log, /點了一鍵賣標頭 X/u);
+    assert.doesNotMatch(log, /點了一鍵賣標頭 X|失敗：從結算/u);
     assert.deepEqual(await inventoryEntries(page), []);
+  });
+}
+
+async function resultBlocked(browser, mode) {
+  await trial(browser, { name: 'zero-hidden', extra: `&result-ui=${mode}` }, async page => {
+    await wait(page, status(page), /需手動返回營地/u);
+    assert.equal(await page.locator('.u2-scr-result').count(), 1);
+    assert.doesNotMatch(await events(page), /^回營地$|^開啟拓荒委託$|^失敗：/mu);
+  });
+}
+
+async function expanded(browser, name) {
+  await trial(browser, { name, ceiling: 'gold', extra: '&result-ui=new' }, async page => {
+    if (name === 'expanded-invalid') {
+      await wait(page, status(page), /無法核對完整背包/u);
+      assert.doesNotMatch(await events(page), /送出上鎖|走到摩根|販售帳本/u);
+      return;
+    }
+    await wait(page, status(page), /已完成 1 場，累計賣出 4 件/u);
+    const [ledger] = await inventoryEntries(page);
+    assert.deepEqual(ledger.tiers, ['0', '1', '2', '3']);
+    assert.ok(ledger.sold.some(item => item.index === '257'));
+    const rings = ledger.kept.filter(item => item.name === 'Reboot戰士之戒');
+    assert.deepEqual(rings.map(item => [item.index, item.locked]), [['256', true], ['299', true]]);
+    const log = await events(page);
+    assert.match(log, /回營地[\s\S]*開啟拓荒委託[\s\S]*確認上鎖[\s\S]*確認上鎖[\s\S]*走到摩根/u);
+    assert.doesNotMatch(log, /失敗：|誤按解鎖/u);
+  });
+}
+
+async function commissionChoices(browser, mode, stopMessage) {
+  await trial(browser, { name: 'zero-commission', extra: `&result-ui=new&commission=${mode}` }, async page => {
+    if (stopMessage) {
+      await wait(page, status(page), stopMessage);
+      const log = await events(page);
+      assert.doesNotMatch(log, /失敗：|交付委託格|走到摩根|販售帳本/u);
+      if (mode === 'single-affix') {
+        assert.match(log, /開啟委託額外確認/u);
+        assert.equal(await page.locator('#modal [role="alertdialog"]').count(), 1);
+      }
+      return;
+    }
+    await wait(page, status(page), /已完成 1 場，累計賣出 0 件/u);
+    const log = await events(page);
+    assert.match(log, /回營地[\s\S]*開啟拓荒委託[\s\S]*開始核對委託格 5 紫鋼劍/u);
+    assert.match(log, /交付委託格 6 委託藍裝[\s\S]*關閉拓荒委託[\s\S]*走到摩根/u);
+    if (mode === 'variants') {
+      assert.match(log, /委託明確選擇 裝備-1 品階 0[\s\S]*委託實際扣除 裝備-1 品階 0[\s\S]*交付委託格 5 紫鋼劍/u);
+    } else {
+      assert.doesNotMatch(log, /委託實際扣除|交付委託格 5/u);
+    }
+    assert.doesNotMatch(log, /失敗：/u);
   });
 }
 
@@ -196,6 +249,21 @@ async function verify() {
     'zero-disabled': () => emptyToVillage(browser, 'zero-disabled', { cancel: false, ceiling: 'blue' }),
     'empty-direct': () => emptyToVillage(browser, 'empty-direct'),
     'empty-multi': () => emptyToVillage(browser, 'empty-multi', { rounds: 2 }),
+    'return-new': () => emptyToVillage(browser, 'zero-hidden', { rounds: 2, cancel: false, extra: '&result-ui=new' }),
+    'return-confirm': () => resultBlocked(browser, 'confirm'),
+    'return-selling': () => resultBlocked(browser, 'sell-open'),
+    'return-party': () => resultBlocked(browser, 'party'),
+    'return-map': () => resultBlocked(browser, 'wrong-map'),
+    'return-duplicate': () => resultBlocked(browser, 'duplicate'),
+    'return-covered': () => resultBlocked(browser, 'covered'),
+    'return-no-back-action': () => resultBlocked(browser, 'no-back-action'),
+    expanded: () => expanded(browser, 'expanded'),
+    'expanded-invalid': () => expanded(browser, 'expanded-invalid'),
+    'commission-variants': () => commissionChoices(browser, 'variants'),
+    'commission-gold': () => commissionChoices(browser, 'variants-gold'),
+    'commission-change': () => commissionChoices(browser, 'variants-change', /委託格或裝備候選已變更/u),
+    'commission-affixed': () => commissionChoices(browser, 'variants-affix', /最低品階裝備有詞條/u),
+    'commission-extra': () => commissionChoices(browser, 'single-affix', /額外上交確認/u),
     'empty-loading': () => blocked(browser, 'empty-loading', /一鍵賣實售件數與預覽不符/u),
     'empty-retained': () => blocked(browser, 'empty-retained', /一鍵賣實售件數與預覽不符/u),
     'empty-covered': () => blocked(browser, 'empty-covered', /販售面板缺少可辨識且可操作的按鈕/u),

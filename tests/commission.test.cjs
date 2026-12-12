@@ -2,14 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const commission = require('../chrome-extension/commission.js');
 
-function element({ classes = '', text = '', id, nodes = {}, src } = {}) {
+function element({ classes = '', text = '', id, nodes = {}, src, attributes = {} } = {}) {
   const names = classes.split(' ').filter(Boolean);
   return {
     className: classes,
     classList: Object.assign(names, { contains: name => names.includes(name) }),
     textContent: text,
     dataset: { c: String(id) },
-    getAttribute: name => name === 'src' ? src : null,
+    getAttribute: name => name === 'src' ? src : attributes[name] ?? null,
     querySelector: selector => nodes[selector]?.[0] ?? null,
     querySelectorAll: selector => nodes[selector] ?? [],
   };
@@ -30,11 +30,22 @@ function card(id, { name = '測試委託', kind = 'item', lit, tier, hidden, cou
     selected ? 'sel' : ''].join(' ') });
 }
 
-function board(overrides = {}, count = 9) {
+function choice(uid, index, tier, { on, src = '/item.png', affixed } = {}) {
+  return element({ classes: `u2s-slot u2q-own u2-tier u2-t${tier}${on ? ' on' : ''}`,
+    attributes: { 'data-pick': uid, 'data-tip': `pk:${index}` }, nodes: {
+      ':scope > img': [element({ src })], ':scope > u': affixed ? [element()] : [],
+    } });
+}
+
+function board(overrides = {}, count = 9, choices = []) {
   const cards = Array.from({ length: count }, (_, id) => overrides[id] ?? card(id, id < 5 ? { lit: true } : { hidden: true }));
   const view = element({ nodes: {
     '.u2q-board .u2q-cells': [element({ nodes: { ':scope > button.u2q-cell[data-c]': cards } })],
     'button.u2s-x[data-act="x"][aria-label="關閉"]': [element()],
+    '.u2q-board > header > .u2q-bar.pk': choices.length ? [element({ nodes: {
+      ':scope > em': [element({ text: '交哪一件' })], ':scope > button': choices,
+    } })] : [],
+    'button[data-pick]': choices,
   } });
   return { type: 'commission', board: commission.readBoard(view) };
 }
@@ -70,13 +81,102 @@ test('委託板必須完整識別九格，合法隱藏格與已蓋章格可一�
 
 test('只選單件綠藍紫裝，保留金紅裝、卷軸、活動資金、多件格與 Reboot 戒指', () => {
   const excluded = {
-    0: card(0, { tier: 3 }), 1: card(1, { name: '活動資金', kind: 'gold', ready: true }),
+    0: card(0, { name: '已上鎖的金裝' }), 1: card(1, { name: '活動資金', kind: 'gold', ready: true }),
     2: card(2, { name: '卷軸', ready: true }), 3: card(3, { tier: 1, name: 'Reboot海賊之戒' }),
     4: card(4, { tier: 0, count: '2/2' }), 5: card(5, { name: '已鎖裝備' }), 8: card(8, { tier: 4 }),
   };
   assert.equal(settle(startBoard(), board(excluded), 300).type, 'close');
   const eligible = { ...excluded, 6: card(6, { tier: 2, name: '月靈戟' }), 7: card(7, { tier: 1 }) };
   assert.equal(settle(startBoard(), board(eligible), 300).target.id, '6');
+});
+
+test('同名款式按最低品階選擇，明確釘住 UID，重新排序與同名換圖不會誤判', () => {
+  const state = startBoard();
+  arm(state, board({ 5: card(5, { tier: 3, src: '/gold.png' }) }), 300);
+  const gold = choice('gold', 256, 3, { on: true, src: '/gold.png' });
+  const affixed = choice('affixed', 7, 0, { affixed: true });
+  const green = choice('green', 299, 0, { src: '/variant.png' });
+  const blue = choice('blue', 8, 1);
+  const selected = board({ 5: card(5, { tier: 3, src: '/gold.png', selected: true, armed: true }) }, 9,
+    [gold, blue, affixed, green]);
+  const pick = settle(state, selected, 600);
+  assert.equal(pick.type, 'pick');
+  assert.equal(pick.button, green);
+  state.target = pick.target;
+  commission.move(state, pick.stage, 800);
+
+  const after = board({ 5: card(5, { tier: 0, src: '/variant.png', selected: true, armed: true }) }, 9, [
+    choice('green', 299, 0, { on: true, src: '/variant.png' }),
+    choice('gold', 256, 3, { src: '/gold.png' }), blue, affixed,
+  ]);
+  assert.equal(commission.next(state, after, 840).type, 'wait');
+  assert.equal(commission.next(state, after, 1150).type, 'wait');
+  assert.equal(commission.next(state, after, 1151).type, 'submit');
+
+  for (const options of [
+    [choice('replaced', 299, 0, { on: true, src: '/variant.png' }), choice('gold', 256, 3, { src: '/gold.png' }), blue, affixed],
+    [choice('green', 299, 0, { src: '/variant.png' }), choice('gold', 256, 3, { src: '/gold.png' }),
+      blue, choice('affixed', 7, 0, { on: true, affixed: true, src: '/variant.png' })],
+  ]) {
+    const changed = board({ 5: card(5, { tier: 0, src: '/variant.png', selected: true, armed: true }) }, 9, options);
+    assert.equal(settle(state, changed, 1160).type, 'stop');
+  }
+});
+
+test('首點金裝只用來查候選，沒有可交裝備時安全略過；最低階只有詞條時停在委託', () => {
+  const state = startBoard();
+  arm(state, board({ 5: card(5, { tier: 3 }), 6: card(6, { tier: 2 }) }), 300);
+  const opened = board({ 5: card(5, { tier: 3, selected: true, armed: true }), 6: card(6, { tier: 2 }) });
+  const following = settle(state, opened, 600);
+  assert.equal(following.type, 'select');
+  assert.equal(following.target.id, '6');
+
+  const affixed = startBoard();
+  arm(affixed, board({ 5: card(5, { tier: 2 }) }), 300);
+  const list = board({ 5: card(5, { tier: 2, selected: true, armed: true }) }, 9,
+    [choice('purple', 4, 2, { on: true }), choice('green', 5, 0, { affixed: true })]);
+  assert.match(settle(affixed, list, 600).message, /有詞條/u);
+});
+
+test('手動預選、同時選中兩格和不完整的選擇列都無法進入提交', () => {
+  const active = card(5, { tier: 0, selected: true, armed: true });
+  assert.equal(settle(startBoard(), board({ 5: card(5, { selected: true }) }), 300).type, 'stop');
+  assert.equal(board({ 5: active, 6: card(6, { tier: 3, selected: true, armed: true }) }).board, null);
+  assert.equal(board({ 5: active }, 9, [choice('green', 5, 0, { on: true })]).board, null);
+  assert.equal(board({ 5: active }, 9, [choice('same', 5, 0, { on: true }), choice('same', 6, 1)]).board, null);
+  assert.equal(board({ 5: active }, 9, [choice('green', 5, 0), choice('blue', 6, 1)]).board, null);
+  assert.equal(board({ 5: active }, 9, [choice('green', 299, 0, { on: true }), choice('blue', 300, 1)]).board, null);
+  const nine = Array.from({ length: 9 }, (_, index) => choice(`gear-${index}`, index, index === 0 ? 0 : 1, { on: index === 0 }));
+  assert.equal(board({ 5: active }, 9, nine).board.choices.length, 9);
+  assert.equal(board({ 5: active }, 9, [...nine, choice('gear-9', 9, 2)]).board, null);
+});
+
+test('已見選擇列即不可退回單件，點選 UID 後要收到重新渲染才可提交', () => {
+  const state = startBoard();
+  const initial = board({ 5: card(5, { tier: 0 }) });
+  const active = card(5, { tier: 0, selected: true, armed: true });
+  const green = choice('green', 299, 0, { on: true });
+  const blue = choice('blue', 256, 1);
+  const candidates = board({ 5: active }, 9, [green, blue]);
+  arm(state, initial, 300);
+  assert.equal(commission.next(state, candidates, 550).type, 'wait');
+  assert.equal(settle(state, board({ 5: active }), 700).type, 'stop');
+
+  const malformed = startBoard();
+  arm(malformed, initial, 300);
+  assert.equal(commission.next(malformed, { type: 'commission', choiceListPresent: true, board: null }, 550).type, 'wait');
+  assert.equal(settle(malformed, board({ 5: active }), 700).type, 'stop');
+
+  const reselect = startBoard();
+  arm(reselect, initial, 300);
+  const pick = settle(reselect, candidates, 600);
+  assert.equal(pick.type, 'pick');
+  reselect.target = pick.target;
+  commission.move(reselect, pick.stage, 800);
+  assert.equal(commission.next(reselect, candidates, 850).type, 'wait');
+  assert.equal(commission.next(reselect, candidates, 1200).type, 'wait');
+  const redrawn = board({ 5: active }, 9, [choice('green', 299, 0, { on: true }), blue]);
+  assert.equal(commission.next(reselect, redrawn, 1201).type, 'submit');
 });
 
 test('結算後可接續已開啟的完整委託板，已由手動預備的委託不得代送', () => {

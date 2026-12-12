@@ -5,8 +5,7 @@
   const merchant = globalThis.TuohuangMerchant;
   const commission = globalThis.TuohuangCommission;
   const magnet = globalThis.TuohuangMagnet;
-  const zakum = globalThis.TuohuangZakum;
-  if (!rules || !merchant || !commission || !magnet || !zakum || !globalThis.TuohuangSettings) return;
+  if (!rules || !merchant || !commission || !magnet || !globalThis.TuohuangSettings) return;
   const runtime = globalThis.chrome?.runtime;
   if (runtime?.id && (location.origin !== 'https://tuohuang.app' || !location.pathname.startsWith('/game/'))) return;
   const version = runtime?.getManifest?.()?.version ?? 'fixture';
@@ -33,6 +32,7 @@
       :host { position: fixed; z-index: 2147483646; left: 12px; bottom: 12px; }
       .control { color: #f6f1e5; background: #162121; border: 1px solid #576e65;
         box-shadow: 0 5px 20px #0006; border-radius: 8px; width: min(300px, calc(100vw - 24px));
+        max-height: calc(100dvh - 24px); overflow: auto;
         font: 13px/1.5 'Microsoft JhengHei', system-ui, sans-serif; }
       summary { cursor: pointer; font-weight: 700; padding: 7px 10px; }
       section { padding: 0 10px 8px; }
@@ -42,6 +42,8 @@
       .auto-resume input { margin: 0; }
       input, select, button { font: inherit; color: inherit; background: #283e39; border: 1px solid #6c9483;
         border-radius: 4px; padding: 3px 5px; }
+      #farm-preset { width: 100%; margin-bottom: 4px; padding: 5px 8px; font-weight: 700;
+        background: #eed49a; color: #25342e; border-color: #ffdf94; }
       input[type=number] { width: 38px; }
       #farm-run-hours { width: 52px; }
       .run-timing { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
@@ -65,6 +67,9 @@
     <details class="control" open>
       <summary id="farm-summary">刷圖助手</summary>
       <section aria-label="刷圖控制">
+        <button type="button" id="farm-preset" aria-describedby="farm-preset-status"
+          title="套用原地站樁拾取、失焦續刷、本分頁自動接續及遊戲顯示設定。刷圖請另按開始。" hidden>一鍵掛網設定</button>
+        <p id="farm-preset-status" aria-live="polite" hidden></p>
         <p role="status" aria-live="polite">營地可開始，副本中可接續本場。</p>
         <p id="farm-commission" hidden></p>
         <div class="run-timing">
@@ -89,7 +94,6 @@
               <label>刷圖模式<select id="farm-mode">
                 <option value="normal">一般刷圖</option>
                 <option value="reboot">刷 Reboot 戒指</option>
-                <option value="zakum">單人炎魔</option>
               </select></label>
               <label>出售品階上限<select id="farm-sale-ceiling"></select></label>
               <label>走位模式<select id="farm-movement"></select></label>
@@ -141,6 +145,7 @@
 
   const status = panel.querySelector('[role=status]');
   const idleStatus = status.textContent;
+  const manualBattleStatus = '這個副本或接續紀錄需手動處理，請回到獵人營地重新開始。';
   const saleReviewStatus = '請核對背包與本次販售結果，再關閉商店。';
   const merchantScreen = '.u2-scr-shop[aria-label="摩根 的商店"]';
   const bulkSaleScreen = '.u2-scr-bulk';
@@ -154,6 +159,8 @@
   const minuteMs = 60_000;
   const start = panel.getElementById('start');
   const stop = panel.getElementById('stop');
+  const presetButton = panel.getElementById('farm-preset');
+  const presetStatus = panel.getElementById('farm-preset-status');
   const held = new Set();
   const codes = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, KeyF: 70 };
   const route = [[0.030, 0], [0.022, 0.022], [-0.022, 0.022], [-0.030, 0], [-0.022, -0.022], [0.022, -0.022]];
@@ -175,6 +182,21 @@
     英雄: { 究極突刺: 650 }, 暗影神偷: { 致命暗殺: 360, 瞬步連擊: 340 },
   });
   const dialogLayers = '#modal > *, #windows > *, [role=dialog], .u2-scr-pause .ip2';
+  const gameSettingsDialog = '.u2-root.u2-scr-settings[role=dialog][aria-label="設定"]';
+  const gameMenuDialog = '.u2-root.u2-scr-menu[role=dialog][aria-label="選單"]';
+  const nativePresetOptions = [
+    ['小地圖特大', 'button[role=radio][data-mini=xl]', 'true'],
+    ['效能自動', 'button[role=radio][data-perf=auto]', 'true'],
+    ['傷害數字 20%', 'input[type=range][data-dmgn]', '20', 'dmgn'],
+    ['技能特效 20%', 'input[type=range][data-fxa]', '20', 'fxa'],
+    ['背景運行', 'button[role=switch][data-act=bgrun]', 'true'],
+    ['升級不跳選卡', 'button[role=switch][data-act=stack]', 'false'],
+    ['隊友特效', 'button[role=switch][data-act=mates]', 'false'],
+    ['畫面震動', 'button[role=switch][data-act=shake]', 'false'],
+    ['滑鼠跟隨', 'button[role=switch][data-act=mfollow]', 'false'],
+  ];
+  const minimapMarkers = [['equip', '裝備'], ['potion', '藥水'], ['magnet', '磁鐵'], ['chest', '寶箱']];
+  const pendingMinimapStatus = '下次由助手接手時套用小地圖設定。';
   const cardAppearanceProperties = ['opacity', 'visibility', 'transform', 'translate', 'scale', 'filter', 'clipPath'];
   const cardExitSettleMs = 420;
   const minimapRecoveryDelayMs = 2600;
@@ -188,6 +210,8 @@
   let checkpoint = null;
   let loadedCheckpoint = false;
   let candidate = null;
+  let campPreset = null;
+  let minimapPreset = null;
   let observedBattleMap = null;
   let checkpointTab = runtime?.id ? null : 'fixture';
   const checkpointKey = 'tuohuang-battle-v1';
@@ -201,13 +225,6 @@
   const autoResume = panel.getElementById('farm-auto-resume');
   const updateButton = panel.getElementById('check-for-update');
   const updateResult = panel.getElementById('update-result');
-
-  if (checkpointReady) loadCheckpoint();
-  else runtime.sendMessage({ type: 'battle-tab-id' }).then(result => {
-    if (Number.isInteger(result?.tabId)) checkpointTab = result.tabId;
-    loadCheckpoint();
-    if (checkpoint?.blocked) saveCheckpoint(true, suspended);
-  }).catch(() => {}).finally(() => { checkpointReady = true; });
 
   if (runtime?.sendMessage) {
     const control = panel.querySelector('.control');
@@ -270,10 +287,10 @@
     }, pulseMs);
   }
 
-  function updateControls(minimap) {
+  function updateControls(minimap = battleMinimap()) {
     const active = Boolean(run);
-    const startDisabled = active || !checkpointReady;
-    const stopDisabled = !(active || (!checkpoint?.blocked && (suspended || checkpoint || candidate?.battle)));
+    const startDisabled = active || Boolean(campPreset) || !checkpointReady;
+    const stopDisabled = !(active || campPreset || minimapPreset || (!checkpoint?.blocked && (suspended || checkpoint || candidate?.battle)));
     const limitDisabled = active || Boolean(suspended && !checkpoint?.blocked);
     if (start.disabled !== startDisabled) start.disabled = startDisabled;
     if (stop.disabled !== stopDisabled) stop.disabled = stopDisabled;
@@ -282,9 +299,14 @@
     updateTimingStatus();
     settings.lock(limitDisabled);
     updateStartControl(minimap);
+    const showPreset = !active && (campPreset || (!minimap && presetCampHud()));
+    if (presetButton.hidden === Boolean(showPreset)) presetButton.hidden = !showPreset;
+    const presetDisabled = Boolean(campPreset || suspended || !checkpointReady || document.hidden);
+    if (presetButton.disabled !== presetDisabled) presetButton.disabled = presetDisabled;
   }
 
   function halt(message) {
+    cancelPresets();
     hold([]);
     if (run?.phase === 'battle') {
       suspended = run;
@@ -304,40 +326,59 @@
     report(message);
   }
 
+  function blockUnsupportedBattle() {
+    cancelPresets('目前副本需要手動操作');
+    if (run || !checkpoint?.requiresCamp) {
+      hold([]);
+      (run ?? suspended)?.magnetView?.close();
+      run = suspended = candidate = null;
+      observedBattleMap = null;
+      checkpoint = { requiresCamp: true };
+      saveCheckpoint(true);
+    }
+    updateControls();
+    report(manualBattleStatus);
+  }
+
   function loadCheckpoint() {
-    if (checkpointTab === null || checkpoint?.progress) return;
+    if (checkpointTab === null || checkpoint?.progress || checkpoint?.requiresCamp) return;
+    let raw;
     try {
-      const saved = JSON.parse(sessionStorage.getItem(checkpointKey));
-      if (restoreCheckpoint && saved?.tab === checkpointTab && saved.path === location.pathname &&
-          typeof saved.blocked === 'boolean') {
+      raw = sessionStorage.getItem(checkpointKey);
+      const saved = JSON.parse(raw);
+      if (restoreCheckpoint && saved?.tab === checkpointTab && saved.path === location.pathname) {
         const progress = saved.progress;
-        const raidMode = progress?.config?.zakum === true && progress.config.map?.name === zakum.map.name;
-        const map = raidMode ? zakum.map : rules.maps.find(stage => stage.name === progress?.config?.map?.name);
+        const config = progress?.config;
+        const map = rules.maps.find(stage => stage.name === config?.map?.name);
+        const battleMap = rules.maps.find(stage => stage.name === progress?.battleMap) ?? null;
+        const supportedMode = config && (config.zakum === false || config.zakum === undefined) &&
+          (config.mode === undefined || config.mode === (config.reboot ? 'reboot' : 'normal'));
         const deadline = progress?.deadline ?? null;
         const minutes = progress?.durationMinutes ?? 0;
         const validDuration = deadline === null ? minutes === 0 : Number.isSafeInteger(deadline) && deadline > 0 &&
           deadline <= Date.now() + maxRunMinutes * minuteMs && normalizeMinutes(minutes) === minutes;
-        if (map && validDuration && rules.jobs.includes(progress.config.job) &&
+        if (!saved.requiresCamp && typeof saved.blocked === 'boolean' && supportedMode &&
+            map && (progress.battleMap == null || battleMap) && validDuration && rules.jobs.includes(config.job) &&
             Number.isInteger(progress.limit) && progress.limit >= 1 && progress.limit <= 20 &&
             Number.isSafeInteger(progress.done) && progress.done >= 0 && (deadline || progress.done < progress.limit) &&
             [progress.sold, progress.ringsLocked].every(count => Number.isSafeInteger(count) && count >= 0)) {
-          const { job, plan, difficulty, ...config } = progress.config;
-          const battleMap = raidMode && progress.battleMap === zakum.map.name ? zakum.map :
-            rules.maps.find(stage => stage.name === progress.battleMap) ?? null;
+          const { job, plan, difficulty } = config;
           checkpoint = { blocked: checkpoint?.blocked || saved.blocked, panelAtStop: saved.panelAtStop,
             progress: { ...progress, deadline, durationMinutes: minutes, battleMap, config: {
             job, map, plan: rules.skillPlan(job, plan), difficulty: typeof difficulty === 'string' ? difficulty : '',
-            reboot: config.reboot === true, zakum: raidMode,
+            reboot: config.reboot === true,
             saleCeiling: merchant.saleCeiling(config.saleCeiling), stationary: config.stationary === true,
             noPickup: config.noPickup === true, continueWhenUnfocused: config.continueWhenUnfocused !== false,
           } } };
           limit.value = progress.limit;
           restoreTiming({ deadline, durationMinutes: minutes });
-        } else if (saved.blocked) checkpoint = { blocked: true };
+        } else if (saved.blocked === true && !saved.requiresCamp && progress == null) {
+          checkpoint = { blocked: true };
+        } else checkpoint = { blocked: true, requiresCamp: true };
         loadedCheckpoint = Boolean(checkpoint);
       } else if (saved) sessionStorage.removeItem(checkpointKey);
     } catch {
-      // 本頁可運作，重新載入時無法取回紀錄。
+      if (restoreCheckpoint && raw != null) checkpoint = { blocked: true, requiresCamp: true };
     }
   }
 
@@ -352,12 +393,13 @@
       limit: requestedLimit(),
       durationMinutes: requestedDuration(),
     } : undefined;
-    checkpoint = { blocked, progress, panelAtStop };
+    const requiresCamp = checkpoint?.requiresCamp;
+    checkpoint = { blocked, progress, panelAtStop, requiresCamp };
     if (checkpointTab === null) return;
     try {
       const saved = progress && { ...progress, battleMap: progress.battleMap?.name };
       sessionStorage.setItem(checkpointKey, JSON.stringify({
-        blocked, progress: saved, panelAtStop, tab: checkpointTab, path: location.pathname,
+        blocked, progress: saved, panelAtStop, requiresCamp, tab: checkpointTab, path: location.pathname,
       }));
     } catch {
       // 本頁已保有相同紀錄。
@@ -422,11 +464,21 @@
     return ['battle', 'cards', 'chest', 'stored-upgrades'].includes(screen.type);
   }
 
+  function unsupportedBattleVisible() {
+    if ([...document.querySelectorAll('.crm.crm-st[data-phase], #modal .rc-win, #hud .ih .ix-team')].some(visible)) return true;
+    const hud = document.querySelector('#hud .ih');
+    const result = document.querySelector('#app .u2-scr-result .ir2');
+    const markers = [hud?.querySelector('.ix-ann .ix-ann-in.intro > b > span'),
+      hud?.querySelector('.ih-boss:not([hidden]) .ih-boss-n'), result?.querySelector('.ttl > i')];
+    if (markers.some(element => visible(element) && /炎魔/u.test(element.innerText))) return true;
+    const wave = hud?.querySelector('.ih-next');
+    return visible(wave) && /^(?:第\s*[1-3]\s*關|封印圖騰|門開了)/u.test(clean(wave.innerText));
+  }
+
   function battleIntroMap() {
     const intro = document.querySelector('#hud .ih .ix-ann .ix-ann-in.intro > b > span');
     if (!visible(intro)) return null;
     const name = clean(intro.innerText);
-    if (name === zakum.map.battlefield || name === zakum.map.name) return zakum.map;
     return rules.maps.find(map => [map.name, map.alias].filter(Boolean).some(title =>
       clean(title).replace(/\s/gu, '') === name.replace(/\s/gu, ''))) ?? null;
   }
@@ -445,7 +497,7 @@
   function exposedBattleScreen(screen, minimap) {
     const exposed = commission.exposed;
     if (screen.type === 'cards') {
-      const known = screen.opening || screen.chest || screen.itemsOnly || /^本局等級提升/u.test(screen.heading);
+      const known = screen.opening || screen.chest || screen.skillChest || screen.itemsOnly || /^本局等級提升/u.test(screen.heading);
       if (!known || !screen.chooser || !screen.ready || !screen.cards.length) return false;
       const otherLayer = [...document.querySelectorAll(dialogLayers)].some(layer =>
         visible(layer) && !layer.contains(screen.chooser) && !screen.chooser.contains(layer));
@@ -467,7 +519,7 @@
       report(visible(document.querySelector(merchantScreen)) ? saleReviewStatus : idleStatus);
     }
     const minimap = battleMinimap();
-    if (document.hidden || (!minimap && !checkpoint)) {
+    if (document.hidden || (!minimap && !checkpoint && !minimapPreset?.inBattle)) {
       candidate = null;
       return updateControls(minimap);
     }
@@ -488,6 +540,10 @@
     const repair = document.querySelector('#modal > .modal-layer .notice[role="alertdialog"] > .notice-msg');
     const settled = visible(repair) && /^上一場拓荒(?:（[^）]+）)?意外中斷了。\s*已經照「中途離開」幫你補結算/u.test(repair.innerText.trim());
     const camp = screen.type === 'camp' || screen.camp;
+    if (checkpoint?.requiresCamp && !camp) {
+      report(manualBattleStatus);
+      return updateControls(minimap);
+    }
     const boundary = settled || screen.type === 'result' || camp;
     const target = screen.chooser ?? screen.button ?? minimap;
     const key = settled ? 'interrupted-result' : ready || boundary ? screen.key : null;
@@ -497,15 +553,15 @@
     }
     const settleMs = loadedCheckpoint && camp && !settled ? 900 : cardSettleMs;
     if (key && now - candidate.since >= settleMs) {
-      if (boundary && checkpoint) {
-        const wasPaused = suspended && !checkpoint.blocked;
+      if (boundary && (checkpoint || minimapPreset?.inBattle)) {
+        if (minimapPreset?.inBattle) finishMinimapPreset(['副本已離開戰鬥']);
+        const wasPaused = suspended && !checkpoint?.blocked;
         clearCheckpoint();
         if (wasPaused) report('副本已離開戰鬥，請在遊戲確認結果。');
+        else if (status.textContent === manualBattleStatus) report(idleStatus);
       } else if (ready && checkpointReady && settings.autoResume() && !checkpoint?.blocked) {
         const next = checkpoint?.progress?.config ?? settings.getConfig(gameJob());
-        if ((!next.zakum && observedBattleMap !== zakum.map) || suspended?.raid?.hud === minimap.closest('.ih')) {
-          return beginRun(next, screen, true, true);
-        }
+        return beginRun(next, screen, true, true);
       }
     }
     updateControls(minimap);
@@ -520,6 +576,222 @@
     return matches.length === 1 ? matches[0] : null;
   };
 
+  function exactControl(scope, selector) {
+    const matches = scope?.querySelectorAll(selector);
+    return matches?.length === 1 ? matches[0] : null;
+  }
+
+  function reportPreset(message) {
+    presetStatus.hidden = false;
+    presetStatus.textContent = message;
+  }
+
+  function restorePreset() {
+    const mapState = settings.restorePreset(checkpointTab, restoreCheckpoint);
+    if (!mapState) return;
+    if (checkpoint?.blocked) settings.savePresetMinimap(null);
+    else {
+      minimapPreset = { inBattle: mapState === 'battle' };
+      reportPreset(minimapPreset.inBattle ? '等待本場戰鬥畫面，再套用小地圖設定。' : pendingMinimapStatus);
+    }
+  }
+
+  function cancelPresets(reason = '操作已停止', includeWaitingMap = true) {
+    const cancellingCamp = Boolean(campPreset);
+    if (campPreset) {
+      const changed = campPreset.changed ? '已調整的遊戲選項請在設定中確認。' : '';
+      campPreset = null;
+      reportPreset(`一鍵掛網設定已取消。${reason}。${changed}`);
+    }
+    if (minimapPreset && (includeWaitingMap || minimapPreset.expires)) {
+      if (!minimapPreset.expires) settings.savePresetMinimap(null);
+      minimapPreset = null;
+      if (!cancellingCamp) reportPreset(`小地圖設定已取消。${reason}。`);
+    }
+  }
+
+  function presetCampHud() {
+    const hud = document.getElementById('hud');
+    return hud && one(/^出發拓荒$/u, hud) ? hud : null;
+  }
+
+  function presetDialogBlocked(known) {
+    return [...document.querySelectorAll(`${dialogLayers}, [role=alertdialog]`)].some(layer =>
+      layer !== known && (!known || !layer.contains(known) || layer.matches('[role=dialog], [role=alertdialog]')) &&
+      layer.getClientRects().length && layer.checkVisibility({ visibilityProperty: true }));
+  }
+
+  function nativeOption(dialog, [name, selector, expected, rangeKey]) {
+    const control = exactControl(dialog, selector);
+    if (!visible(control)) return { name };
+    if (rangeKey) {
+      const value = exactControl(dialog, `[data-val=${rangeKey}]`);
+      if (!visible(value) || clean(value.textContent) !== `${control.value}%` ||
+          control.min !== '20' || control.max !== '100' || control.step !== '10') return { name };
+      if (control.value === expected) return { name, confirmed: true };
+      return { name, apply: enabled(control) ? () => {
+        control.value = expected;
+        control.dispatchEvent(new Event('input', { bubbles: true }));
+        if (control.isConnected && !presetDialogBlocked(dialog)) control.dispatchEvent(new Event('change', { bubbles: true }));
+      } : null };
+    }
+    const checked = control.getAttribute('aria-checked');
+    if (checked === expected) return { name, confirmed: true };
+    return { name, apply: ['true', 'false'].includes(checked) && enabled(control) ? () => control.click() : null };
+  }
+
+  function finishCampPreset(missing) {
+    campPreset = null;
+    missing.push(...settings.applyPreset());
+    minimapPreset = {};
+    const saved = settings.savePresetMinimap('waiting');
+    const result = missing.length ? `掛網設定部分完成。未套用或未確認的項目有${missing.join('、')}。` : '已套用一鍵掛網設定。';
+    reportPreset(`${result}${pendingMinimapStatus}${saved ? '' : '重載後需重新套用小地圖設定。'}`);
+    updateControls();
+  }
+
+  function failCampPreset(message) {
+    campPreset = null;
+    reportPreset(`一鍵掛網設定未完成。${message}${minimapPreset ? pendingMinimapStatus : ''}`);
+    updateControls();
+  }
+
+  function advanceCampPreset(time) {
+    const state = campPreset;
+    const hud = presetCampHud();
+    if (document.hidden || !hud || battleMinimap()) {
+      cancelPresets('營地畫面已離開');
+      return updateControls();
+    }
+    const dialog = state.phase === 'menu' ? exactControl(document, gameMenuDialog) :
+      ['settings', 'apply', 'return'].includes(state.phase) ? exactControl(document, gameSettingsDialog) : null;
+    if (presetDialogBlocked(dialog)) {
+      cancelPresets('出現其他遊戲對話');
+      return updateControls();
+    }
+    if (time >= state.expires) {
+      if (state.phase === 'return') return finishCampPreset(['返回營地']);
+      return failCampPreset('等待遊戲設定逾時，請確認營地選單。');
+    }
+    const keys = exactControl(hud, '.u2h-keys');
+    if (state.phase === 'entry') {
+      if (keys?.classList.contains('shut')) {
+        const expand = exactControl(keys, 'button.u2h-tg[aria-label="展開按鈕"]');
+        if (!enabled(expand) || state.expanded) return failCampPreset('無法核對營地按鈕的展開狀態。');
+        state.expanded = true;
+        return expand.click();
+      }
+      const menu = exactControl(keys, 'button.u2h-key[aria-label="選單"]');
+      if (!enabled(menu)) return failCampPreset('找不到唯一可用的營地選單。');
+      state.phase = 'menu';
+      return menu.click();
+    }
+    if (state.phase === 'menu') {
+      if (!visible(dialog)) return;
+      const tile = exactControl(dialog, '.u2-stage button.u2-tile[data-id="set"]');
+      if (!enabled(tile) || clean(tile.querySelector(':scope > b')?.textContent ?? '') !== '設定') {
+        return failCampPreset('找不到唯一可用的「設定」入口。');
+      }
+      state.phase = 'settings';
+      return tile.click();
+    }
+    if (state.phase === 'settings') {
+      if (!visible(dialog)) return;
+      state.phase = 'apply';
+      state.dialog = dialog;
+    }
+    if (state.phase === 'apply') {
+      if (dialog !== state.dialog || !visible(dialog)) return failCampPreset('設定畫面已離開或變更。');
+      while (state.index < nativePresetOptions.length) {
+        const { apply } = nativeOption(dialog, nativePresetOptions[state.index++]);
+        if (apply) {
+          state.changed = true;
+          return apply();
+        }
+      }
+      const missing = nativePresetOptions.map(option => nativeOption(dialog, option))
+        .filter(option => !option.confirmed).map(option => option.name);
+      if (missing.length || !state.opened) return finishCampPreset(missing);
+      const back = exactControl(dialog, '.u2-top button.u2-back[data-act=close][aria-label="返回"]');
+      if (!enabled(back)) return finishCampPreset(['返回營地']);
+      state.phase = 'return';
+      return back.click();
+    }
+    if (dialog) return;
+    if (state.expanded && !keys?.classList.contains('shut')) {
+      const collapse = exactControl(keys, 'button.u2h-tg[aria-label="收起按鈕"]');
+      if (!enabled(collapse) || state.collapsing) return finishCampPreset(['營地按鈕收合']);
+      state.collapsing = true;
+      return collapse.click();
+    }
+    finishCampPreset([]);
+  }
+
+  function bindMinimapPreset() {
+    if (!minimapPreset || minimapPreset.inBattle) return;
+    minimapPreset.inBattle = true;
+    settings.savePresetMinimap('battle');
+    reportPreset('等待本場戰鬥畫面，再套用小地圖設定。');
+  }
+
+  function finishMinimapPreset(unconfirmed) {
+    if (!minimapPreset?.expires) settings.savePresetMinimap(null);
+    minimapPreset = null;
+    reportPreset(unconfirmed.length ? `小地圖設定未完成。未套用或未確認的項目有${unconfirmed.join('、')}。` : '小地圖設定已套用。');
+  }
+
+  function applyMinimapPreset(minimap) {
+    const state = minimapPreset;
+    if (!state || battleOverlayPresent()) return false;
+    if (!state.expires) {
+      if (!exposedBattleScreen({ type: 'battle' }, minimap)) return false;
+      Object.assign(state, { expires: performance.now() + 5500, zoomClicks: 0, tried: new Set() });
+      settings.savePresetMinimap(null);
+      reportPreset('正在核對本場小地圖設定。');
+    }
+    const bar = exactControl(minimap.closest('.ix-mini')?.parentElement, ':scope > .ix-minibar');
+    if (state.bar && state.bar !== bar) {
+      finishMinimapPreset(['小地圖介面已變更']);
+      return false;
+    }
+    if (!visible(bar)) return false;
+    state.bar = bar;
+    const smaller = exactControl(bar, 'button[data-mz="-1"]');
+    const filters = exactControl(bar, 'button[data-mf]');
+    const pop = exactControl(bar, '.pop');
+    const markers = minimapMarkers.map(([key, name]) => ({ name, marker: exactControl(pop, `button[data-mk=${key}]`) }));
+    const clickOption = button => {
+      hold([]);
+      button.click();
+      return true;
+    };
+    if (enabled(smaller) && state.zoomClicks < 3) {
+      state.zoomClicks += 1;
+      return clickOption(smaller);
+    }
+
+    const missing = markers.filter(({ marker }) => !marker?.classList.contains('on'));
+    if (missing.some(({ marker }) => marker) && pop?.hidden && enabled(filters) && !state.opened) {
+      state.opened = true;
+      return clickOption(filters);
+    }
+    const next = missing.find(({ name, marker }) => !state.tried.has(name) && enabled(marker));
+    if (next) {
+      state.tried.add(next.name);
+      return clickOption(next.marker);
+    }
+
+    if (state.opened && pop && !pop.hidden && enabled(filters) && !state.closing) {
+      state.closing = true;
+      return clickOption(filters);
+    }
+    const unconfirmed = missing.map(({ name }) => name);
+    if (!visible(smaller) || !smaller.disabled) unconfirmed.unshift('小地圖最小縮放');
+    if (state.opened && !pop?.hidden) unconfirmed.push('掉落選單收合');
+    finishMinimapPreset(unconfirmed);
+    return false;
+  }
+
   function cardEntranceRunning(chooser, upgradeButtons) {
     const layer = chooser.closest('.ic-dim');
     const animations = upgradeButtons ? [chooser, ...upgradeButtons, ...(layer && layer !== chooser ? [layer] : [])]
@@ -533,7 +805,7 @@
   }
 
   function click(button, screen, now, message, take = false) {
-    if (!enabled(button)) return;
+    if (!enabled(button) || button.matches('.u2x-ticks button.lk, button.u2-map.off')) return;
     hold([]);
     const timeout = run.phase === 'launch' || run.phase === 'merchant' ? 12000 : 5500;
     const pending = { type: screen.type, key: screen.key, chooser: screen.chooser, expires: now + timeout };
@@ -545,27 +817,123 @@
     if (pending.takeButton) pending.takeAccepted = button.classList.contains('chosen');
   }
 
-  function readScreen(config, observedMinimap) {
-    const reward = zakum.readReward(visible, enabled);
-    if (reward) return { type: 'zakum-reward', key: 'zakum-reward', reward };
-    const officialResult = document.querySelector('#app .u2-scr-result .ir2');
-    if (visible(officialResult)) {
-      const raid = zakum.readResult(officialResult);
-      if (raid) return { type: 'zakum-result', key: 'zakum-result', ...raid, result: officialResult,
-        button: one(/^回到獵人營地$/u, officialResult, button => enabled(button) && button.matches('button[data-act="back"]')) };
-      const expectedMap = run?.battleMap;
-      const correctMap = expectedMap ? rules.isResultMap(officialResult.innerText, expectedMap) :
-        rules.maps.filter(map => rules.isResultMap(officialResult.innerText, map)).length === 1;
-      return { type: 'result', key: 'result', button: correctMap ? one(/^回到獵人營地$/u, officialResult) : null };
+  function readMapScreen(config) {
+    const expeditions = [...document.querySelectorAll('#app .u2-exp[role="dialog"]')].filter(visible);
+    if (expeditions.length > 1) return null;
+    const [expedition] = expeditions;
+    const scope = expedition ?? document;
+    const difficulty = expedition ? one(/^難度設定$/u, scope, button => button.matches('button.u2-diffbtn') && enabled(button)) :
+      one(/^難度設定/u, scope);
+    if (!expedition && !difficulty) return null;
+    const departures = matching(/^出發$/u, scope, button => enabled(button) && (!expedition ||
+      button.matches('.u2d-cb > button.u2-go[data-act="go"], .u2x-gobar > button.u2-go')));
+    if (!expedition && departures.length !== 1) return null;
+    let depart = departures.length === 1 ? departures[0] : null;
+    if (expedition && departures.length === 2) {
+      const primary = departures.filter(button => button.matches('.u2d-cb > button[data-act="go"]'));
+      if (primary.length === 1) [depart] = primary;
     }
+    const maps = matching(/./u, scope, button => visible(button) && (!expedition || button.matches('button.u2-map')))
+      .filter(button => rules.isMapButton(button.innerText || label(button), config.map));
+    const map = maps.length === 1 ? maps[0] : null;
+    const mapAvailable = enabled(map) && !map.classList.contains('off');
+    const scenarioSelected = Boolean(map && (expedition ? map.classList.contains('on') :
+      map.getAttribute('aria-selected') === 'true' || map.getAttribute('aria-pressed') === 'true' ||
+      rules.isSelectedMap(document.getElementById('app')?.innerText ?? '', config.map)));
+    const displayedDifficulty = clean(expedition ? difficulty?.querySelector('.tx b')?.firstChild?.textContent ?? '' :
+      difficulty.innerText.replace(/^難度設定\s*[:：]?\s*/u, '').replace(/\s*[×x]\s*[\d.]+\s*$/u, ''));
+    const dialogs = [...scope.querySelectorAll('[role=dialog][aria-label="難度設定"]')].filter(visible);
+    const [dialog] = dialogs;
+    const options = dialogs.length === 1 ? matching(/./u, dialog, button => enabled(button) && !button.classList.contains('lk') &&
+      (!expedition || button.matches('.u2x-ticks button[data-k]'))) : [];
+    const desiredRank = rules.difficulties.indexOf(config.difficulty);
+    const targetDifficulty = desiredRank < 0 ? config.difficulty :
+      rules.difficulties.slice(0, desiredRank + 1).findLast(name => options.some(button => label(button) === name));
+    const choices = options.filter(button => label(button) === targetDifficulty);
+    const difficultyOption = choices.length === 1 ? choices[0] : null;
+    const difficultyPreviewed = Boolean(difficultyOption?.classList.contains('on') ||
+      difficultyOption?.getAttribute('aria-pressed') === 'true');
+    const confirmDifficulty = dialogs.length === 1 ? one(/^確定$/u, dialog,
+      button => enabled(button) && (!expedition || button.matches('button[data-ok]'))) : null;
+    const key = `map:${mapAvailable}:${scenarioSelected}:${displayedDifficulty}:${dialogs.length}:${targetDifficulty}:${difficultyPreviewed}`;
+    return { type: 'map', key, expedition, difficulty, map, mapAvailable, scenarioSelected, depart, departures,
+      displayedDifficulty, difficultyOpen: dialogs.length > 0, targetDifficulty, difficultyOption, difficultyPreviewed, confirmDifficulty };
+  }
+
+  function handleMapSelection(screen, now) {
+    const desired = run.config.difficulty;
+    const mapName = run.config.map.name;
+    if (!screen.map) return halt(`關卡「${mapName}」目前無法選擇。`);
+    if (!screen.mapAvailable) return halt(`關卡「${mapName}」尚未解鎖或開放。`);
+    if (screen.difficultyOpen) {
+      if (!screen.confirmDifficulty) return halt('無法核對遊戲難度視窗的確認按鈕。');
+      if (!screen.scenarioSelected || !desired) return click(screen.confirmDifficulty, screen, now, '關閉遊戲難度設定。');
+      if (!screen.difficultyOption) return halt(`無法核對不高於「${desired}」的可用難度。`);
+      if (!screen.difficultyPreviewed) {
+        return click(screen.difficultyOption, screen, now, `選擇已解鎖難度「${screen.targetDifficulty}」。`);
+      }
+      run.confirmedDifficulty = screen.targetDifficulty;
+      return click(screen.confirmDifficulty, screen, now, `確認難度「${screen.targetDifficulty}」。`);
+    }
+    if (!screen.scenarioSelected) {
+      run.confirmedDifficulty = run.mapReadyAt = null;
+      return click(screen.map, screen, now, `選擇關卡「${mapName}」。`);
+    }
+    const current = screen.displayedDifficulty;
+    const verified = current && (current === run.confirmedDifficulty || (!screen.expedition && current === desired));
+    if (screen.difficulty && desired && !verified) {
+      return click(screen.difficulty, screen, now, '檢查本場可用難度。');
+    }
+    if (!screen.depart || !current) {
+      run.mapReadyAt ??= now;
+      if (now - run.mapReadyAt > 12000) return halt('未能核對遊戲目前難度與出發按鈕。');
+      return report('等待出發畫面載入。');
+    }
+    run.confirmedDifficulty = run.mapReadyAt = null;
+    run.phase = 'launch';
+    run.resumed = false;
+    run.battleMap = run.config.map;
+    bindMinimapPreset();
+    newPatrol();
+    saveCheckpoint(false);
+    return click(screen.depart, screen, now, `${mapName}／${current}出發。`);
+  }
+
+  function resultReturn(result) {
+    const fields = [...result.querySelectorAll(':scope > .ttl > i')].filter(visible);
+    const field = clean(fields[0]?.innerText ?? '').replace(/\s/gu, '');
+    const expectedMaps = run?.battleMap ? [run.battleMap] : rules.maps;
+    const matches = expectedMaps.filter(map => [map.name, map.alias].filter(Boolean)
+      .some(name => clean(name).replace(/\s/gu, '') === field));
+    const present = element => element.getClientRects().length && element.checkVisibility({ visibilityProperty: true });
+    const overlays = [...document.querySelectorAll(`${dialogLayers}, [role=alertdialog]`)].filter(present);
+    if (fields.length !== 1 || matches.length !== 1 || result.querySelector('[data-act="lobby"], .tmr') ||
+        [...result.querySelectorAll('.sell')].some(present) ||
+        overlays.some(layer => !layer.contains(result))) return null;
+
+    const returnLabel = /^(?:回營地|回到獵人營地)$/u;
+    const buttons = result.querySelector('[data-act]') ? [...result.querySelectorAll('button[data-act="back"]')] :
+      [...result.querySelectorAll('button')].filter(button => returnLabel.test(label(button)));
+    const button = buttons[0];
+    return buttons.length === 1 && returnLabel.test(label(button)) && enabled(button) && commission.exposed(button) ? button : null;
+  }
+
+  function readScreen(config, observedMinimap) {
+    const results = [...document.querySelectorAll('#app .u2-scr-result .ir2')].filter(visible);
+    if (results.length) return { type: 'result', key: 'result', button: results.length === 1 ? resultReturn(results[0]) : null };
 
     const layers = [...document.querySelectorAll(dialogLayers)].filter(visible);
     const boards = [...document.querySelectorAll('#app .u2-scr-bingo')].filter(visible);
     if (boards.length) {
       const board = boards[0];
+      const confirmations = [...document.querySelectorAll('#modal .notice[role="alertdialog"] > .notice-msg')];
+      if (confirmations.some(message => visible(message) && /確定要上交嗎/u.test(message.innerText))) {
+        return { type: 'commission-confirmation', key: 'commission-confirmation' };
+      }
       const isolated = boards.length === 1 && board.matches(commission.boardSelector) &&
         layers.every(layer => board.contains(layer) || layer.contains(board));
-      return { type: 'commission', key: 'commission', board: isolated ? commission.readBoard(board) : null };
+      const choiceListPresent = Boolean(board.querySelector(`${commission.choiceRowSelector}, button[data-pick]`));
+      return { type: 'commission', key: 'commission', choiceListPresent, board: isolated ? commission.readBoard(board) : null };
     }
 
     const auditRings = merchant.requiresRingAudit(config);
@@ -581,7 +949,8 @@
     const bulkLayers = [...document.querySelectorAll(bulkSaleScreen)].filter(visible);
     const bulk = bulkLayers.length === 1 && bulkLayers[0].matches('.u2b-eq') ? bulkLayers[0].querySelector('.u2b-card') : null;
     if (shop && visible(bulk)) {
-      const action = merchant.planBulk(bulk, auditRings ? run?.ringAudit : undefined, config.saleCeiling);
+      const action = merchant.planBulk(bulk, auditRings ? run?.ringAudit : undefined, config.saleCeiling,
+        merchant.inventoryUsage(shop)?.capacity);
       return { type: 'bulk-sale', key: `bulk:${action.fingerprint ?? 'unknown'}`, action, bulk, shop };
     }
     if (bulkLayers.length) return { type: 'unknown', key: 'bulk-dialog' };
@@ -599,17 +968,17 @@
     const [cardWindow] = cardWindows;
     let chooser = cardWindow ?? null;
     if (!chooser) {
-      chooser = layers.find(layer => /技能升級寶箱|(?:選一[個件種]|挑選|選擇).{0,8}道具|寶箱.{0,8}選擇/u
+      chooser = layers.find(layer => /技能升級寶箱|戰鬥命令\s*:\s*選一招升級|(?:選一[個件種]|挑選|選擇).{0,8}道具|寶箱.{0,8}選擇/u
         .test(clean(layer.querySelector('h1,h2,[class*=title]')?.innerText ?? ''))) ?? null;
     }
 
     if (chooser) {
       const heading = clean(chooser.querySelector('.ic-title,h1,h2,[class*=title]')?.innerText ?? '');
       const chest = heading.includes('寶箱');
-      const skillChest = heading.includes('技能升級寶箱');
+      const skillChest = heading.includes('技能升級寶箱') || /^戰鬥命令\s*:\s*選一招升級$/u.test(heading);
       const itemsOnly = !skillChest && (chest || chooser !== cardWindow || heading.includes('道具'));
       const opening = heading.includes('起手技能');
-      const upgrade = !opening && !itemsOnly && !chest;
+      const upgrade = !opening && !itemsOnly && !chest && !skillChest;
       const standardUpgrade = upgrade && /^本局等級提升/u.test(heading);
       const remove = chooser.querySelector('button.ic-btn.remove');
       const rerollButtons = standardUpgrade ? [...chooser.querySelectorAll('button.ic-btn.reroll')].filter(visible) : [];
@@ -622,10 +991,10 @@
         const tag = button.querySelector('.ic-tag');
         const name = button.querySelector('.ic-name');
         const level = upgrade ? button.querySelector('.ic-bar-t') : null;
-        const tagVisible = !upgrade || visible(tag);
+        const tagVisible = !(upgrade || skillChest) || visible(tag);
         return {
           button,
-          name: standardUpgrade && name && !visible(name) ? '' : clean(name?.innerText ?? button.innerText.split('\n')[0]),
+          name: name && !visible(name) ? '' : clean(name?.innerText ?? button.innerText.split('\n')[0]),
           text: [...button.querySelectorAll('.ic-name,.ic-text,.ic-detail')].map(el => el.innerText).join('\n') || button.innerText,
           tier: button.getAttribute('data-tier'),
           tag: tagVisible ? clean(tag?.innerText ?? '') : '',
@@ -638,7 +1007,8 @@
       const missingTalentField = card => card.tag === '天賦' ? !card.level :
         !card.tag && (card.button.classList.contains('talent') || rules.isTalentActivationLevel(card.level));
       const levelCards = standardUpgrade && offered.some(card => card.enabled && rules.isSkillLevel(card.level));
-      const visibleCards = Boolean(heading && offered.length && offered.every(card => card.name && visible(card.button)));
+      const visibleCards = Boolean(heading && offered.length && offered.every(card =>
+        card.name && visible(card.button) && (!(opening || skillChest) || card.enabled)));
       const entering = visibleCards && cardEntranceRunning(chooser, standardUpgrade ? cardButtons : null);
       const incomplete = upgrade ? offered.filter(card => card.enabled &&
         (missingTalentField(card) || (standardUpgrade && ((card.hasLevel && !card.level) || (levelCards && card.hiddenTag))))) : [];
@@ -662,8 +1032,7 @@
       const heading = clean(layer.querySelector('h1,h2,[class*=title],[role=heading]')?.innerText ?? '');
       return /結算|通關成功|拓荒成功|拓荒失敗|挑戰成功|拓荒結束/u.test(heading);
     });
-    if (result) return { type: 'result', key: 'result',
-      button: run?.battleMap ? one(/^(?:回到|返回|回)營地$/u, result) : null };
+    if (result) return { type: 'result', key: 'result', button: null };
 
     const hud = document.getElementById('hud');
     const minimap = observedMinimap === undefined ? battleMinimap() : observedMinimap;
@@ -677,8 +1046,8 @@
       }
       if (layers.length || (run?.phase === 'battle' && battleOverlayPresent())) return { type: 'unknown', key: 'battle-dialog' };
       const upgrades = one(/^選升級卡$/u, hud);
-      const pending = clean(upgrades?.innerText ?? '');
-      if (/^[1-9]\d*$/u.test(pending)) {
+      const pending = clean(upgrades?.querySelector('.ih-lvup-n')?.innerText ?? upgrades?.innerText ?? '');
+      if (/^(?:[1-9]\d*|99\+)$/u.test(pending)) {
         return { type: 'stored-upgrades', key: `stored-upgrades:${pending}`, button: upgrades, minimap };
       }
       return { type: 'battle', key: 'battle', minimap };
@@ -689,32 +1058,11 @@
       const jobsInHud = rules.jobs.filter(name => hudText.includes(name));
       const jobMatches = jobsInHud.length === 1 && jobsInHud[0] === config.job;
       const camp = one(/^出發拓荒$/u);
-      const difficulty = one(/^難度設定/u);
-      const depart = one(/^出發$/u);
-      if ((difficulty && depart) || (camp && !layers.length)) {
+      const mapScreen = readMapScreen(config);
+      if (mapScreen || (camp && !layers.length)) {
         if (!jobMatches) return { type: 'wrong-job', key: 'wrong-job', camp: Boolean(camp && !layers.length) };
       }
-      if (difficulty && depart) {
-        const maps = matching(/./u).filter(button => rules.isMapButton(button.innerText || label(button), config.map));
-        const map = maps.length === 1 ? maps[0] : null;
-        const scenarioSelected = Boolean(map && (map.getAttribute('aria-selected') === 'true' ||
-          map.getAttribute('aria-pressed') === 'true' ||
-          rules.isSelectedMap(document.getElementById('app')?.innerText ?? '', config.map)));
-        const displayedDifficulty = clean(difficulty.innerText).replace(/^難度設定\s*:?\s*/u, '');
-        const rightDifficulty = !config.difficulty || displayedDifficulty === config.difficulty ||
-          displayedDifficulty.startsWith(config.difficulty + ' ');
-        const dialog = document.querySelector('[role=dialog][aria-label="難度設定"]');
-        const difficultyOpen = visible(dialog);
-        const targetDifficulty = config.difficulty || displayedDifficulty;
-        const choices = difficultyOpen ? matching(/./u, dialog).filter(button => label(button) === targetDifficulty) : [];
-        const difficultyOption = choices.length === 1 ? choices[0] : null;
-        const difficultyPreviewed = Boolean(difficultyOption?.classList.contains('on') ||
-          difficultyOption?.getAttribute('aria-pressed') === 'true');
-        const confirmDifficulty = difficultyOpen ? one(/^確定$/u, dialog) : null;
-        const key = `map:${Boolean(map)}:${scenarioSelected}:${rightDifficulty}:${difficultyOpen}:${difficultyPreviewed}`;
-        return { type: 'map', key, difficulty, map, depart, scenarioSelected, rightDifficulty,
-          difficultyOpen, targetDifficulty, difficultyOption, difficultyPreviewed, confirmDifficulty };
-      }
+      if (mapScreen) return mapScreen;
       if (camp && !layers.length) {
         const entries = [...document.querySelectorAll(`#app ${commission.entrySelector}`)].filter(enabled);
         return { type: 'camp', key: 'camp', button: camp,
@@ -903,7 +1251,7 @@
     return false;
   }
 
-  function observeStandingCasts(image, player, now) {
+  function observeStandingCasts(image, player, pixelRatio, now) {
     const ranges = standingCastRanges[run.config.job];
     if (!ranges || !player || run.config.noPickup || run.templeOpening || !run.battleMap) return undefined;
     const icons = document.querySelectorAll(hudSkillIcons);
@@ -922,7 +1270,7 @@
         cast.missingSince = null;
         continue;
       }
-      enemyDistance ??= rules.minimapEnemyDistance(image, player, run.battleMap.name, Math.min(2, window.devicePixelRatio),
+      enemyDistance ??= rules.minimapEnemyDistance(image, player, run.battleMap.name, pixelRatio,
         Math.max(...Object.values(ranges)));
       if (enemyDistance > range) {
         cast.missingSince ??= now;
@@ -957,8 +1305,51 @@
     return true;
   }
 
+  function minimapGeometry(canvas) {
+    const { width, height, clientWidth, clientHeight } = canvas;
+    if (!width || !height || !clientWidth || !clientHeight) return null;
+    const mini = canvas.closest('.ix-mini');
+    const expanded = mini.classList.contains('big');
+    const native = expanded || Boolean(mini.parentElement.querySelector(':scope > .ix-minibar'));
+    if (!native) return { width, height, pixelRatio: width / clientWidth, zoom: 1, native };
+    const factor = expanded ? Number(mini.style.transform.match(/^scale\(([\d.]+)\)$/u)?.[1]) : 1;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // Canvas 的像素寬高含完整縮放。遊戲的邊距與圖示使用較低的繪圖比例。
+    const backing = dpr * factor;
+    const tolerance = 1 + Math.max(clientWidth, clientHeight) * dpr / 2000;
+    if (!(factor >= 1) || Math.abs(width - clientWidth * backing) > tolerance ||
+        Math.abs(height - clientHeight * backing) > tolerance) return null;
+    return { width, height, pixelRatio: dpr * factor ** 0.4, zoom: factor, native };
+  }
+
+  function resetMinimapGeometry(before, after) {
+    hold([]);
+    const span = frame => rules.minimapWorldScale(frame.width, frame.height, run.battleMap?.name, frame.pixelRatio) ||
+      Math.min(frame.width, frame.height) - 12 * frame.pixelRatio;
+    const ratio = span(after) / span(before);
+    const reproject = point => point && {
+      ...point, x: 0.5 + (point.x - 0.5) * before.width * ratio / after.width,
+      y: 0.5 + (point.y - 0.5) * before.height * ratio / after.height,
+    };
+    run.anchor = reproject(run.anchor);
+    run.centerTrail = run.centerTrail.map(reproject);
+    run.ignored = run.ignored.map(reproject);
+    run.centerReturn = null;
+    run.clearPosition = null;
+    run.blocks = 0;
+    run.position = null;
+    run.playerRecovery = { sample: null };
+    run.missingAt = 0;
+  }
+
   function readMinimap(canvas, aquaPhase = null, includeImage = false, requireUniquePlayer = false) {
-    if (canvas.width === 0 || canvas.height === 0) return null;
+    const geometry = minimapGeometry(canvas);
+    if (!geometry) return null;
+    const old = run.minimapGeometry;
+    const { width, height, pixelRatio, zoom, native } = geometry;
+    if (old && (width !== old.width || height !== old.height || pixelRatio !== old.pixelRatio ||
+        zoom !== old.zoom || native !== old.native)) resetMinimapGeometry(old, geometry);
+    run.minimapGeometry = geometry;
     if (run.minimap !== canvas) {
       if (run.playerRecovery) run.playerRecovery.sample = null;
       run.minimap = canvas;
@@ -975,7 +1366,6 @@
     run.context.globalCompositeOperation = 'copy';
     run.context.drawImage(canvas, 0, 0);
     const image = run.context.getImageData(0, 0, canvas.width, canvas.height);
-    const pixelRatio = canvas.width / Math.max(1, canvas.clientWidth);
     const temple = run.templeOpening;
     const mapName = run.battleMap?.name;
     let field = null;
@@ -984,11 +1374,12 @@
       field = project(image, pixelRatio, false);
       if (field) break;
     }
-    const previous = requireUniquePlayer || field ? null : temple ? run.position ?? null : run.position;
+    const previous = requireUniquePlayer || field || native || run.playerRecovery ? null : temple ? run.position ?? null : run.position;
     const marks = rules.analyzeMinimap(image, previous, pixelRatio, !run.battleMap || run.battleMap.name === '龍之谷',
-      mapName === '水世界' ? aquaPhase : run.config.zakum ? null : undefined, run.minimapWork, Boolean(field));
+      mapName === '水世界' ? aquaPhase : undefined, run.minimapWork, Boolean(field) || native, native);
     if (includeImage) marks.image = image;
     marks.field = field;
+    marks.geometry = geometry;
     if (temple) {
       const projection = rules.templeProjection(canvas.width, canvas.height, pixelRatio);
       if (projection && rules.templeMinimapMatches(image, projection)) marks.templeProjection = projection;
@@ -1019,13 +1410,13 @@
   const stationaryMovePulseMs = 105;
   const pickupOvershoot = 0.01;
 
-  function sceneTarget(scene, position, now, kind, field) {
+  function sceneTarget(scene, position, now, kind, worldWidth, worldHeight) {
     if (!scene) return null;
     const marker = run.magnetView.read(now, kind);
     if (!marker) return null;
     const point = {
-      x: position.x + (marker.x - 0.5) * scene.clientWidth / (field?.worldWidth ?? groundWidth),
-      y: position.y + (marker.y - 0.49) * scene.clientHeight / (field?.worldHeight ?? groundHeight),
+      x: position.x + (marker.x - 0.5) * scene.clientWidth / worldWidth,
+      y: position.y + (marker.y - 0.49) * scene.clientHeight / worldHeight,
     };
     return onMinimap(point) && !run.ignored.some(ignored => ignored.kind === kind && distance(point, ignored) < 0.020) ? point : null;
   }
@@ -1034,6 +1425,14 @@
     const row = document.querySelector('#hud .ih-st .gr:not(.gx)');
     const hp = rules.healthPercent(row?.querySelector('.num')?.textContent, row?.querySelector('.g > .f')?.style.transform);
     return hp !== null && hp > 0 && hp <= potionHealthThreshold;
+  }
+
+  const minimapDropNames = { equip: '裝備', potion: '藥水', magnet: '磁鐵', chest: '寶箱' };
+
+  function withMinimapHint(message) {
+    const hidden = [...document.querySelectorAll('#hud .ix-minibar [data-mk]:not(.on)')]
+      .map(button => minimapDropNames[button.dataset.mk]).filter(Boolean);
+    return hidden.length ? `${message} 可在小地圖眼睛選單顯示${hidden.join('、')}。` : message;
   }
 
   function clearPickup() {
@@ -1296,7 +1695,11 @@
     const requireUniquePlayer = recoverPlayer && (initializingPlayer || run.playerRecovery !== null ||
       (run.missingAt && now - run.missingAt >= minimapRecoveryDelayMs));
     const marks = readMinimap(canvas, boss?.phase ?? null, true, requireUniquePlayer);
-    const field = marks?.field;
+    if (!marks) {
+      run.playerRecovery = { sample: null };
+      return waitForMinimapPlayer(now);
+    }
+    const field = marks.field;
     if (field) {
       if (!run.battleMap) {
         run.battleMap = rules.maps.find(map => map.name === field.name);
@@ -1320,17 +1723,19 @@
       // 白點、掉落及分身可能遮住首領點，持續可見的主血條可確認已知固定王位。
       boss.confirmed ||= Boolean(marks?.boss) || now - boss.seenAt >= aquaBossConfirmationMs;
     }
-    const passage = run.templeOpening ? prepareTempleOpening(marks, now) : false;
-    if (passage === null) return;
-    if (noPickup && !passage) return standWithoutPickup();
-    let position = marks?.player;
-    if (requireUniquePlayer) position = confirmMinimapPlayer(position, now);
+    let position = marks.player;
+    if (requireUniquePlayer || run.playerRecovery) position = confirmMinimapPlayer(position, now);
     else if (recoverPlayer && (run.missingAt || field) && position && run.position &&
         distance(position, run.position) > minimapContinuityDistance) {
       // 舊座標只用於連續追蹤；較大的跳點必須從下一幀起重新核對是否唯一。
       run.playerRecovery = { sample: null };
       position = null;
     }
+    if (marks.geometry.native && run.position && !position) run.playerRecovery ??= { sample: null };
+    if (run.playerRecovery && !position) return waitForMinimapPlayer(now);
+    const passage = run.templeOpening ? prepareTempleOpening({ ...marks, player: position }, now) : false;
+    if (passage === null) return;
+    if (noPickup && !passage) return standWithoutPickup();
     if (!position) return waitForMinimapPlayer(now);
     const previous = run.position ?? position;
     const resumedTracking = Boolean(run.missingAt);
@@ -1340,14 +1745,16 @@
     if (passage && noPickup) {
       return walkToTempleTurn(passage.position, position, now, (keys, pulse) => hold(keys, pulse));
     }
-    const projection = boss && rules.aquaProjection(canvas.width, canvas.height, canvas.width / Math.max(1, canvas.clientWidth));
+    const { width, height, pixelRatio, native } = marks.geometry;
+    const projection = boss && rules.aquaProjection(width, height, pixelRatio);
     const aquaPosition = projection && projection.toChart(position);
     const scene = prepareMagnetView();
     const warnings = scene && run.magnetView.readHazards(now);
     if (warnings && run.warningFrame?.read !== warnings) run.warningFrame = { read: warnings, position };
     const captured = run.warningFrame?.position ?? position;
-    const worldWidth = passage ? canvas.width / passage.projection.scale : field?.worldWidth ?? groundWidth;
-    const worldHeight = passage ? canvas.height / passage.projection.scale : field?.worldHeight ?? groundHeight;
+    const scale = passage ? passage.projection.scale : native && rules.minimapWorldScale(width, height, run.battleMap?.name, pixelRatio);
+    const worldWidth = scale ? width / scale : field?.worldWidth ?? groundWidth;
+    const worldHeight = scale ? height / scale : field?.worldHeight ?? groundHeight;
     const shiftX = (position.x - captured.x) * worldWidth;
     const shiftY = (position.y - captured.y) * worldHeight;
     // 以原有場景投影估計玩家腳底，保留約一個角色影子的邊緣緩衝。
@@ -1381,7 +1788,7 @@
       }
       dodgeState.keys = dodge ?? [];
       if (!dodge && unsafe && allowStandingCast) {
-        const ready = observeStandingCasts(marks.image, position, now);
+        const ready = observeStandingCasts(marks.image, position, pixelRatio, now);
         if (holdForStandingCast(ready, position, now)) return true;
       }
       const movementPulse = (field || stationaryPickup) && !passage ? Math.min(pulseMs || stationaryMovePulseMs, stationaryMovePulseMs)
@@ -1441,7 +1848,7 @@
       (!stationary || distance(position, run.target) > 0.018) &&
       now - run.sceneSeenAt <= sceneTrackingGraceMs ? run.target : null;
     const lowHealth = (!run.returnToAnchor || boss) && needsHealing();
-    const potionPoint = lowHealth ? sceneTarget(scene, position, now, 'potion', field) : null;
+    const potionPoint = lowHealth ? sceneTarget(scene, position, now, 'potion', worldWidth, worldHeight) : null;
     const seenPotion = potionPoint && canHeal(potionPoint) &&
       (!stationary || run.targetKind !== 'potion' || distance(potionPoint, run.target) <= 0.030) ? potionPoint : null;
     const potion = seenPotion ?? (lowHealth ? follow('potion', canHeal) : null);
@@ -1452,7 +1859,7 @@
       }
       boss.standingSince = 0;
     }
-    const magnetPoint = !potion && !run.returnToAnchor ? sceneTarget(scene, position, now, 'magnet', field) : null;
+    const magnetPoint = !potion && !run.returnToAnchor ? sceneTarget(scene, position, now, 'magnet', worldWidth, worldHeight) : null;
     const seenMagnet = magnetPoint && canPickUp(magnetPoint) &&
       (!stationary || !run.target || (run.targetKind === 'magnet' && distance(magnetPoint, run.target) <= 0.030)) ? magnetPoint : null;
     const priority = potion ?? seenMagnet ?? follow('magnet');
@@ -1477,7 +1884,7 @@
       if (awaitingDrop) run.walkReadyAt = 0;
       if ((!boss && now < run.standUntil) || awaitingDrop) {
         hold([]);
-        return report(field ? `${centralStatus}等待掉落。` : '原地站樁，等待下一件掉落。');
+        return report(withMinimapHint(field ? `${centralStatus}等待掉落。` : '原地站樁，等待下一件掉落。'));
       }
     }
     if (!run.startedWalking && !outsidePatrol) {
@@ -1487,11 +1894,11 @@
       if (!priority && (!hasDrop || (run.magnetView && now < run.walkReadyAt))) {
         hold([]);
         run.progressAt = 0;
-        if (field) report(`${centralStatus}${hasDrop ? '確認附近掉落。' : '等待掉落。'}`);
+        if (field) report(withMinimapHint(`${centralStatus}${hasDrop ? '確認附近掉落。' : '等待掉落。'}`));
         else if (stationary) report('原地站樁，確認附近掉落。');
-        else if (templePatrol) report(hasDrop ? '在定位點確認附近掉落。' : '在定位點等待附近掉落。');
-        else if (run.resumed) report(hasDrop ? '在接續位置確認附近掉落。' : '在接續位置等待附近掉落。');
-        else report(hasDrop ? '開場在中央確認第一批掉落。' : '開場在中央等待掉落。');
+        else if (templePatrol) report(withMinimapHint(hasDrop ? '在定位點確認附近掉落。' : '在定位點等待附近掉落。'));
+        else if (run.resumed) report(withMinimapHint(hasDrop ? '在接續位置確認附近掉落。' : '在接續位置等待附近掉落。'));
+        else report(withMinimapHint(hasDrop ? '開場在中央確認第一批掉落。' : '開場在中央等待掉落。'));
         return;
       }
       run.startedWalking = true;
@@ -1584,216 +1991,6 @@
     report(walking);
   }
 
-  function walkZakum(canvas, now) {
-    const raid = run.raid;
-    const hud = canvas.closest('.ih');
-    if (hud !== raid.hud || visible(hud.querySelector('.ix-team'))) {
-      return halt('無法確認仍是本場單人炎魔，已停止移動。');
-    }
-    const marks = readMinimap(canvas, null, true, true);
-    const position = marks?.player;
-    const dpr = canvas.width / Math.max(1, canvas.clientWidth);
-    const chart = position && zakum.projection(canvas.width, canvas.height, dpr);
-    if (!chart) return waitForMinimapPlayer(now);
-    run.missingAt = 0;
-    const world = chart.toWorld(position.x * canvas.width, position.y * canvas.height);
-    const next = zakum.route(raid, marks.image, chart, world, dpr, hud, now);
-    if (!next.target) {
-      hold([]);
-      return report(next.message);
-    }
-    const keys = rules.movement(world, next.target, next.tolerance);
-    const scene = prepareMagnetView();
-    const warning = scene && run.magnetView.readHazards(now);
-    const dodge = warning && rules.avoidWarning((x, y) => warning(0.5 + x / scene.clientWidth, 0.49 + y / scene.clientHeight),
-      (x, y) => Math.abs(world.x + x) <= 650 && world.y + y >= -950 && world.y + y <= 2850, keys, [], '', 75);
-    hold(dodge ?? keys, 150);
-    report(dodge?.length ? '避開地面的紅色預警。' : next.message);
-  }
-
-  function raidAction(button, key, now, message) {
-    if (!enabled(button) || !commission.exposed(button)) return;
-    const raid = run.raid;
-    if (raid.action?.key === key) return;
-    raid.action = { key, at: now };
-    run.nextAt = now + 380;
-    report(message);
-    button.click();
-  }
-
-  function moveToZakumPortal(screen, now) {
-    const raid = run.raid;
-    if (screen.type !== 'camp' || gameJob() !== run.config.job) {
-      hold([]);
-      raid.campWaitAt ??= now;
-      if (now - raid.campWaitAt > 10000) halt('請關閉目前視窗，再到獵人營地開啟副本入口。');
-      return;
-    }
-    raid.campWaitAt = null;
-    if (raid.action?.key === 'portal') return;
-    const canvas = document.getElementById('cv');
-    if (!visible(canvas)) return halt('找不到營地畫布，請在遊戲開啟副本入口後再開始。');
-    if (now < (raid.scanAt ?? 0)) return;
-    raid.scanAt = now + 240;
-    raid.portalVision ??= {};
-    let portal = null;
-    try { portal = zakum.locatePortal(canvas, raid.portalVision); } catch { /* 讀不到畫布時繼續尋門或提示手動接續。 */ }
-    if (portal) {
-      const rect = canvas.getBoundingClientRect();
-      const clientX = rect.left + portal.x;
-      const clientY = rect.top + portal.y - 8;
-      hold([]);
-      if (document.elementsFromPoint(clientX, clientY).find(element => element !== host) !== canvas) {
-        return halt('副本門被畫面遮住，請先在營地開啟副本入口。');
-      }
-      raid.action = { key: 'portal', at: now };
-      report('開啟畫面上的副本入口。');
-      canvas.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', button: 0, clientX, clientY }));
-      return;
-    }
-    raid.searchAt ??= now;
-    const elapsed = now - raid.searchAt;
-    if (elapsed > 21000) return halt('未能辨識營地的副本門。請點遊戲中的「副本入口」後再開始。');
-    hold([elapsed < 8000 ? 'ArrowRight' : 'ArrowLeft']);
-    report('在營地尋找「副本入口」。');
-  }
-
-  function handleZakumBoundary(screen, now) {
-    const raid = run.raid;
-    if (run.phase === 'zakum-return') {
-      hold([]);
-      if (screen.type === 'camp' && gameJob() === run.config.job) {
-        raid.campAt ??= now;
-        if (now - raid.campAt < 260) return;
-        clearCheckpoint();
-        run.done += 1;
-        const message = `已領取通關寶箱，完成 ${run.done} 場單人炎魔並返回獵人營地。`;
-        if (stopAtCamp(message)) return;
-        run.raid = {};
-        run.phase = 'camp';
-        return report(message);
-      }
-      raid.campAt = null;
-      if (now - raid.action.at > 12000) return halt('未確認返回獵人營地，這場未計入完成場次。');
-      return;
-    }
-    const room = zakum.readRoom(visible, enabled);
-    if (room?.error) return halt(room.error);
-    if (run.phase === 'zakum-launch') {
-      hold([]);
-      const map = battleIntroMap();
-      const canvas = battleMinimap();
-      const hud = canvas?.closest('.ih');
-      if ((map && map !== zakum.map) || (hud && visible(hud.querySelector('.ix-team'))) ||
-          (hud && raid.openingHud && raid.openingHud !== hud)) {
-        return halt('進場後辨識到其他地圖或多人隊伍，已停止。');
-      }
-      if (hud && (map === zakum.map || /^第 1 關/u.test(clean(hud.querySelector('.ih-next')?.innerText ?? '')))) {
-        run.battleMap = zakum.map;
-        raid.hud = hud;
-        run.phase = 'battle';
-        saveCheckpoint(false);
-        report('已確認殘暴炎魔單人戰鬥。');
-        return;
-      }
-      if (!room && hud && screen.type === 'cards' && screen.opening && screen.chooser?.closest('#modal > .modal-layer.ic-dim') &&
-          [...document.querySelectorAll(dialogLayers)].filter(visible).every(layer =>
-            layer.contains(screen.chooser) || screen.chooser.contains(layer))) {
-        raid.openingHud = hud;
-        raid.openingAt = now;
-        return true;
-      }
-      const timeout = room ? 16000 : 55000;
-      if (now - (raid.openingAt ?? raid.action.at) > timeout) return halt('無法在時間內確認進入殘暴炎魔。');
-      return;
-    }
-    if (raid.action && now - raid.action.at > 15000) return halt('副本入口沒有回應，請核對畫面的入場限制。');
-    if (room?.phase === 'idle') {
-      if (room.input && !raid.code) {
-        raid.code = Array.from(crypto.getRandomValues(new Uint8Array(8)), byte => (byte % 36).toString(36)).join('');
-      }
-      if (room.input) {
-        room.input.value = raid.code;
-        return raidAction(room.button, 'private', now, '開啟未公開的臨時密碼房。');
-      }
-      return raidAction(room.button, 'password', now, '選擇密碼房。');
-    }
-    if (room?.phase === 'search') {
-      if (raid.action?.key === 'private') raid.action = { key: 'joined', at: now };
-      if (!raid.code) return halt('請由助手從副本入口建立本場單人密碼房。');
-      const desired = run.config.difficulty;
-      if (room.choosing) {
-        const choices = room.stages.filter(button => clean(button.querySelector('.tx')?.childNodes[0]?.textContent ?? '') === zakum.map.name);
-        if (choices.length !== 1) return halt('關卡清單沒有唯一的「殘暴炎魔」。');
-        const [option] = choices;
-        if (!option.classList.contains('on')) return raidAction(option, 'stage', now, '選擇殘暴炎魔。');
-        if (desired) {
-          const difficulty = room.difficulties.find(button => clean(button.innerText) === desired);
-          if (!difficulty) return halt(`遊戲未提供「${desired}」的炎魔難度。`);
-          if (!difficulty.classList.contains('on')) return raidAction(difficulty, 'difficulty', now, `選擇難度「${desired}」。`);
-        }
-        return raidAction(room.button, 'confirmed', now, '確認炎魔關卡與難度。');
-      }
-      if (room.stage !== zakum.map.name || desired && room.difficulty !== desired) {
-        return raidAction(room.button, 'select', now, '開啟換關卡與難度設定。');
-      }
-      if (room.start && room.job !== run.config.job) return halt(`請先核對並切換至「${run.config.job}」。`);
-      if (!room.start) return hold([]);
-      raidAction(room.start, 'start', now, '從未公開的密碼房單人出發。');
-      if (raid.action?.key === 'start') {
-        run.phase = 'zakum-launch';
-        newPatrol();
-      }
-      return;
-    }
-    if (room || screen.type === 'wrong-job') return hold([]);
-    return moveToZakumPortal(screen, now);
-  }
-
-  function handleZakumReward(screen, now) {
-    hold([]);
-    const raid = run.raid;
-    if (!raid.hud) return halt('無法把這個通關寶箱核對至本場單人炎魔。');
-    if (screen.type === 'zakum-reward' && (battleMinimap()?.closest('.ih') !== raid.hud ||
-        visible(raid.hud.querySelector('.ix-team')))) return halt('通關寶箱的副本身分已改變，請手動確認。');
-    if (screen.type !== 'zakum-reward') {
-      if (screen.type !== 'zakum-result') return halt('並非本場殘暴炎魔的正式結算。');
-      if (!screen.won) return halt('本場炎魔未通關。請在遊戲結算確認結果。');
-      if (!raid.takeSent || raid.panel?.isConnected) return halt('無法確認已收下本場通關寶箱，請在遊戲核對結果。');
-      if (!screen.button) return halt('炎魔結算缺少可辨識的返回營地按鈕。');
-      raidAction(screen.button, 'return', now, '通關寶箱已收下，返回獵人營地。');
-      if (raid.action?.key === 'return') run.phase = 'zakum-return';
-      return;
-    }
-    const { panel, status, choices, info, take, retry, seat } = screen.reward;
-    if (raid.panel && raid.panel !== panel) return halt('通關寶箱視窗已變更，請確認本場獎勵。');
-    raid.panel = panel;
-    raid.rewardAt ??= now;
-    if (raid.seat && seat && raid.seat !== seat) return halt('已選的箱位變更，請手動核對。');
-    raid.seat ??= seat;
-    if (status === 'failed') return halt(info || '本場無法確認領取通關寶箱，請核對遊戲訊息。');
-    if (status === 'unknown' || now - raid.rewardAt > 24000) return halt('開箱狀態未能確認，請在遊戲查看通關寶箱。');
-    if (status === 'retryable') {
-      if (raid.retried) return halt(info);
-      raidAction(retry, 'retry', now, '連線暫時中斷，以同一箱位再試一次。');
-      if (raid.action?.key === 'retry') {
-        raid.retried = true;
-        raid.rewardAt = now;
-      }
-      return;
-    }
-    if (status === 'choose' && !raid.takeSent) {
-      const first = choices.find(commission.exposed);
-      if (first) return raidAction(first, 'pick', now, '選擇第一個可選的通關寶箱。');
-    }
-    if (status === 'ready') {
-      raidAction(take, 'take', now, '確認開出的獎勵，按下收下。');
-      raid.takeSent = raid.action?.key === 'take';
-      return;
-    }
-    report('等待通關寶箱翻開。');
-  }
-
   function standWithoutPickup() {
     hold([]);
     report('站樁不拾取，原地等待。');
@@ -1801,7 +1998,7 @@
 
   function newPatrol() {
     run.magnetView?.close();
-    Object.assign(run, { anchor: null, anchorMap: null, position: undefined, minimap: null, copy: null, context: null, minimapWork: null,
+    Object.assign(run, { anchor: null, anchorMap: null, position: undefined, minimap: null, copy: null, context: null, minimapWork: null, minimapGeometry: null,
       missingAt: 0, playerRecovery: null, cardExitAt: undefined, target: null,
       targetKind: null, scene: null, magnetView: null, sceneSeenAt: -Infinity, aquaBoss: null, warningFrame: null,
       standingCasts: {},
@@ -2013,7 +2210,10 @@
   }
 
   function tick() {
+    if (!document.hidden && unsupportedBattleVisible()) return blockUnsupportedBattle();
     const time = performance.now();
+    if (campPreset) return advanceCampPreset(time);
+    if (minimapPreset?.expires && time >= minimapPreset.expires) finishMinimapPreset(['等待小地圖控制項逾時']);
     if (!run) return observeIdle(time);
     if (run.phase === 'camp' && run.deadline && Date.now() >= run.deadline) {
       return halt(`掛網時間已到，已完成 ${run.done} 場。`);
@@ -2036,6 +2236,7 @@
       }
     }
     const screen = readScreen(run.config);
+    if (minimapPreset?.inBattle && screen.type === 'result') finishMinimapPreset(['副本已結束']);
     if (screen.type !== 'battle') {
       if (run.playerRecovery) run.playerRecovery.sample = null;
       if ((['battle', 'launch'].includes(run.phase) && screen.type === 'cards') || run.cardExitAt !== undefined) run.cardExitAt = null;
@@ -2058,12 +2259,6 @@
     }
     if (run.phase === 'merchant' && screen.type !== 'camp') run.campSeenAt = 0;
     if (screen.type === 'wrong-job') return halt(`請先在遊戲切換至「${run.config.job}」。`);
-    if (run.config.zakum) {
-      if (run.phase !== 'battle' && !handleZakumBoundary(screen, now)) return;
-      if (run.phase === 'battle' && ['zakum-reward', 'zakum-result', 'result'].includes(screen.type)) return handleZakumReward(screen, now);
-    } else if (['zakum-reward', 'zakum-result'].includes(screen.type) || run.battleMap === zakum.map) {
-      return halt('偵測到炎魔畫面，請從營地選擇單人炎魔模式開始。');
-    }
     const stableCards = observeCardView(screen, now);
     if (run.manualChoice) {
       if (screen.type === 'unknown' || (screen.type === 'cards' && sameCardView(run.manualChoice, screen) &&
@@ -2118,31 +2313,10 @@
 
     if (inCamp) {
       if (screen.type === 'camp') {
-        run.phase = 'camp';
+        run.confirmedDifficulty = run.mapReadyAt = null;
         return click(screen.button, screen, now, '開啟出發畫面。');
       }
-      if (screen.type === 'map') {
-        run.phase = 'camp';
-        if (screen.difficultyOpen) {
-          if (!screen.difficultyOption || !screen.confirmDifficulty) {
-            return halt(`無法在遊戲難度選單核對「${screen.targetDifficulty}」。`);
-          }
-          return screen.difficultyPreviewed
-            ? click(screen.confirmDifficulty, screen, now, `確認難度「${screen.targetDifficulty}」。`)
-            : click(screen.difficultyOption, screen, now, `選擇難度「${screen.targetDifficulty}」。`);
-        }
-        if (!screen.map) return halt(`關卡「${run.config.map.name}」目前無法選擇。`);
-        if (!screen.rightDifficulty) {
-          return click(screen.difficulty, screen, now, '開啟遊戲難度設定。');
-        }
-        if (!screen.scenarioSelected) return click(screen.map, screen, now, `選擇關卡「${run.config.map.name}」。`);
-        run.phase = 'launch';
-        run.resumed = false;
-        run.battleMap = run.config.map;
-        newPatrol();
-        saveCheckpoint(false);
-        return click(screen.depart, screen, now, `${run.config.map.name}／${run.config.difficulty || '目前難度'}出發。`);
-      }
+      if (screen.type === 'map') return handleMapSelection(screen, now);
     } else {
       if (screen.type === 'cards') return handleCards(screen, now, stableCards);
       if (run.phase === 'battle' && ['battle', 'stored-upgrades'].includes(screen.type) && switchSkillsToMoving(now)) {
@@ -2158,7 +2332,8 @@
           }
           run.cardExitAt = undefined;
         }
-        return run.config.zakum ? walkZakum(screen.minimap, now) : walk(screen.minimap, now);
+        if (applyMinimapPreset(screen.minimap)) return;
+        return walk(screen.minimap, now);
       }
       if (screen.type === 'stored-upgrades' && run.phase === 'battle') {
         run.progressAt = 0;
@@ -2248,7 +2423,7 @@
     for (const key of ['difficulty', 'reboot', 'saleCeiling', 'stationary', 'noPickup', 'continueWhenUnfocused']) {
       if (current[key] !== before.config[key]) config[key] = current[key];
     }
-    if (!progress.config.zakum && !current.zakum && current.map.name !== before.config.map?.name) config.map = current.map;
+    if (current.map.name !== before.config.map?.name) config.map = current.map;
     if (current.job !== before.config.job) {
       config.job = current.job;
       config.plan = current.plan;
@@ -2309,7 +2484,6 @@
         openingTargets: rules.openingSkills(config.plan),
         limit: manual?.limit ?? progress?.limit ?? requestedLimit(),
         nextAt: 0, pending: null, cardView: null, manualChoice: null, unknownAt: 0 };
-      if (config.zakum) run.raid = {};
       if (resumed) {
         run.battleMap = progress ? progress.battleMap : battleIntroMap() ?? observedBattleMap ??
           (automatic || centralMaps.has(config.map.name) ? null : config.map);
@@ -2319,6 +2493,7 @@
       }
     }
     restoreTiming(run);
+    if (resumed) bindMinimapPreset();
     updateControls();
     if (resumed) {
       loadedCheckpoint = false;
@@ -2331,6 +2506,7 @@
 
   function pauseRun(message = '已暫停刷圖，請回到可操作的副本畫面。') {
     if (!run) return;
+    cancelPresets('刷圖已暫停', false);
     if (!['battle', 'launch'].includes(run.phase)) return halt('遊戲頁面暫停，刷圖流程已停止。');
     hold([]);
     for (const cast of Object.values(run.standingCasts ?? {})) cast.until = 0;
@@ -2342,22 +2518,32 @@
     report(message);
   }
 
+  presetButton.addEventListener('click', event => {
+    if (!event.isTrusted || campPreset || run || suspended || document.hidden || !checkpointReady) return;
+    if (!presetCampHud() || battleMinimap() || unsupportedBattleVisible()) {
+      return reportPreset('請在單人營地待機時套用掛網設定。');
+    }
+    const dialog = exactControl(document, gameSettingsDialog);
+    if (presetDialogBlocked(dialog)) return reportPreset('請先關閉其他遊戲對話，再套用掛網設定。');
+    candidate = null;
+    campPreset = { phase: dialog ? 'apply' : 'entry', dialog, opened: !dialog, index: 0,
+      expires: performance.now() + 7000 };
+    reportPreset('正在核對遊戲設定。按 F8 可取消。');
+    updateControls();
+  });
   start.addEventListener('click', () => {
-    if (run || !checkpointReady) return;
+    if (run || campPreset || !checkpointReady) return;
+    if (unsupportedBattleVisible()) return blockUnsupportedBattle();
     if (gamePaused()) return report('請關閉遊戲選單，再接續本場。');
     const current = settings.getConfig();
     const minimap = battleMinimap();
     const config = (minimap && checkpoint?.progress?.config) || current;
     const screen = readScreen(config);
     if (screen.type === 'wrong-job') return report(`請先在遊戲切換至「${config.job}」。`);
-    const resumed = Boolean(minimap) && (isBattleScreen(screen) ||
-      config.zakum && screen.type === 'zakum-reward' && screen.reward.status !== 'failed');
-    if (minimap && (config.zakum || battleIntroMap() === zakum.map || observedBattleMap === zakum.map) &&
-        (!suspended?.raid?.hud || suspended.raid.hud !== minimap.closest('.ih'))) {
-      return report('請從獵人營地開始單人炎魔，以確認這一場為單人挑戰。');
-    }
-    const openRaidRoom = config.zakum && zakum.readRoom(visible, enabled)?.phase === 'idle';
-    if (!resumed && !openRaidRoom && !['camp', 'map'].includes(screen.type)) {
+    const atCamp = ['camp', 'map'].includes(screen.type);
+    if (checkpoint?.requiresCamp && !atCamp) return report(manualBattleStatus);
+    const resumed = Boolean(minimap) && isBattleScreen(screen);
+    if (!resumed && !atCamp) {
       return report(minimap && screen.type !== 'result' ? '請關閉副本中的選單，再接續本場。' : '請在營地開始或在副本中接續。');
     }
     if (!allowsFocus(config)) return;
@@ -2379,13 +2565,34 @@
   }, { signal: lifecycle.signal });
   document.addEventListener('visibilitychange', () => {
     candidate = null;
-    if (document.hidden) pauseRun();
+    if (document.hidden) {
+      cancelPresets('遊戲頁面已隱藏', false);
+      pauseRun();
+    }
+    if (!run) updateControls();
   }, { signal: lifecycle.signal });
-  window.addEventListener('pagehide', () => pauseRun(), { signal: lifecycle.signal });
+  window.addEventListener('pagehide', () => {
+    cancelPresets('遊戲頁面已離開', false);
+    pauseRun();
+  }, { signal: lifecycle.signal });
   document.addEventListener('click', event => {
     if (!event.isTrusted) return;
+    if (campPreset && !event.composedPath().includes(host)) {
+      cancelPresets('已偵測到手動操作');
+      updateControls();
+    }
+    if (minimapPreset?.inBattle && event.target.closest?.('#hud .ix-minibar')) {
+      cancelPresets('已偵測到手動操作小地圖');
+    }
+    if (run?.phase === 'battle' && event.target.closest?.('#hud .ix-minibar button[data-mz]')) {
+      hold([]);
+      run.playerRecovery = { sample: null };
+    }
     if (run?.saleArm && event.target.closest?.(bulkSaleScreen)) {
       halt('已偵測到手動操作一鍵賣，助手已停止販售。');
+    }
+    if (run?.phase === 'commission' && event.target.closest?.(commission.boardSelector)) {
+      return halt('已偵測到手動操作委託，助手已停止販售。');
     }
     const active = run ?? suspended;
     const slot = event.target.closest?.('#hud .ih-skills .ih-slot.tog');
@@ -2398,27 +2605,43 @@
     const button = event.target.closest?.('button,[role=button]');
     if (label(button) !== '出發') return;
     const screen = readScreen(settings.getConfig(gameJob()));
-    if (screen.type === 'map' && button === screen.depart) {
-      const app = document.getElementById('app');
-      const selected = rules.maps.filter(map => rules.isSelectedMap(app?.innerText ?? '', map));
+    if (screen.type === 'map' && !screen.difficultyOpen && screen.departures.includes(button)) {
+      const chosen = screen.expedition?.querySelector('button.u2-map.on:not(.off)');
+      const selected = rules.maps.filter(map => screen.expedition
+        ? chosen && rules.isMapButton(chosen.innerText, map)
+        : rules.isSelectedMap(document.getElementById('app')?.innerText ?? '', map));
       clearCheckpoint();
       if (selected.length === 1) observedBattleMap = selected[0];
     }
   }, { capture: true, signal: lifecycle.signal });
   window.addEventListener('keydown', event => {
-    if (!event.isTrusted || !(run || (!checkpoint?.blocked && (suspended || checkpoint || battleMinimap())))) return;
-    if (event.code === 'F8') {
+    if (!event.isTrusted) return;
+    const canStopRun = run || (!checkpoint?.blocked && (suspended || checkpoint || battleMinimap()));
+    if (event.code === 'F8' && (canStopRun || campPreset || minimapPreset)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       halt('已按 F8 停止。');
-    } else if (/^(Arrow(?:Left|Right|Up|Down)|Key[WASD])$/u.test(event.code) &&
+    } else if (canStopRun && /^(Arrow(?:Left|Right|Up|Down)|Key[WASD])$/u.test(event.code) &&
         !event.composedPath().includes(host) &&
         !event.target.closest?.('input,select,textarea,[contenteditable=true]')) {
       halt('已偵測到手動走位，刷圖停止。');
     }
   }, { capture: true, signal: lifecycle.signal });
 
-  updateStartControl();
+  if (settings.retiredMode) blockUnsupportedBattle();
+  if (checkpointReady) {
+    loadCheckpoint();
+    restorePreset();
+  } else runtime.sendMessage({ type: 'battle-tab-id' }).then(result => {
+    if (lifecycle.signal.aborted) return;
+    if (Number.isInteger(result?.tabId)) checkpointTab = result.tabId;
+    loadCheckpoint();
+    if (checkpoint?.blocked) saveCheckpoint(true, suspended);
+  }).catch(() => {}).finally(() => {
+    checkpointReady = true;
+    if (!lifecycle.signal.aborted) restorePreset();
+  });
+  updateControls();
   function stopForBattleOverlay() {
     if (held.size && run?.phase === 'battle' && battleOverlayPresent()) hold([]);
   }
@@ -2443,6 +2666,7 @@
   }, { once: true });
   const timer = setInterval(() => {
     if (!host.isConnected) {
+      cancelPresets('助手面板已關閉');
       lifecycle.abort();
       clearInterval(timer);
       hold([]);
@@ -2451,7 +2675,8 @@
     try {
       tick();
     } catch (error) {
-      if (run || (battleMinimap() && !checkpoint?.blocked)) {
+      if (campPreset) failCampPreset('讀取遊戲設定失敗，請確認目前畫面。');
+      else if (run || (battleMinimap() && !checkpoint?.blocked)) {
         halt(error.name === 'SecurityError' ? '此小地圖無法讀取像素，已停止。' : '遊戲畫面讀取失敗，已停止。');
       }
     }
@@ -2464,6 +2689,7 @@
     }
   }, { signal: lifecycle.signal });
   host.addEventListener('tuohuang-farm-unload', () => {
+    cancelPresets('助手已卸載');
     hold([]);
     (run ?? suspended)?.magnetView?.close();
     lifecycle.abort();

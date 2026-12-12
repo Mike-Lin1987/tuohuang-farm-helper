@@ -82,10 +82,42 @@ async function verifyNewJobs(browser, fixture) {
   }
 }
 
+async function verifyModernCards(browser, fixture) {
+  const cases = [
+    ['opening', '選擇 迴旋斬', ['第四張牌可選', '選擇 迴旋斬']],
+    ['stored', '已完成累積選卡', ['打開累積選卡', '選擇 迴旋斬', '選擇 最高品質強化']],
+    ['order', '已完成累積選卡', ['打開累積選卡', '選擇 迴旋斬', '選擇 祝福加持']],
+  ];
+  for (const [scenario, finish, expected] of cases) {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 950 } });
+    try {
+      await page.addInitScript(() => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
+        autoResume: false, plans: { 暗影神偷: { opening: '迴旋斬', skills: ['迴旋斬'] } },
+      })));
+      await page.goto(`${fixture}?modern-cards=${scenario}`);
+      const panel = page.locator('#tuohuang-farm-controls');
+      await panel.getByRole('button', { name: '接續本場', exact: true }).click();
+      const events = page.locator('#events');
+      try {
+        await events.filter({ hasText: finish }).waitFor({ timeout: 5200 });
+      } catch (cause) {
+        throw new Error(`${scenario} 未完成：${await panel.locator('[role=status]').textContent()}\n${await events.textContent()}`, { cause });
+      }
+      const log = await events.textContent();
+      assert.deepEqual(log.match(/^(?:選擇 .+|第四張牌可選|打開累積選卡)$/gmu), expected);
+      assert.doesNotMatch(log, /^重抽$|^移除 /mu);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined,
     headless: process.env.TUOHUANG_HEADFUL !== '1' });
   try {
+    const fixture = pathToFileURL(join(__dirname, 'browser-fixture.html')).href;
+    await verifyModernCards(browser, fixture);
     const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
     await context.addInitScript(() => {
       localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
@@ -95,7 +127,6 @@ async function verify() {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    const fixture = pathToFileURL(join(__dirname, 'browser-fixture.html')).href;
     await page.goto(`${fixture}?level-cards=1&job=英雄`);
     const panel = page.locator('#tuohuang-farm-controls');
     await panel.getByRole('button', { name: '接續本場', exact: true }).click();

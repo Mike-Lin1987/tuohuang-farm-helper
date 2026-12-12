@@ -9,137 +9,68 @@ const fixture = pathToFileURL(join(__dirname, 'zakum-fixture.html')).href;
 const panel = page => page.locator('#tuohuang-farm-controls');
 const status = page => panel(page).locator('[role=status]');
 const events = page => page.locator('#events').textContent();
+const storageKey = 'tuohuang-farm-settings';
+const checkpointKey = 'tuohuang-battle-v1';
 
-async function wait(page, locator, text, timeout = 45000) {
+async function verifyManualBoundary(browser, scenario, { mode = 'normal', progress } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  const prefs = { mode, job: '暗影神偷', map: '水世界', difficulty: '困難', saleCeiling: 'blue',
+    plans: { 暗影神偷: { opening: '輪斬流派' } }, autoResume: !progress };
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
   try {
-    await locator.filter({ hasText: text }).waitFor({ timeout });
-  } catch (error) {
-    throw new Error(`未觀察到 ${text}\n${await status(page).textContent()}\n${await events(page)}`, { cause: error });
-  }
-}
-
-async function runTrial(browser, scenario, check, { mode = 'zakum', start = true, rounds = 1 } = {}) {
-  const context = await browser.newContext(scenario === 'high-dpi-entry' ?
-    { viewport: { width: 1400, height: 850 }, deviceScaleFactor: 1.25 } : { viewport: { width: 1100, height: 800 } });
-  try {
-    await context.addInitScript(farmMode => {
-      const key = 'tuohuang-farm-settings';
-      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ mode: farmMode, difficulty: '煉獄' }));
-    }, mode);
-    const page = await context.newPage();
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(`${fixture}?case=${scenario}`);
-    await panel(page).getByLabel('場次').fill(String(rounds));
-    if (start) await panel(page).locator('#start').click();
-    await check(page);
-    assert.doesNotMatch(await events(page), /不允許的房間操作|誤點營地|營地按鈕|販售|遮擋期間仍走位/u);
-    const ledger = await page.evaluate(() => globalThis.zakumFixtureLedger());
-    assert.deepEqual(ledger.operations, { openCommission: 0, deliver: 0, openMerchant: 0, listSale: 0, confirmSale: 0 });
+    await page.addInitScript(({ key, settings }) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(settings));
+    }, { key: storageKey, settings: prefs });
+    await page.goto(fixture + '?case=' + scenario);
+    if (progress) {
+      await page.evaluate(({ key, prefKey, stored }) => {
+        localStorage.setItem(prefKey, JSON.stringify({ ...JSON.parse(localStorage.getItem(prefKey)), autoResume: true }));
+        sessionStorage.setItem(key, JSON.stringify({
+          tab: 'fixture', path: location.pathname, blocked: false, progress: stored,
+        }));
+      }, { key: checkpointKey, prefKey: storageKey, stored: progress });
+      await page.reload();
+    }
+    try {
+      await status(page).filter({ hasText: '回到獵人營地重新開始' }).waitFor({ timeout: 2200 });
+    } catch (cause) {
+      throw new Error(`${scenario} 未阻擋接手：${await status(page).textContent()}\n${await events(page)}`, { cause });
+    }
+    await panel(page).locator('#start').click();
+    assert.match(await status(page).textContent(), /回到獵人營地重新開始/u);
+    assert.equal(await events(page), '');
+    assert.deepEqual(await panel(page).locator('#farm-mode option').evaluateAll(options => options.map(option => option.value)), ['normal', 'reboot']);
+    assert.ok(!(await panel(page).locator('#farm-map').textContent()).includes('炎魔'));
+    assert.equal(await panel(page).locator('#farm-map').inputValue(), prefs.map);
+    assert.equal(await panel(page).locator('#farm-opening').inputValue(), prefs.plans.暗影神偷.opening);
+    if (mode === 'zakum') {
+      await page.reload();
+      await status(page).filter({ hasText: '回到獵人營地重新開始' }).waitFor({ timeout: 2200 });
+      assert.equal(await events(page), '');
+      await page.evaluate(() => globalThis.returnToFixtureCamp());
+      await panel(page).locator('#start').click();
+      await page.locator('#events').filter({ hasText: '出發拓荒' }).waitFor({ timeout: 2200 });
+      assert.equal(await events(page), '出發拓荒\n');
+    }
     assert.deepEqual(errors, []);
-    console.log(`炎魔回放 ${scenario} 通過`);
+    console.log(`停止自動接手 ${scenario}／${mode}`);
   } finally {
-    await context.close();
+    await page.close();
   }
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined });
+  const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined, args: ['--disable-background-networking'] });
   try {
-    const cases = [
-      ['success', async page => {
-        await wait(page, status(page), '已領取通關寶箱，完成 1 場單人炎魔並返回獵人營地。');
-        const log = await events(page);
-        for (const line of ['副本入口', '私房就緒', '選殘暴炎魔', '選難度 煉獄', '單人出發', '起手選卡 迴旋斬', '穿門 1', '穿門 2', '穿門 3',
-          '白點暫時消失', '經過第三門時有對話', '第 4 關目標 1', '選箱 2', '收下', '回營 1']) assert.ok(log.includes(`${line}\n`), line);
-        assert.equal((log.match(/^選箱 .+$/gmu) ?? []).length, 1);
-      }],
-      ['two-rounds', async page => {
-        await wait(page, status(page), '已領取通關寶箱，完成 2 場單人炎魔並返回獵人營地。', 75000);
-        await page.waitForFunction(() => globalThis.zakumFixtureLedger().campInventory.length === 4);
-        const log = await events(page);
-        for (const line of ['私房就緒', '單人出發', '起手選卡 迴旋斬', '穿門 1', '穿門 2', '穿門 3', '選箱 2', '收下']) {
-          assert.equal(log.split('\n').filter(event => event === line).length, 2, line);
-        }
-        assert.equal((log.match(/^回營 [12]$/gmu) ?? []).length, 2);
-        const ledger = await page.evaluate(() => globalThis.zakumFixtureLedger());
-        for (const round of [1, 2]) {
-          const ids = ['存量藍裝', ...Array.from({ length: round }, (_, i) => `寶箱綠裝-${i + 1}`)];
-          assert.deepEqual(ledger.campInventory.filter(entry => entry.round === round), [
-            { round, time: '回營', ids }, { round, time: '回營後', ids },
-          ]);
-          assert.ok(log.includes(`自己開到 寶箱綠裝-${round}\n收下\n單人結算 ${round}\n回營 ${round}\n完成計數 ${round}\n`));
-        }
-        assert.deepEqual(ledger.inventory, ['存量藍裝', '寶箱綠裝-1', '寶箱綠裝-2']);
-        assert.deepEqual(ledger.saleEligible, ledger.inventory);
-      }, { rounds: 2 }],
-      ['high-dpi-entry', async page => {
-        await wait(page, page.locator('#events'), '單人出發');
-        assert.match(await events(page), /^副本入口\n密碼房\n私房就緒\n選殘暴炎魔\n選難度 煉獄\n單人出發/u);
-        await page.keyboard.press('F8');
-      }],
-      ['party', async page => {
-        await wait(page, status(page), '副本有其他成員');
-        assert.doesNotMatch(await events(page), /單人出發|選箱|回營/u);
-      }],
-      ['daily', async page => {
-        await wait(page, status(page), '今天的 10 場已經打完了');
-        assert.doesNotMatch(await events(page), /選箱|回營/u);
-      }],
-      ['network', async page => {
-        await wait(page, page.locator('#events'), '重試');
-        await wait(page, status(page), '網路連不上，寶箱還沒開成。');
-        const log = await events(page);
-        assert.equal((log.match(/^重試$/gmu) ?? []).length, 1);
-        assert.equal((log.match(/^選箱 .+$/gmu) ?? []).length, 1);
-        assert.doesNotMatch(log, /自己開到|收下|單人結算|回營|完成計數/u);
-        assert.deepEqual((await page.evaluate(() => globalThis.zakumFixtureLedger())).campInventory, []);
-        assert.deepEqual((await page.evaluate(() => globalThis.zakumFixtureLedger())).inventory, ['存量藍裝']);
-      }],
-      ['network-recovery', async page => {
-        await wait(page, status(page), '已領取通關寶箱，完成 1 場單人炎魔並返回獵人營地。');
-        const log = await events(page);
-        assert.equal((log.match(/^重試$/gmu) ?? []).length, 1);
-        assert.equal((log.match(/^選箱 .+$/gmu) ?? []).length, 1);
-        assert.match(log, /選箱 2\n重試\n自己開到 寶箱綠裝-1\n收下\n單人結算 1\n回營 1/u);
-      }],
-      ['defeat', async page => {
-        await wait(page, status(page), '本場炎魔未通關');
-        assert.doesNotMatch(await events(page), /選箱|回營/u);
-      }],
-      ['stop-reward', async page => {
-        await wait(page, page.locator('#events'), '選箱 2');
-        await page.keyboard.press('F8');
-        await wait(page, status(page), '已按 F8 停止');
-        await page.waitForTimeout(600);
-        assert.equal((await events(page)).match(/選箱/gu).length, 1);
-        assert.doesNotMatch(await events(page), /收下|回營/u);
-      }],
-      ['stop-battle', async page => {
-        await wait(page, page.locator('#events'), '第 1 關目標 1');
-        await page.keyboard.press('F8');
-        await wait(page, status(page), '已按 F8 停止');
-        const stoppedLog = await events(page);
-        await page.waitForTimeout(700);
-        assert.equal(await events(page), stoppedLog);
-        assert.doesNotMatch(stoppedLog, /穿門|選箱|回營/u);
-      }],
-      ['reload', async page => {
-        await wait(page, page.locator('#events'), '選箱 2');
-        await page.reload();
-        await page.locator('.rc-win .mine').waitFor();
-        await panel(page).locator('#start').click();
-        await wait(page, status(page), '請從獵人營地開始單人炎魔');
-        assert.doesNotMatch(await events(page), /選箱|收下|回營/u);
-      }],
-      ['existing-party', async page => {
-        await page.locator('.rc-win').waitFor();
-        await page.waitForTimeout(650);
-        assert.doesNotMatch(await events(page), /選箱|收下|回營/u);
-      }, { mode: 'normal', start: false }],
-    ];
-    const only = process.env.TUOHUANG_ZAKUM_CASE?.split(',');
-    for (const [name, check, options] of cases) if (!only || only.includes(name)) await runTrial(browser, name, check, options);
+    const progress = { config: { job: '暗影神偷', map: { name: '水世界' } },
+      battleMap: '水世界', limit: 1, done: 0, sold: 0, ringsLocked: 0 };
+    await verifyManualBoundary(browser, 'checkpoint', { progress: {
+      ...progress, config: { ...progress.config, zakum: true, map: { name: '殘暴炎魔' } }, battleMap: '殘暴炎魔',
+    } });
+    await verifyManualBoundary(browser, 'checkpoint', { progress: { ...progress, battleMap: '未知地圖' } });
+    await verifyManualBoundary(browser, 'battle', { mode: 'zakum' });
+    for (const scenario of ['raid', 'party', 'reward', 'result', 'room']) await verifyManualBoundary(browser, scenario);
   } finally {
     await browser.close();
   }
