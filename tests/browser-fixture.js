@@ -20,6 +20,13 @@
   const commissionResume = fixtureOptions.has('commission-resume');
   const quickRounds = fixtureOptions.has('quick-rounds');
   const autoResumeTrial = fixtureOptions.get('auto-resume-trial');
+  const iceRegression = fixtureOptions.has('ice-regression');
+  const terraceTrial = fixtureOptions.has('terrace-trial');
+  const iceNative = fixtureOptions.has('ice-native');
+  let iceTerrainVisible = !fixtureOptions.has('ice-late-terrain');
+  let iceMovementBlocked = fixtureOptions.has('ice-blocked');
+  const startPlayerX = Number(fixtureOptions.get('start-player-x') || 0.5);
+  const startPlayerY = Number(fixtureOptions.get('start-player-y') || 0.5);
   const fixtureSessionKey = `fixture-auto-resume:${autoResumeTrial}`;
   const fixtureSession = autoResumeTrial && JSON.parse(sessionStorage.getItem(fixtureSessionKey));
   const repeatedCards = fixtureOptions.get('same-cards');
@@ -47,7 +54,7 @@
   const distantLoot = standingTrial || checkPickupRange || fixtureOptions.has('distant-loot');
   const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
-  let difficulty = '普通';
+  let difficulty = fixtureOptions.get('start-difficulty') || '普通';
   // 用遊戲顯示名稱/區域建立獨立的時間神殿測試資料。
   const fixtureMaps = [...maps.filter(stage => stage.name !== '時間神殿').map(stage => ({ ...stage,
     band: stage.name === '水世界' ? '110～130' : '10～30' })),
@@ -59,6 +66,7 @@
   let round = 0;
   let fixturePhase = 'camp';
   let hidePlayer = false;
+  let extraWhiteDot = null;
   let position;
   let chest;
   let gear;
@@ -80,6 +88,7 @@
   let exceededPickupRange;
   let standingPickups;
   let lastStandingPickupAt;
+  let standingReturns;
   let battle;
   let castPractice;
   let aqua;
@@ -681,6 +690,8 @@
 
   function launch(reloading = false) {
     round += 1;
+    hidePlayer = false;
+    extraWhiteDot = null;
     fixturePhase = 'fight';
     if (!reloading) record(`出發 ${difficulty} ${map.name}`);
     windows.replaceChildren();
@@ -690,6 +701,18 @@
     const canvas = document.createElement('canvas');
     canvas.width = 168;
     canvas.height = 132;
+    if (terraceTrial) {
+      canvas.width = 297;
+      canvas.height = 233;
+      canvas.style.width = '238px';
+      canvas.style.height = '187px';
+    }
+    if (iceNative) {
+      canvas.width = 165;
+      canvas.height = 130;
+      canvas.style.width = '132px';
+      canvas.style.height = '104px';
+    }
     if (nestTrial) {
       canvas.width *= 2;
       canvas.height *= 2;
@@ -719,6 +742,15 @@
     mini.append(canvas);
     battle.append(scene, mini);
     if (autoResumeTrial) {
+      if (fixtureOptions.has('start-map') && !iceRegression && !terraceTrial) {
+        const announcement = node('div', '', 'ix-ann');
+        const intro = node('div', '', 'ix-ann-in intro');
+        const title = node('b', '');
+        title.append(node('span', map.name));
+        intro.append(title);
+        announcement.append(intro);
+        battle.append(announcement);
+      }
       const inputCanvas = document.createElement('canvas');
       inputCanvas.id = 'cv';
       inputCanvas.width = scene.width;
@@ -735,7 +767,7 @@
       status.append(node('div', fixtureJob, 'jb'));
       hud.append(status);
     }
-    position = { x: 0.5, y: 0.5 };
+    position = { x: startPlayerX, y: startPlayerY };
     chest = null;
     gear = null;
     magnet = null;
@@ -755,6 +787,7 @@
     exceededPickupRange = false;
     standingPickups = 0;
     lastStandingPickupAt = 0;
+    standingReturns = 0;
     centerReturn = centerReturnTrial && round === 2 ? { stage: 'outbound' } : null;
     keys.clear();
     if (jobCards) {
@@ -1380,6 +1413,11 @@
     const canvas = battle?.querySelector('.ix-mini canvas');
     if (!canvas || !battle.isConnected) return;
     const ctx = canvas.getContext('2d');
+    if (terraceTrial) {
+      drawTerraceSample(ctx);
+      drawScene(battle.querySelector('#gl'));
+      return;
+    }
     if (temple) {
       drawTemple(ctx);
       drawScene(battle.querySelector('#gl'));
@@ -1391,6 +1429,17 @@
       return;
     }
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (iceRegression && iceTerrainVisible) {
+      const padding = iceNative ? 15 : 12;
+      const scale = Math.min((canvas.width - padding) / 5520, (canvas.height - padding) / 3820);
+      ctx.fillStyle = 'rgba(255, 255, 255, .10)';
+      for (const [x, y, rx, ry] of [[-1480, 0, 1280, 1250], [1480, 0, 1280, 1250],
+        [0, 0, 750, 480], [0, -1300, 1190, 610], [0, 1300, 1190, 610]]) {
+        ctx.beginPath();
+        ctx.ellipse(canvas.width / 2 + x * scale, canvas.height / 2 + y * scale, rx * scale, ry * scale, 0, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
     if (nestTrial) ctx.setTransform(2, 0, 0, 2, 0, 0);
     if (chest) dot(ctx, chest, '#ffd04b', true);
     if (gear) dot(ctx, gear, '#55ffaa', true);
@@ -1423,9 +1472,54 @@
       ctx.textBaseline = 'middle';
       ctx.fillText('蛋', x, y + 0.5);
     }
-    if (!hidePlayer) dot(ctx, position, '#fff', false);
+    if (!hidePlayer && iceNative) {
+      const x = position.x * canvas.width;
+      const y = position.y * canvas.height;
+      ctx.beginPath();
+      ctx.arc(x, y, 3.75, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#000b';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(canvas.width * 0.67, canvas.height * 0.57, 6.5, 0, Math.PI * 2);
+      ctx.lineWidth = 1.75;
+      ctx.strokeStyle = '#fff';
+      ctx.stroke();
+    } else if (!hidePlayer) dot(ctx, position, '#fff', false);
+    if (extraWhiteDot) dot(ctx, extraWhiteDot, '#fff', false);
     if (nestTrial) ctx.resetTransform();
     drawScene(battle.querySelector('#gl'));
+  }
+
+  function drawTerraceSample(ctx) {
+    const { width, height } = ctx.canvas;
+    const scale = Math.min((width - 15) / 7893, (height - 15) / 7260);
+    const centerX = width / 2 + 33.5 * scale;
+    const centerY = height / 2 + 110 * scale;
+    ctx.clearRect(0, 0, width, height);
+    // 只重播地圖辨識所需的四個色塊與出生點周圍，與原場景素材獨立。
+    for (const [x, y, rx, ry, color] of [[0, 0, 1140, 1020, '#d6c193'], [0, -2780, 700, 700, '#b78959'],
+      [2960, 0, 600, 600, '#8992a8'], [-2960, 0, 600, 600, '#8abb76'], [0, 2560, 600, 600, '#d17794']]) {
+      ctx.beginPath();
+      ctx.ellipse(centerX + x * scale, centerY + y * scale, rx * scale, ry * scale, 0, 0, 2 * Math.PI);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = .82;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    if (gear) {
+      ctx.beginPath();
+      ctx.arc(gear.x * width, gear.y * height, 6.25, 0, 2 * Math.PI);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#55ffaa';
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(position.x * width, position.y * height, 3.65, 0, 2 * Math.PI);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
   }
 
   function drawTemple(ctx) {
@@ -1901,9 +1995,10 @@
         healthFill.style.transform = 'translateX(-30%)';
         record('血量降到 70%');
       } else {
-        chest = distantLoot ? { x: 0.705, y: 0.51 } : { x: 0.551, y: 0.5 };
+        chest = standingEdge ? { x: 0.548, y: 0.50 } : distantLoot ? { x: 0.705, y: 0.51 } : { x: 0.551, y: 0.5 };
         gear = standingTrial ? null : distantLoot ? { x: 0.64, y: 0.65 } : { x: 0.50, y: 0.542 };
-        magnet = potionTrial ? { x: 0.522, y: 0.516 } : distantLoot ? { x: 0.553, y: 0.554 } : { x: 0.534, y: 0.518 };
+        magnet = standingEdge ? { x: 0.465, y: 0.50 } : potionTrial ? { x: 0.522, y: 0.516 }
+          : distantLoot ? { x: 0.553, y: 0.554 } : { x: 0.534, y: 0.518 };
         record('首次掉落');
         if (potionTrial) {
           healthFill.style.transform = 'translateX(-30%)';
@@ -1918,8 +2013,10 @@
     if (aqua) return tickAqua(dx, dy);
     if (centerReturn) return tickCenterReturn(dx, dy);
     const step = pickupWarningTrial ? 0.00075 : 0.0021;
-    position.x += step * dx;
-    position.y += step * dy;
+    if (!iceMovementBlocked) {
+      position.x += step * dx;
+      position.y += step * dy;
+    }
     if (pickupWarningTrial) {
       const now = performance.now();
       position.y = Math.max(0.47, Math.min(0.53, position.y));
@@ -1957,7 +2054,7 @@
         } else if (now >= nestOnlyUntil) {
           record('只有龍蛋時保持原位');
           nestOnlyUntil = 0;
-          gear = { x: 0.58, y: 0.65 };
+          gear = nestTrial === 'stationary' ? { x: 0.50, y: 0.548 } : { x: 0.58, y: 0.65 };
           record('龍蛋仍在，另有真正裝備掉落');
         }
       }
@@ -1967,7 +2064,8 @@
         record('龍蛋仍在，已撿到真正裝備');
       }
       const atCenter = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.066;
-      if (nestLootAt && (nestTrial === 'stationary' ? !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
+      const atStationaryPoint = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.012;
+      if (nestLootAt && (nestTrial === 'stationary' ? atStationaryPoint && !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
         record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，已回到原中央');
         end();
       }
@@ -1975,15 +2073,25 @@
       return;
     }
     const sincePickup = performance.now() - lastStandingPickupAt;
-    if (standingTrial && lastStandingPickupAt && sincePickup >= 330 && sincePickup <= 540 && (dx || dy)) {
+    if (standingTrial && !standingEdge && lastStandingPickupAt && sincePickup >= 330 && sincePickup <= 540 && (dx || dy)) {
       record('拾取後未停在原地');
     }
-    if (standingTrial && standingPickups === 2 && sincePickup >= 330 && (dx || dy)) record('最後一件拾取後走動');
+    if (standingTrial && !standingEdge && standingPickups === 2 && sincePickup >= 330 && (dx || dy)) record('最後一件拾取後走動');
     if (!spawned && !movedBeforeDrops && (position.x !== 0.5 || position.y !== 0.5)) {
       movedBeforeDrops = true;
       record('開場無掉落時走動');
     }
     const centerDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
+    if (standingEdge && spawned) {
+      battle.dataset.stationaryDistance = String(centerDistance);
+      battle.dataset.stationaryKeys = [...keys].filter(key => /^Arrow/u.test(key)).join(' ');
+      if (centerDistance > 0.070) record('失敗：走出原站樁點的近距離範圍');
+      const pickups = standingPickups + Number(!magnet);
+      if (pickups > standingReturns && centerDistance <= 0.012 && !dx && !dy) {
+        standingReturns = pickups;
+        record(`第 ${pickups} 件拾取後回到原站樁點停步`);
+      }
+    }
     if (!crossedPatrol && centerDistance > 0.067) {
       crossedPatrol = true;
       record('超出中央待機範圍');
@@ -2026,10 +2134,10 @@
           if (!standingTrial) return;
           lastStandingPickupAt = performance.now();
           standingPickups += 1;
-          if (standingPickups === 1) chest = standingEdge ? { x: 0.742, y: 0.51 } : { x: 0.56, y: 0.63 };
+          if (standingPickups === 1) chest = standingEdge ? { x: 0.455, y: 0.50 } : { x: 0.56, y: 0.63 };
           if (standingEdge && standingPickups === 2) {
-            chest = { x: 0.761, y: 0.51 };
-            record('第三箱出現在定點上限外');
+            chest = { x: 0.68, y: 0.50 };
+            record('第三箱出現在原站樁點附近範圍外');
           }
         });
       }));
@@ -2059,6 +2167,30 @@
   if (autoResumeTrial) {
     const controls = node('div', '', 'fixture-battle-controls');
     controls.setAttribute('aria-label', '測試控制');
+    controls.dataset.directionPresses = '0';
+    if (terraceTrial) controls.append(
+      button('露臺外圍掉落', () => { gear = { x: 0.663, y: 0.608 }; draw(); }),
+      button('露臺中央掉落', () => { gear = { x: 0.548, y: 0.514 }; draw(); }));
+    if (iceRegression) controls.append(
+      button('顯示冰原地形', () => { iceTerrainVisible = true; draw(); }),
+      button('解開冰原回程', () => {
+        iceMovementBlocked = false;
+        position = { x: 0.62, y: 0.44 };
+        draw();
+      }),
+      button('冰原近處裝備', () => { gear = { x: 0.545, y: 0.50 }; draw(); }),
+      button('冰原邊緣裝備', () => { gear = { x: startPlayerX === 0.5 ? 0.69 : 0.90, y: 0.50 }; draw(); }),
+      button('冰原延遲顯示升級', () => {
+        cards('本局等級提升！Lv. 3', [
+          ['落葉斬', '藍色強化', '', 0, 'Lv. 1 → 2'],
+          ['迴旋斬', '金色強化', '', 0, 'Lv. 2 → 3', 2900],
+        ], () => {});
+      }));
+    document.addEventListener('keydown', event => {
+      if (!event.isTrusted && battle?.isConnected && /^Arrow/u.test(event.code)) {
+        controls.dataset.directionPresses = String(Number(controls.dataset.directionPresses) + 1);
+      }
+    });
     controls.append(button('模擬結算', () => { if (battle?.isConnected) end(); }),
       button('切換遮罩', () => {
         if (document.querySelector('.fixture-overlay')) return document.querySelector('.fixture-overlay').remove();
@@ -2066,7 +2198,78 @@
         Object.assign(overlay.style, { position: 'fixed', inset: '200px 0 0', zIndex: '100', background: '#1118' });
         document.body.append(overlay);
       }),
-      button('移除玩家白點', () => { hidePlayer = true; draw(); }));
+      button('移除玩家白點', () => { hidePlayer = true; extraWhiteDot = null; draw(); }),
+      button('顯示玩家白點', () => { hidePlayer = false; extraWhiteDot = null; draw(); }),
+      button('模擬附近掉落', () => {
+        gear = { x: startPlayerX === 0.5 ? 0.65 : startPlayerX - 0.045, y: 0.50 };
+        draw();
+      }),
+      button('短暫顯示單一近點', () => {
+        extraWhiteDot = { x: 0.52, y: 0.55 };
+        hidePlayer = true;
+        draw();
+        setTimeout(() => { extraWhiteDot = null; draw(); }, 175);
+      }),
+      button('顯示兩個白點', () => {
+        position = { x: 0.79, y: 0.5 };
+        extraWhiteDot = { x: 0.52, y: 0.55 };
+        hidePlayer = false;
+        draw();
+      }),
+      button('模擬升級卡', () => {
+        cards('本局等級提升！Lv. 3', [['迴旋斬', '藍色強化', '', 0, 'Lv. 2 → 3']], () => {});
+      }),
+      button('走位中開啟兩組選卡', () => {
+        const transition = node('div', '', 'modal-layer fixture-card-transition');
+        transition.style.opacity = '0';
+        modal.replaceChildren(transition);
+        const firstCard = ['非指定技能', '藍色強化', '', 0, 'Lv. 1 → 2'];
+        const currentHand = (title, name, tag, onTake) => {
+          cards(title, [firstCard, [name, tag, '', 300, 'Lv. 2 → 3']], onTake);
+          const first = modal.querySelector('button.ic-card');
+          first.focus();
+          // 模擬選單轉場仍把已按住的方向鍵送往目前焦點。
+          queueMicrotask(() => {
+            if ([...keys].some(key => /^Arrow/u.test(key))) {
+              record('失敗：選卡開啟後仍按住方向鍵');
+              first.click();
+            }
+          });
+        };
+        queueMicrotask(() => {
+          if ([...keys].some(key => /^Arrow/u.test(key))) record('失敗：選卡轉場仍按住方向鍵');
+        });
+        setTimeout(() => {
+          currentHand('本局等級提升！Lv. 3', '迴旋斬', '藍色強化', () => {
+            setTimeout(() => currentHand('技能升級寶箱', '迴旋斬', '紫色強化', () => {}), 660);
+          });
+        }, 450);
+      }),
+      button('首個方向鍵同步開啟升級卡', () => {
+        gear = { x: 0.61, y: 0.60 };
+        draw();
+        const openAfterKey = event => {
+          if (event.isTrusted || !/^Arrow/u.test(event.code)) return;
+          document.removeEventListener('keydown', openAfterKey);
+          const rejectSecondKey = next => {
+            if (!next.isTrusted && /^Arrow/u.test(next.code)) {
+              record('失敗：卡片開啟後又收到另一個方向鍵');
+              modal.querySelector('button.ic-card')?.click();
+            }
+          };
+          cards('本局等級提升！Lv. 3', [
+            ['非指定技能', '藍色強化', '', 0, 'Lv. 1 → 2'],
+            ['迴旋斬', '藍色強化', '', 200, 'Lv. 2 → 3'],
+          ], () => document.removeEventListener('keydown', rejectSecondKey));
+          document.addEventListener('keydown', rejectSecondKey);
+        };
+        document.addEventListener('keydown', openAfterKey);
+      }));
+    document.addEventListener('keydown', updateMovement);
+    document.addEventListener('keyup', updateMovement);
+    function updateMovement() {
+      controls.dataset.directions = [...keys].filter(key => /^Arrow/u.test(key)).join(' ');
+    }
     document.body.prepend(controls);
     if (fixtureSession) {
       events.textContent = fixtureSession.events;

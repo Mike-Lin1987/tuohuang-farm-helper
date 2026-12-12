@@ -114,11 +114,15 @@ async function verifyStandingEdge(browser) {
     const gameButton = name => page.locator('#app').getByRole('button', { name, exact: true });
     await gameButton('出發拓荒').click();
     await gameButton('出發').click();
-    await waitForEvent(page, '第三箱出現在定點上限外');
+    await waitForEvent(page, '第三箱出現在原站樁點附近範圍外');
     await page.waitForTimeout(1800);
     const result = await events(page).textContent();
     assert.equal(result.match(/^開啟寶箱$/gmu)?.length, 2, result);
     assert.doesNotMatch(result, /失敗/u);
+    assert.match(result, /撿到磁鐵[\s\S]*第 1 件拾取後回到原站樁點停步[\s\S]*開啟寶箱[\s\S]*第 2 件拾取後回到原站樁點停步[\s\S]*開啟寶箱[\s\S]*第 3 件拾取後回到原站樁點停步/u);
+    const battle = page.locator('#hud .ih');
+    assert.ok(Number(await battle.getAttribute('data-stationary-distance')) <= 0.012, result);
+    assert.equal(await battle.getAttribute('data-stationary-keys'), '');
   } finally {
     await context.close();
   }

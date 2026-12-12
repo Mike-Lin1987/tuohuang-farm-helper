@@ -128,7 +128,8 @@
 
   function quality(card) {
     const tag = clean(card.tag ?? '').replace(/\s*強化$/u, '').toLowerCase();
-    return qualityRanks.get(tag) ?? qualityRanks.get(clean(card.tier ?? '').toLowerCase()) ?? 0;
+    const tier = clean(String(card.tier ?? '')).toLowerCase();
+    return qualityRanks.get(tag) ?? qualityRanks.get(tier) ?? (/^[0-4]$/u.test(tier) ? Number(tier) + 1 : 0);
   }
 
   function isPurpleSkill(card) {
@@ -167,8 +168,10 @@
       plan.premiumSkills.includes(skillName(card.name)));
     premium.sort((a, b) => quality(b) - quality(a) ||
       plan.premiumSkills.indexOf(skillName(a.name)) - plan.premiumSkills.indexOf(skillName(b.name)));
-    return premium[0] ?? byOrder(plan.skills) ?? byOrder(plan.fallback ? [plan.fallback] : []) ??
-      candidates[Math.floor(Math.random() * candidates.length)];
+    const preferred = premium[0] ?? byOrder(plan.skills) ?? byOrder(plan.fallback ? [plan.fallback] : []);
+    if (preferred) return { type: 'take', card: preferred };
+    if (candidates.length === 1) return { type: 'take', card: candidates[0] };
+    return { type: 'take', card: candidates[Math.floor(Math.random() * candidates.length)], random: true };
   }
 
   function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile,
@@ -264,8 +267,9 @@
         if (hasRerolls && canReroll) return { type: 'reroll' };
         return { type: 'pause', awaitingTalentReroll: true };
       }
-      const card = talentByOrder(plan.skills) ?? talents[0] ?? chooseLevelCard(cards, plan);
-      if (card) return removing ? { type: 'cancel-removal' } : { type: 'take', card };
+      const talent = talentByOrder(plan.skills) ?? talents[0];
+      const choice = talent ? { type: 'take', card: talent } : chooseLevelCard(cards, plan);
+      if (choice) return removing ? { type: 'cancel-removal' } : choice;
     }
     const openingHand = opening && !itemsOnly && !chest;
     const openerChoices = openingHand && remainingRerolls !== 0
@@ -294,6 +298,111 @@
   }
 
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const iceFieldName = '結冰的平原II';
+  const terraceFieldName = '雲彩露臺＜4＞';
+  const iceZones = [[-1480, 0, 1280, 1250], [1480, 0, 1280, 1250], [0, 0, 750, 480],
+    [0, -1300, 1190, 610], [0, 1300, 1190, 610]];
+  const iceCenter = Object.freeze({ x: 0.5, y: 0.5 });
+
+  function iceFieldProjection({ width, height, data }, dpr, known) {
+    // 遊戲以 6 CSS px 留白，等比例縮放到以出生點為中心的小地圖。
+    const scale = Math.min((width - 12 * dpr) / 5520, (height - 12 * dpr) / 3820);
+    if (!(scale > 0)) return null;
+    const toWorld = point => ({ x: (point.x - 0.5) * width / scale, y: (point.y - 0.5) * height / scale });
+    const toMinimap = ({ x, y }) => ({ x: 0.5 + x * scale / width, y: 0.5 + y * scale / height });
+    if (!known) {
+      // 片頭已消失時，用四側雪地與兩段缺口判斷地圖，中間白點不參與辨識。
+      const sample = ([x, y], snowy) => {
+        const point = toMinimap({ x, y });
+        const px = Math.floor(point.x * width);
+        const py = Math.floor(point.y * height);
+        const at = 4 * (px + py * width);
+        const alpha = data[at + 3];
+        return snowy ? alpha >= 18 && alpha <= 140 && Math.min(data[at], data[at + 1], data[at + 2]) >= 225 : alpha <= 8;
+      };
+      const snow = [[-1800, 220], [1800, -220], [300, -1520], [-300, 1520]];
+      const gaps = [[0, -580], [0, 580], [-1650, -1480], [1650, 1480]];
+      if (!snow.every(point => sample(point, true)) || gaps.filter(point => sample(point, false)).length < 3) return null;
+    }
+    const walkable = ({ x, y }) => iceZones.some(([cx, cy, rx, ry]) =>
+      ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1);
+    const clearPath = (from, to) => {
+      const steps = Math.max(1, Math.ceil(distance(from, to) / 50));
+      for (let step = 1; step <= steps; step += 1) {
+        const t = step / steps;
+        if (!walkable({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t })) return false;
+      }
+      return true;
+    };
+    return {
+      name: iceFieldName,
+      label: '冰原',
+      anchor: iceCenter,
+      central: point => {
+        const { x, y } = toWorld(point);
+        return Math.abs(x) <= 920 && Math.abs(y) <= 365 && walkable({ x, y });
+      },
+      reachable: (from, to) => clearPath(toWorld(from), toWorld(to)),
+      centerWaypoint(point, anchor) {
+        const from = toWorld(point);
+        const goal = toWorld(anchor);
+        if (clearPath(from, goal)) return anchor;
+        const side = from.x < 0 ? -1 : 1;
+        const end = from.y < 0 ? -1 : 1;
+        const alongSide = { x: 910 * side, y: 0 };
+        return toMinimap(clearPath(from, alongSide) ? alongSide : { x: 920 * side, y: 990 * end });
+      },
+    };
+  }
+
+  function terraceFieldProjection({ width, height, data }, dpr, known) {
+    // 只使用中央島、安全拾取區與四條通往中央的橋，不規劃外圍島或跳台。
+    const scale = Math.min((width - 12 * dpr) / 7893, (height - 12 * dpr) / 7260);
+    if (!(scale > 0)) return null;
+    const x0 = width / 2 + 33.5 * scale;
+    const y0 = height / 2 + 110 * scale;
+    const toWorld = point => ({ x: (point.x * width - x0) / scale, y: (point.y * height - y0) / scale });
+    const anchor = { x: x0 / width, y: y0 / height };
+    if (!known) {
+      const at = (x, y) => 4 * (Math.floor(x0 + x * scale) + Math.floor(y0 + y * scale) * width);
+      const samples = [[350, 300, 214, 193, 147], [250, -2820, 183, 137, 89],
+        [2900, 170, 137, 146, 168], [-2890, -150, 138, 187, 118], [300, 2560, 209, 119, 148]];
+      const matches = samples.filter(([x, y, r, g, b]) => {
+        const index = at(x, y);
+        return data[index + 3] >= 165 && [r, g, b].every((value, channel) => Math.abs(data[index + channel] - value) <= 15);
+      });
+      const gaps = [[1540, -950], [1540, 950], [-1540, 950]];
+      if (matches.length < 4 || gaps.filter(([x, y]) => data[at(x, y) + 3] <= 8).length < 2) return null;
+    }
+    const walkable = (x, y) => {
+      if (Math.hypot(Math.abs(x) - 730, Math.abs(y) - 600) < 115) return false;
+      return Math.hypot(x / 1090, y / 970) <= 1 ||
+        (Math.abs(y) <= 145 && x >= -2420 && x <= 2320) ||
+        (Math.abs(x) <= 145 && y >= -2120 && y <= 2260);
+    };
+    return {
+      name: terraceFieldName,
+      label: '露臺',
+      anchor,
+      worldWidth: width / scale,
+      worldHeight: height / scale,
+      central(point) {
+        const { x, y } = toWorld(point);
+        return Math.hypot(x / 820, y / 740) <= 1;
+      },
+      reachable(from, to) {
+        const start = toWorld(from);
+        const end = toWorld(to);
+        const steps = Math.max(1, Math.ceil(distance(start, end) / 48));
+        for (let step = 0; step <= steps; step += 1) {
+          const t = step / steps;
+          if (!walkable(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)) return false;
+        }
+        return true;
+      },
+      centerWaypoint: () => anchor,
+    };
+  }
   const aquaBossPositions = Object.freeze({
     final: { x: 112, y: 412 },
     prerequisite: { x: 462, y: 318 },
@@ -573,7 +682,8 @@
     return false;
   }
 
-  function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true, aquaPhase = undefined, work = {}) {
+  function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
+    aquaPhase = undefined, work = {}, strictPlayer = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -583,6 +693,7 @@
     const { groups, stack } = work;
     const aquatic = aquaPhase !== undefined;
     const scale = aquatic ? pixelRatio : Math.min(width, height) / 132;
+    const playerMaxSize = strictPlayer ? Math.ceil(pixelRatio * 6 + 1) : scale * 8;
     const bosses = [];
     for (let i = 0; i < groups.length; i += 1) {
       const j = i * 4;
@@ -635,7 +746,11 @@
       const density = length / (w * h);
       const point = { x: (left + right + 1) / (2 * width), y: (top + bottom + 1) / (2 * height) };
       const round = w / h >= 0.66 && w / h <= 1.55;
-      if (kind === 1 && round && density >= 0.47 && w >= 2 && h >= 2 && w <= scale * 8 && h <= scale * 8) {
+      const middle = 4 * (Math.floor(point.y * height) * width + Math.floor(point.x * width));
+      // 冰原的白點是 3 CSS px 半徑的實心白色；白色的藥水外框中心不是白點。
+      if (kind === 1 && round && density >= (strictPlayer ? 0.60 : 0.47) &&
+          w >= 2 && h >= 2 && w <= playerMaxSize && h <= playerMaxSize &&
+          (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], data[middle + 3]) === 1)) {
         players.push(point);
       }
       if (kind === 7 && round && density >= 0.68 && Math.min(w, h) >= 4 * scale &&
@@ -657,7 +772,6 @@
         }
         if (borders >= 8) bosses.push(point);
       }
-      const middle = 4 * (Math.floor(point.y * height) * width + Math.floor(point.x * width));
       // 水世界若有與怪物同色的裝備環，仍以外環尺寸和中空部分確認拾取。
       const aquaticLootRing = kind >= 7 && Math.min(w, h) >= scale * 9.5 &&
         !(data[middle] >= 246 && data[middle + 1] >= 57 && data[middle + 1] <= 75 &&
@@ -757,6 +871,7 @@
 
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
     dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, movement, avoidWarning, distance, inPatrolArea,
+    iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage });
   if (typeof module === 'object') module.exports = api;

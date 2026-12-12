@@ -8,6 +8,59 @@ const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), lev
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
+test('技能牌只有遊戲的數字品階時，紅金設定及技能寶箱仍按品質排名', () => {
+  const plan = rules.skillPlan('暗影神偷', { skills: ['瞬步連擊'], premiumSkills: ['迴旋斬'] });
+  const spin = { ...card('迴旋斬', '強化', '', '4'), level: 'Lv. 8 → 9' };
+  const step = { ...card('瞬步連擊', '藍色強化', '', '1'), level: 'Lv. 2 → 3' };
+  assert.equal(rules.cardAction([step, spin], state({ plan, upgrade: true })).card, spin);
+  assert.equal(rules.cardAction([step, spin], state({ plan, skillChest: true })).card, spin);
+  assert.equal(rules.quality(card('未知品階', '', '', '5')), 0);
+});
+
+test('冰原中路可撿近物，北側雪地須經東西側繞回出生點', () => {
+  const field = rules.iceFieldProjection({ width: 168, height: 132 }, 1, true);
+  const center = rules.iceCenter;
+  const north = { x: 0.5, y: 0.23 };
+  assert.equal(field.central({ x: 0.62, y: 0.5 }), true);
+  assert.equal(field.central({ x: 0.5, y: 0.41 }), false);
+  assert.equal(field.central({ x: 0.75, y: 0.5 }), false);
+  assert.equal(field.reachable(north, center), false);
+  const junction = field.centerWaypoint(north, center);
+  assert.equal(field.reachable(north, junction), true);
+  const flank = field.centerWaypoint(junction, center);
+  assert.equal(field.reachable(junction, flank), true);
+  assert.deepEqual(field.centerWaypoint(flank, center), center);
+});
+
+test('露臺只在中央島拾取，確認橋上可返回且略過跳台旁及斜對岸', () => {
+  const field = rules.terraceFieldProjection({ width: 297, height: 233 }, 1.25, true);
+  const toPoint = (x, y) => ({ x: field.anchor.x + x / field.worldWidth, y: field.anchor.y + y / field.worldHeight });
+  assert.ok(field.anchor.x > 0.5 && field.anchor.y > 0.5);
+  assert.ok(field.central(toPoint(400, 120)));
+  assert.equal(field.central(toPoint(1150, 0)), false);
+  assert.equal(field.central(toPoint(730, 600)), false);
+  assert.equal(field.reachable(toPoint(730, 600), field.anchor), false);
+  assert.equal(field.reachable(toPoint(1680, 800), field.anchor), false);
+  assert.ok(field.reachable(toPoint(1600, 50), field.anchor));
+  assert.ok(field.reachable(toPoint(25, -1750), field.anchor));
+  assert.deepEqual(field.centerWaypoint(), field.anchor);
+});
+
+test('冰原小地圖在 125% 縮放時辨識實心白點，排除白色外框', () => {
+  const width = 165;
+  const height = 130;
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (const [cx, cy, inner] of [[103, 58, 0], [71, 79, 2.1]]) {
+    for (let y = cy - 4; y < cy + 4; y += 1) for (let x = cx - 4; x < cx + 4; x += 1) {
+      const radius = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
+      if (radius >= inner && radius < 3.9) data.fill(255, 4 * (x + y * width), 4 * (x + y * width) + 4);
+    }
+  }
+  const frame = { width, height, data };
+  assert.deepEqual(rules.analyzeMinimap(frame, null, 1.25, false, undefined, {}, true).player,
+    { x: 103 / width, y: 58 / height });
+});
+
 test('一般升級的單張待抽鬥氣爆發優先於紅色反射之盾', () => {
   const plan = rules.skillPlan('英雄', { skills: ['反射之盾'], premiumSkills: ['反射之盾'] });
   const shield = { ...card('反射之盾', '紅色強化'), level: 'Lv. 8 → 9' };

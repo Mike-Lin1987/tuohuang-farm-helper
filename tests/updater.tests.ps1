@@ -23,7 +23,10 @@ function New-FixtureRelease([string] $Version, [string] $Defect = '') {
     if ($Defect -eq 'permissions') { $manifest.permissions += 'downloads' }
     if ($Defect -eq 'host') { $manifest | Add-Member NoteProperty host_permissions @('https://*/*') }
     if ($Defect -eq 'origin') { $manifest.content_scripts[0].matches[0] = 'http://tuohuang.app/game/*' }
-    if ($Defect -eq 'old') { $manifest.content_scripts[0].js = @($manifest.content_scripts[0].js | Where-Object { $_ -ne 'commission.js' }) }
+    if ($Defect -eq 'old') {
+        # Pin the actual v0.2.17 layout so new scripts cannot change this historical fixture.
+        $manifest.content_scripts[0].js = @('rules.js', 'merchant.js', 'magnet.js', 'settings.js', 'game.js')
+    }
     if ($Defect -eq 'new-script') { $manifest.content_scripts[0].js += 'extra.js' }
     $json = ConvertTo-Json $manifest -Depth 10 -Compress
     $memory = New-Object IO.MemoryStream

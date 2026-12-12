@@ -4,6 +4,7 @@
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
     openingSkills, removalName, retainedSkills } = globalThis.TuohuangRules;
   const { saleCeiling, saleCeilings } = globalThis.TuohuangMerchant;
+  const { map: zakumMap } = globalThis.TuohuangZakum;
   const storageKey = 'tuohuang-farm-settings';
   const rebootMap = '冒險者修練場3';
   const movementModes = Object.freeze({
@@ -141,25 +142,30 @@
 
     function saveRunOptions() {
       const reboot = mode.value === 'reboot';
-      if (!reboot) normalMap = map.value;
+      const zakum = mode.value === 'zakum';
+      if (!reboot && !zakum) normalMap = map.value;
       save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
         saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
         continueWhenUnfocused: continueWhenUnfocused.checked });
       const modes = `${reboot ? ' · 刷 R 戒' : ''} · ${movementModes[movement.value]}`;
-      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
+      const details = zakum ? ' · 自動推進 · 保留裝備' : `${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
+      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${details}`;
     }
 
     function showRunMap() {
       const reboot = mode.value === 'reboot';
-      map.value = reboot ? rebootMap : normalMap;
-      map.disabled = reboot;
+      const zakum = mode.value === 'zakum';
+      map.value = zakum ? zakumMap.name : reboot ? rebootMap : normalMap;
+      map.disabled = reboot || zakum;
+      sale.disabled = movement.disabled = zakum;
       saveRunOptions();
     }
 
     job.replaceChildren(...jobs.map(name => new Option(name, name)));
-    map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
+    map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)), new Option(zakumMap.name, zakumMap.name));
+    map.lastElementChild.disabled = true;
     job.value = jobs.includes(initial.job) ? initial.job : profile.job;
-    mode.value = initial.mode === 'reboot' ? 'reboot' : 'normal';
+    mode.value = ['reboot', 'zakum'].includes(initial.mode) ? initial.mode : 'normal';
     sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
     sale.value = saleCeiling(initial.saleCeiling);
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
@@ -232,11 +238,14 @@
 
     return {
       autoResume: () => autoResume.checked,
+      runTiming: { mode: initial.runTimingMode, minutes: initial.runTimingMinutes },
+      saveRunTiming: (mode, minutes) => save({ runTimingMode: mode, runTimingMinutes: minutes }),
       getConfig(observedJob = job.value) {
         const reboot = mode.value === 'reboot';
-        return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
-          difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value), stationary: movement.value !== 'patrol',
-          noPickup: movement.value === 'stationary-no-pickup',
+        const zakum = mode.value === 'zakum';
+        return { job: observedJob, map: zakum ? zakumMap : maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
+          difficulty: clean(difficulty.value), reboot, zakum, saleCeiling: saleCeiling(sale.value),
+          stationary: !zakum && movement.value !== 'patrol', noPickup: !zakum && movement.value === 'stationary-no-pickup',
           continueWhenUnfocused: continueWhenUnfocused.checked,
           plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
       },
