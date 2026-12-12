@@ -119,7 +119,9 @@ async function village(page) {
 
 async function emptyToVillage(browser, name, { rounds = 1, ceiling = 'gold', cancel = true, extra = '' } = {}) {
   await trial(browser, { name, ceiling, rounds, extra }, async page => {
-    await wait(page, status(page), new RegExp(`已完成 ${rounds} 場，累計賣出 0 件`, 'u'), 35000);
+    const completed = new RegExp(`已完成 ${rounds} 場，累計賣出 0 件`, 'u');
+    await wait(page, status(page), new RegExp(`${completed.source}|需手動返回營地`, 'u'), 35000);
+    assert.match(await status(page).textContent(), completed, await events(page));
     await village(page);
     const log = await events(page);
     assert.equal((log.match(/取消空清單/gu) ?? []).length, cancel ? rounds : 0);
@@ -132,11 +134,40 @@ async function emptyToVillage(browser, name, { rounds = 1, ceiling = 'gold', can
   });
 }
 
-async function resultBlocked(browser, mode) {
+async function resultBlocked(browser, mode, { cleared, reason } = {}) {
   await trial(browser, { name: 'zero-hidden', extra: `&result-ui=${mode}` }, async page => {
     await wait(page, status(page), /需手動返回營地/u);
+    if (reason) assert.match(await status(page).textContent(), reason);
+    if (cleared) {
+      await wait(page, page.locator('#events'), cleared);
+      await page.locator('.u2-scr-result button[data-act=back]').click({ trial: true });
+      await page.waitForTimeout(500);
+    }
     assert.equal(await page.locator('.u2-scr-result').count(), 1);
-    assert.doesNotMatch(await events(page), /^回營地$|^開啟拓荒委託$|^失敗：/mu);
+    assert.doesNotMatch(await events(page), /^回營地$|^開啟拓荒委託$|^走到摩根$|^失敗：/mu);
+  });
+}
+
+async function resultNotAcknowledged(browser) {
+  await trial(browser, { name: 'zero-hidden', extra: '&result-ui=no-ack' }, async page => {
+    await wait(page, status(page), /未確認返回獵人營地或載入拓荒委託/u);
+    assert.equal(await page.locator('.u2-scr-result').count(), 1);
+    const log = await events(page);
+    assert.equal((log.match(/^遊戲未回應回營點擊$/gmu) ?? []).length, 1);
+    assert.doesNotMatch(log, /^開啟拓荒委託$|^走到摩根$|^失敗：/mu);
+  });
+}
+
+async function stopWaitingForResult(browser) {
+  await trial(browser, { name: 'zero-hidden', extra: '&result-ui=covered' }, async page => {
+    await wait(page, status(page), /等待結算/u);
+    await page.keyboard.press('F8');
+    await wait(page, status(page), /已按 F8 停止/u);
+    await page.locator('.fixture-cover').evaluate(cover => cover.remove());
+    await page.locator('.u2-scr-result button[data-act=back]').click({ trial: true });
+    await page.waitForTimeout(500);
+    assert.equal(await page.locator('.u2-scr-result').count(), 1);
+    assert.doesNotMatch(await events(page), /^回營地$|^開啟拓荒委託$|^走到摩根$|^失敗：/mu);
   });
 }
 
@@ -250,12 +281,23 @@ async function verify() {
     'empty-direct': () => emptyToVillage(browser, 'empty-direct'),
     'empty-multi': () => emptyToVillage(browser, 'empty-multi', { rounds: 2 }),
     'return-new': () => emptyToVillage(browser, 'zero-hidden', { rounds: 2, cancel: false, extra: '&result-ui=new' }),
+    'return-fade': () => emptyToVillage(browser, 'zero-hidden', { rounds: 2, cancel: false, extra: '&result-ui=fade' }),
+    'return-disabled-temporary': () => emptyToVillage(browser, 'zero-hidden', { cancel: false, extra: '&result-ui=disabled-temporary' }),
+    'return-covered-temporary': () => emptyToVillage(browser, 'zero-hidden', { cancel: false, extra: '&result-ui=covered-temporary' }),
+    'return-stop-waiting': () => stopWaitingForResult(browser),
+    'return-no-ack': () => resultNotAcknowledged(browser),
     'return-confirm': () => resultBlocked(browser, 'confirm'),
+    'return-confirm-temporary': () => resultBlocked(browser, 'confirm-temporary', {
+      cleared: /結算額外確認已移除/u, reason: /另有遊戲對話開啟/u,
+    }),
     'return-selling': () => resultBlocked(browser, 'sell-open'),
+    'return-selling-temporary': () => resultBlocked(browser, 'sell-temporary', {
+      cleared: /結算販售提示已移除/u, reason: /結算販售介面仍開啟/u,
+    }),
     'return-party': () => resultBlocked(browser, 'party'),
     'return-map': () => resultBlocked(browser, 'wrong-map'),
     'return-duplicate': () => resultBlocked(browser, 'duplicate'),
-    'return-covered': () => resultBlocked(browser, 'covered'),
+    'return-covered': () => resultBlocked(browser, 'covered', { reason: /等待結算確認逾時/u }),
     'return-no-back-action': () => resultBlocked(browser, 'no-back-action'),
     expanded: () => expanded(browser, 'expanded'),
     'expanded-invalid': () => expanded(browser, 'expanded-invalid'),

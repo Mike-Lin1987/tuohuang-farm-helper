@@ -147,6 +147,8 @@
   const idleStatus = status.textContent;
   const manualBattleStatus = '這個副本或接續紀錄需手動處理，請回到獵人營地重新開始。';
   const saleReviewStatus = '請核對背包與本次販售結果，再關閉商店。';
+  const resultScreenSelector = '#app .u2-scr-result .ir2';
+  const resultWaitMs = 4000;
   const merchantScreen = '.u2-scr-shop[aria-label="摩根 的商店"]';
   const bulkSaleScreen = '.u2-scr-bulk';
   const saleReturnTimeout = '販售流程後無法確認已返回獵人營地，刷圖已停止。';
@@ -426,8 +428,8 @@
 
   function battleOverlayPresent() {
     // 進場淡入的對話層仍會接管輸入，即使當下的透明度為零。
-    return [...document.querySelectorAll(`${dialogLayers}, #modal .ic-win`)].some(layer =>
-      visible(layer) || (layer.matches('#modal > .modal-layer, #modal > .ic-dim, #modal .ic-win') &&
+    return [...document.querySelectorAll(`${dialogLayers}, #modal .ic-win, ${resultScreenSelector}`)].some(layer =>
+      visible(layer) || (layer.matches(`#modal > .modal-layer, #modal > .ic-dim, #modal .ic-win, ${resultScreenSelector}`) &&
         layer.getClientRects().length && layer.checkVisibility({ visibilityProperty: true })));
   }
 
@@ -451,7 +453,7 @@
   }
 
   function updateStartControl(minimap = battleMinimap()) {
-    const inBattle = Boolean(minimap) && !visible(document.querySelector('#app .u2-scr-result .ir2'));
+    const inBattle = Boolean(minimap) && !visible(document.querySelector(resultScreenSelector));
     const text = inBattle ? '接續本場' : '開始';
     if (start.textContent !== text) start.textContent = text;
   }
@@ -467,7 +469,7 @@
   function unsupportedBattleVisible() {
     if ([...document.querySelectorAll('.crm.crm-st[data-phase], #modal .rc-win, #hud .ih .ix-team')].some(visible)) return true;
     const hud = document.querySelector('#hud .ih');
-    const result = document.querySelector('#app .u2-scr-result .ir2');
+    const result = document.querySelector(resultScreenSelector);
     const markers = [hud?.querySelector('.ix-ann .ix-ann-in.intro > b > span'),
       hud?.querySelector('.ih-boss:not([hidden]) .ih-boss-n'), result?.querySelector('.ttl > i')];
     if (markers.some(element => visible(element) && /炎魔/u.test(element.innerText))) return true;
@@ -900,27 +902,41 @@
   }
 
   function resultReturn(result) {
+    const present = element => element.getClientRects().length && element.checkVisibility({ visibilityProperty: true });
+    if (result.querySelector('[data-act="lobby"], .tmr')) return { blocked: '偵測到多人結算。' };
+    if ([...result.querySelectorAll('.sell')].some(present)) return { blocked: '結算販售介面仍開啟。' };
+    if ([...document.querySelectorAll(`${dialogLayers}, [role=alertdialog]`)]
+      .some(layer => !layer.contains(result) && present(layer))) return { blocked: '另有遊戲對話開啟。' };
+
     const fields = [...result.querySelectorAll(':scope > .ttl > i')].filter(visible);
     const field = clean(fields[0]?.innerText ?? '').replace(/\s/gu, '');
     const expectedMaps = run?.battleMap ? [run.battleMap] : rules.maps;
     const matches = expectedMaps.filter(map => [map.name, map.alias].filter(Boolean)
       .some(name => clean(name).replace(/\s/gu, '') === field));
-    const present = element => element.getClientRects().length && element.checkVisibility({ visibilityProperty: true });
-    const overlays = [...document.querySelectorAll(`${dialogLayers}, [role=alertdialog]`)].filter(present);
-    if (fields.length !== 1 || matches.length !== 1 || result.querySelector('[data-act="lobby"], .tmr') ||
-        [...result.querySelectorAll('.sell')].some(present) ||
-        overlays.some(layer => !layer.contains(result))) return null;
+    if (fields.length > 1 || (field && matches.length !== 1)) return { blocked: '無法核對本場結算地圖。' };
 
     const returnLabel = /^(?:回營地|回到獵人營地)$/u;
-    const buttons = result.querySelector('[data-act]') ? [...result.querySelectorAll('button[data-act="back"]')] :
-      [...result.querySelectorAll('button')].filter(button => returnLabel.test(label(button)));
-    const button = buttons[0];
-    return buttons.length === 1 && returnLabel.test(label(button)) && enabled(button) && commission.exposed(button) ? button : null;
+    const buttons = [...result.querySelectorAll('button')];
+    const labeled = buttons.filter(button => returnLabel.test(label(button)));
+    const hasActions = Boolean(result.querySelector('[data-act]'));
+    const candidates = hasActions ? buttons.filter(button => button.matches('[data-act="back"]')) : labeled;
+    const [button] = candidates;
+    const text = label(button);
+    if (candidates.length > 1 || (hasActions && !button && labeled.length) || (text && !returnLabel.test(text))) {
+      return { blocked: '無法辨識唯一的回營按鈕。' };
+    }
+    if (!field) return { waiting: '結算地圖尚未顯示' };
+    if (!returnLabel.test(text) || !enabled(button) || !commission.exposed(button)) {
+      return { waiting: '回營按鈕未就緒或被遮擋' };
+    }
+    return { button };
   }
 
   function readScreen(config, observedMinimap) {
-    const results = [...document.querySelectorAll('#app .u2-scr-result .ir2')].filter(visible);
-    if (results.length) return { type: 'result', key: 'result', button: results.length === 1 ? resultReturn(results[0]) : null };
+    const results = [...document.querySelectorAll(resultScreenSelector)].filter(visible);
+    if (results.length > 1) return { type: 'result', key: 'result', blocked: '同時顯示多個結算畫面。' };
+    const [resultWindow] = results;
+    if (resultWindow) return { type: 'result', key: 'result', resultWindow, ...resultReturn(resultWindow) };
 
     const layers = [...document.querySelectorAll(dialogLayers)].filter(visible);
     const boards = [...document.querySelectorAll('#app .u2-scr-bingo')].filter(visible);
@@ -1032,7 +1048,7 @@
       const heading = clean(layer.querySelector('h1,h2,[class*=title],[role=heading]')?.innerText ?? '');
       return /結算|通關成功|拓荒成功|拓荒失敗|挑戰成功|拓荒結束/u.test(heading);
     });
-    if (result) return { type: 'result', key: 'result', button: null };
+    if (result) return { type: 'result', key: 'result', blocked: '無法核對結算畫面。' };
 
     const hud = document.getElementById('hud');
     const minimap = observedMinimap === undefined ? battleMinimap() : observedMinimap;
@@ -2009,6 +2025,42 @@
       templeOpening: run.battleMap?.name === '時間神殿' ? { phase: 'waiting', cards: [] } : null });
   }
 
+  function handleResult(screen, now) {
+    const entering = run.phase === 'battle';
+    if (entering) {
+      hold([]);
+      run.magnetView?.close();
+      clearCheckpoint();
+      run.done += 1;
+      run.phase = 'result';
+      run.result = { element: screen.resultWindow, expires: now + resultWaitMs };
+    }
+    const stopResult = reason => halt(`已完成 ${run.done} 場，需手動返回營地。${reason}`);
+    if (screen.blocked) return stopResult(screen.blocked);
+    if (screen.type !== 'result' || screen.resultWindow !== run.result.element) return stopResult('原結算畫面已變更。');
+    const reason = screen.waiting ? `（${screen.waiting}）` : '';
+    if (now >= run.result.expires) return stopResult(`等待結算確認逾時${reason}。`);
+    // 停鍵後重新核對畫面，回營前每輪都讀取當下的地圖與按鈕。
+    if (entering || !screen.button) return report(`等待結算確認${reason}。`);
+
+    run.phase = 'commission';
+    run.result = null;
+    run.commission = commission.begin(now);
+    run.travelAt = 0;
+    run.interactionAt = 0;
+    run.interactionRetried = false;
+    run.campSeenAt = 0;
+    run.inventoryBefore = null;
+    run.sale = null;
+    run.saleArm = null;
+    run.saleReturn = null;
+    run.ringAudit = null;
+    run.ringRoster = null;
+    run.ringCheckedAt = null;
+    run.ringLock = null;
+    return click(screen.button, screen, now, '返回營地檢查拓荒委託。');
+  }
+
   function handleCommission(screen, now) {
     hold([]);
     const state = run.commission;
@@ -2237,6 +2289,7 @@
     }
     const screen = readScreen(run.config);
     if (minimapPreset?.inBattle && screen.type === 'result') finishMinimapPreset(['副本已結束']);
+    if (run.phase === 'result') return handleResult(screen, now);
     if (screen.type !== 'battle') {
       if (run.playerRecovery) run.playerRecovery.sample = null;
       if ((['battle', 'launch'].includes(run.phase) && screen.type === 'cards') || run.cardExitAt !== undefined) run.cardExitAt = null;
@@ -2348,27 +2401,7 @@
         if (run.config.stationary) pauseAfterPickup(now);
         return click(screen.button, screen, now, '開啟寶箱。');
       }
-      if (screen.type === 'result' && run.phase === 'battle') {
-        run.magnetView?.close();
-        clearCheckpoint();
-        run.done += 1;
-        if (!screen.button) return halt(`已完成 ${run.done} 場，需手動返回營地。`);
-        run.phase = 'commission';
-        run.commission = commission.begin(now);
-        run.travelAt = 0;
-        run.interactionAt = 0;
-        run.interactionRetried = false;
-        run.campSeenAt = 0;
-        run.inventoryBefore = null;
-        run.sale = null;
-        run.saleArm = null;
-        run.saleReturn = null;
-        run.ringAudit = null;
-        run.ringRoster = null;
-        run.ringCheckedAt = null;
-        run.ringLock = null;
-        return click(screen.button, screen, now, '返回營地檢查拓荒委託。');
-      }
+      if (screen.type === 'result' && run.phase === 'battle') return handleResult(screen, now);
     }
   }
 

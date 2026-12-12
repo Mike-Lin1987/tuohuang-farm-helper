@@ -216,6 +216,7 @@
       button('取消', () => layer.remove()));
     layer.append(notice);
     modal.append(layer);
+    return layer;
   }
 
   function camp() {
@@ -1554,8 +1555,14 @@
     const result = node('section', '', 'ir2 win');
     if (map.name === '時間神殿') record('結算顯示：拓荒成功 時間神殿');
     const title = node('div', '', 'ttl');
-    title.append(node('b', '拓荒成功'), node('i', resultUI === 'wrong-map' ? '未選取的正式地圖' : map.name));
+    const resultMap = node('i', resultUI === 'wrong-map' ? '未選取的正式地圖' : map.name);
+    title.append(node('b', '拓荒成功'), resultMap);
+    let cover;
     const back = button(resultUI ? '回營地' : '回到獵人營地', () => {
+      if (cover?.isConnected || !resultMap.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
+        return record('失敗：從結算過早回營');
+      }
+      if (resultUI === 'no-ack') return record('遊戲未回應回營點擊');
       record('回營地');
       camp();
       if (commissionOpen) showCommission(commissionOpen === 'armed');
@@ -1569,14 +1576,33 @@
       const sell = button('賣出', () => record('失敗：從結算賣出'));
       sell.dataset.act = 'sell';
       const sale = node('div', '結算販售設定', 'sell');
-      sale.hidden = resultUI !== 'sell-open';
+      sale.hidden = resultUI !== 'sell-open' && resultUI !== 'sell-temporary';
       result.append(sell, sale);
+      if (resultUI === 'sell-temporary') setTimeout(() => {
+        sale.hidden = true;
+        record('結算販售提示已移除');
+      }, 800);
       if (resultUI === 'wrong-map') result.append(node('p', map.name));
       if (resultUI === 'confirm') confirmation('等待玩家確認');
-      if (resultUI === 'covered') {
-        const cover = node('div', '', 'fixture-cover');
+      if (resultUI === 'confirm-temporary') {
+        back.disabled = true;
+        setTimeout(() => {
+          const notice = confirmation('等待玩家確認');
+          setTimeout(() => {
+            notice.remove();
+            back.disabled = false;
+            record('結算額外確認已移除');
+          }, 550);
+        }, 350);
+      }
+      if (resultUI === 'covered' || resultUI === 'covered-temporary') {
+        cover = node('div', '', 'fixture-cover');
         Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: 100 });
         document.getElementById('app').append(cover);
+        if (resultUI === 'covered-temporary') setTimeout(() => {
+          cover.remove();
+          record('結算回營遮罩已移除');
+        }, 800);
       }
       if (resultUI === 'duplicate') {
         const decoy = button('回營地', () => record('失敗：點擊重複回營'), 'u2-go');
@@ -1588,6 +1614,18 @@
     result.append(title, footer);
     layer.append(result);
     document.getElementById('app').append(layer);
+    if (resultUI === 'fade') {
+      title.animate([{ opacity: 0, transform: 'scale(1.3)' }, { opacity: 1, transform: 'none' }], {
+        delay: 350, duration: 450, easing: 'cubic-bezier(.2,1.3,.4,1)', fill: 'both',
+      });
+    }
+    if (resultUI === 'disabled-temporary') {
+      back.disabled = true;
+      setTimeout(() => {
+        back.disabled = false;
+        record('結算回營按鈕已啟用');
+      }, 800);
+    }
     saveFixture();
   }
 
@@ -2248,6 +2286,9 @@
   }
 
   document.addEventListener('keydown', event => {
+    if (!event.isTrusted && fixturePhase === 'result' && /^(?:Enter|Arrow)/u.test(event.code)) {
+      record(`失敗：從結算送出 ${event.code}`);
+    }
     keys.add(event.code);
     if (temple && /^Arrow/u.test(event.code) && !temple.beganWalking) {
       temple.beganWalking = true;

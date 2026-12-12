@@ -4,11 +4,11 @@
 
 **使用前請留意帳號風險。** [遊戲正式用戶端的使用提示](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。助手會在遊戲頁面載入腳本，建議僅在獲准的環境中測試。
 
-v0.2.36 新增「一鍵掛網設定」，保留「一般刷圖」和「刷 Reboot 戒指」。如讀到已移除的單人炎魔模式或不相容的接續紀錄，請手動回營後重新開始。多人房、炎魔及獎勵畫面由玩家操作。
+v0.2.37 修正單人副本結算時，標題還在淡入或回營按鈕暫時不能點就停止的問題。助手會在同一個結算畫面等候最多 4 秒，確認地圖和按鈕後只點一次回營。多人房、炎魔及獎勵畫面仍由玩家操作。
 
 ## 開始使用
 
-手動安裝或更新請下載 `tuohuang-farm-helper-v0.2.36.zip`。需在 Windows 啟用自動更新時，請下載 `tuohuang-farm-helper-windows-v0.2.36.zip`。[v0.2.36 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.36) · [繁體中文安裝指南](INSTALL-zh-TW.md)
+手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.37/tuohuang-farm-helper-v0.2.37.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.37/tuohuang-farm-helper-windows-v0.2.37.zip)。[v0.2.37 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.37) · [繁體中文安裝指南](INSTALL-zh-TW.md)
 
 1. 等目前這一局結束並回到營地。
 2. 解壓手動安裝 ZIP。在 Chrome 開啟 `chrome://extensions`，啟用「開發人員模式」，用「載入未封裝項目」選取包含 `manifest.json` 的資料夾。使用專案原始碼時，請選 `chrome-extension` 資料夾。
@@ -96,7 +96,9 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 ## 每場拓荒委託
 
-單人一般關卡結算時，助手只點回營按鈕，略過「再打一場」與結算賣出。先核對「拓荒委託」，再處理鎖戒與摩根。若已有待確認的賣裝或其他對話，請手動處理。
+單人一般關卡結算時，助手會停下走位，略過「再打一場」與結算賣出。看到「等待結算確認」時，請保持遊戲分頁可見。地圖和回營按鈕一旦可確認，助手就會點回營，接著先核對「拓荒委託」，再依設定處理鎖戒與摩根。
+
+若等候超過 4 秒、出現販售或確認視窗，或地圖與本場不符，助手會說明原因並停止。按 F8 也能中止等候。若畫面已提示「需手動返回營地」，請先核對戰利品和對話，再手動回營重新開始。
 
 同名裝備可自選時，助手從選擇列中可辨識的未鎖裝備依綠、藍、紫順序挑最低品階。遊戲最多顯示九個候選，未顯示的物品不列入比較。選定後會重查選取狀態、品階、圖示與該件識別值，再送出單件委託，等原格蓋星才計入。只有一件時，遊戲不顯示識別值，依遊戲提供的可交付狀態與格內實物核對。
 
@@ -122,7 +124,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 - 可選 14 種職業，包含龍魔導與影武者。切換職業會載入各自的下拉選項和儲存的配法。龍魔導與影武者的起手技能預設未設定。技能清單會累積已看過的卡片。也可以在遊戲打開同職業的「天賦」頁，按助手的「讀取遊戲天賦」，或在「補充技能清單」加入其他卡名。
 - 一般刷圖可選冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界及時間神殿（建議 Lv.130～150）。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。 [官方遊戲入口](https://tuohuang.app/game/)
-- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.36/docs/project/map-analysis-v025.md)
+- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.37/docs/project/map-analysis-v025.md)
 - 「起手優先技能 1／2」各可從下拉選一招。開場先依「自動移除優先」的順序移除當前牌面上列名的技能，即使同手已經出現技能 1。每次移除都會換掉整手，助手會等新牌顯示完整再判斷。
 - 沒有可移除的指定技能時，先選起手技能 1。缺技能 1 就用「重抽」，即使還有移除次數也會重抽。確認重抽用完後，牌面有技能 2 就先拿，後續升級再找技能 1。兩招都沒出現時會等你手動選卡，選完繼續。只設定一個起手欄位時，就找該欄的技能。
 - 優先、紅橙優先和自動移除優先可從下拉選單加入多招，再用上下箭頭調整順序。每一列可從下拉選單替換技能或移除該順位。
