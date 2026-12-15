@@ -157,7 +157,19 @@ async function verifySelectionDuringMovement(browser) {
   await diagonal.context.close();
 }
 
-async function verifyStationaryAnchor(browser) {
+async function expectStandingHere(page, expectedX) {
+  const player = page.locator('#hud .ih');
+  await page.waitForFunction(() => !document.querySelector('.fixture-battle-controls').dataset.directions);
+  const presses = await directionPresses(page);
+  const stoppedX = Number(await player.getAttribute('data-player-x'));
+  assert.ok(Math.abs(stoppedX - expectedX) <= 0.015, `站樁位置 ${stoppedX} 應在 ${expectedX} 附近`);
+  await page.waitForTimeout(1100);
+  assert.equal(await directionPresses(page), presses, '拾取或目標消失後不能再往原點送方向鍵');
+  assert.equal(Number(await player.getAttribute('data-player-x')), stoppedX);
+  assert.equal(await battleControls(page).getAttribute('data-directions'), '');
+}
+
+async function verifyStationaryPickup(browser) {
   const { page, context, errors } = await open(browser, 'auto-resume-trial=hud&start-player-x=0.76');
   const autoResume = panel(page).getByLabel('自動接續本場');
   await autoResume.uncheck();
@@ -176,10 +188,33 @@ async function verifyStationaryAnchor(browser) {
   await click(page, '顯示玩家白點');
   await page.waitForFunction(() => /ArrowLeft/u.test(document.querySelector('.fixture-battle-controls').dataset.directions));
   await wait(page, '#events', /走到裝備/u);
-  await wait(page, '[role=status]', /正在回到原站樁點/u);
   await wait(page, '[role=status]', /原地站樁，等待下一件掉落/u);
+  await expectStandingHere(page, 0.715);
+  await click(page, '模擬升級卡');
+  await wait(page, '#events', /選擇 迴旋斬/u);
+  await wait(page, '[role=status]', /原地站樁，等待下一件掉落/u);
+  await expectStandingHere(page, 0.715);
   assert.deepEqual(errors, []);
   await context.close();
+
+  const vanished = await open(browser, 'auto-resume-trial=hud&start-player-x=0.76');
+  try {
+    const config = panel(vanished.page).getByText('職業、技能與關卡', { exact: true });
+    await config.click();
+    await panel(vanished.page).getByLabel('走位模式').selectOption('stationary-pickup');
+    await config.click();
+    await launchManually(vanished.page);
+    await wait(vanished.page, '[role=status]', /原地站樁，等待下一件掉落/u);
+    await click(vanished.page, '模擬附近掉落');
+    await vanished.page.waitForFunction(() => Number(document.querySelector('#hud .ih').dataset.playerX) <= 0.742);
+    await control(vanished.page, '移除掉落裝備').evaluate(button => button.click());
+    await wait(vanished.page, '[role=status]', /原地站樁，等待下一件掉落/u);
+    await expectStandingHere(vanished.page, 0.735);
+    assert.doesNotMatch(await text(events(vanished.page)), /走到裝備/u);
+    assert.deepEqual(vanished.errors, []);
+  } finally {
+    await vanished.context.close();
+  }
 }
 
 async function verifyIceField(browser) {
@@ -223,9 +258,9 @@ async function verifyIceField(browser) {
     await click(standing.page, '冰原近處裝備');
     await wait(standing.page, '#events', /走到裝備/u);
     await wait(standing.page, '[role=status]', /在冰原中央等待掉落/u);
-    assert.equal(await battleControls(standing.page).getAttribute('data-directions'), '');
+    await expectStandingHere(standing.page, 0.545);
     assert.deepEqual(standing.errors, []);
-    console.log('冰原站樁拾取回歸通過：從邊緣回到中央，拾取後返回定位點並放開方向鍵。');
+    console.log('冰原站樁拾取回歸通過，從邊緣回到安全區後撿取裝備，留在拾取處。');
   } finally {
     await standing.context.close();
   }
@@ -297,6 +332,10 @@ async function verifyTerrace(browser) {
     await wait(center.page, '[role=status]', /在露臺中央島等待/u);
     await wait(bridge.page, '[role=status]', /在露臺中央島等待/u);
     assert.ok(await directionPresses(bridge.page) > 0, '從中央橋上接手需要實際走回中央');
+    await click(bridge.page, '露臺中央掉落');
+    await wait(bridge.page, '#events', /走到裝備/u);
+    await wait(bridge.page, '[role=status]', /在露臺中央島等待/u);
+    await expectStandingHere(bridge.page, 0.548);
     await wait(outer.page, '[role=status]', /露臺回程沒有進展/u);
     assert.equal(await directionPresses(outer.page), 0, '外圍沒有確認可走的回程時維持停步');
     assert.deepEqual([...center.errors, ...bridge.errors, ...outer.errors], []);
@@ -376,7 +415,7 @@ async function verify() {
     await verifyCardExposureOnNarrowResume(browser);
     await verifyOverlappingCardsOnResume(browser);
     await verifySelectionDuringMovement(browser);
-    await verifyStationaryAnchor(browser);
+    await verifyStationaryPickup(browser);
     const main = await open(browser, 'auto-resume-trial=opening');
     const { context, page } = main;
     await quiet(page);
@@ -384,7 +423,7 @@ async function verify() {
     assert.equal(await panel(page).getByLabel('自動接續本場').isChecked(), true);
     await panel(page).locator('#round-limit').fill('2');
     await panel(page).getByText('職業、技能與關卡', { exact: true }).click();
-    await panel(page).getByLabel('遊戲畫面可見時，失焦繼續刷圖').uncheck();
+    await panel(page).getByLabel('遊戲畫面可見時，失焦仍繼續', { exact: true }).uncheck();
     await panel(page).getByText('職業、技能與關卡', { exact: true }).click();
     await launchManually(page);
     await wait(page, '#events', /選擇 迴旋斬/u);

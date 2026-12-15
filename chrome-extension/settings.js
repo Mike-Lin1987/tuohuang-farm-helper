@@ -2,7 +2,7 @@
   'use strict';
 
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
-    openingSkills, removalName, retainedSkills } = globalThis.TuohuangRules;
+    openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills } = globalThis.TuohuangRules;
   const { saleCeiling, saleCeilings } = globalThis.TuohuangMerchant;
   const storageKey = 'tuohuang-farm-settings';
   const presetKey = 'tuohuang-farm-preset-v1';
@@ -25,23 +25,25 @@
     const field = id => panel.getElementById(id);
     const fields = field('settings-fields');
     const mode = field('farm-mode');
+    const challengeBattle = () => mode.value === 'challenge-battle';
     const sale = field('farm-sale-ceiling');
+    const checkCommission = field('farm-check-commission');
     const movement = field('farm-movement');
     const autoResume = field('farm-auto-resume');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
     const map = field('farm-map');
     const difficulty = field('farm-difficulty');
-    const opening = field('farm-opening');
-    const secondOpening = field('farm-opening-second');
-    const fallback = field('farm-fallback');
+    const openers = ['farm-opening', 'farm-opening-second', 'farm-opening-third', 'farm-opening-fourth'].map(field);
+    const openingMigration = field('farm-opening-migration');
     const custom = field('farm-custom-skill');
     const lists = [
       { key: 'skills', name: '優先技能', id: 'farm-priority' },
-      { key: 'premiumSkills', name: '紅橙優先', id: 'farm-premium' },
       { key: 'removeSkills', name: '自動移除優先', id: 'farm-removal' },
     ].map(list => ({ ...list, rows: field(list.id), add: field(list.id + '-add'), summary: field(list.id + '-summary') }));
     const initial = load() ?? {};
+    const migratedChallenge = initial.mode === 'raid-skills';
+    let migrationPaused = migratedChallenge || initial.challengeResumePaused === true;
     let preferences = initial;
     let plan;
     let normalMap = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
@@ -60,7 +62,9 @@
     }
 
     function syncAutoResume() {
-      autoResume.checked = preset.autoResume || (load() ?? preferences).autoResume !== false;
+      const saved = load() ?? preferences;
+      autoResume.checked = !(challengeBattle() && (migrationPaused || saved.challengeResumePaused === true)) &&
+        (preset.autoResume || saved.autoResume !== false);
     }
 
     function savePreset(changes) {
@@ -119,8 +123,15 @@
     }
 
     function savePlan(changes) {
+      const current = load() ?? preferences;
+      const legacyNames = skillNames(current.plans?.[job.value]?.premiumSkills);
       plan = skillPlan(job.value, { ...plan, ...changes });
-      save({ plans: { ...(load() ?? preferences).plans, [job.value]: plan } });
+      const update = { plans: { ...current.plans, [job.value]: plan } };
+      if (legacyNames.length) {
+        const previous = Array.isArray(current.seen?.[job.value]) ? current.seen[job.value] : [];
+        update.seen = { ...current.seen, [job.value]: skillNames([...previous, ...legacyNames]) };
+      }
+      save(update);
       showSkills();
     }
 
@@ -128,10 +139,10 @@
       const selected = plan[list.key];
       const removing = list.key === 'removeSkills';
       const candidates = removing ? skillNames(names.map(removalName)) : names;
-      const excluded = removing ? retainedSkills(plan).map(removalName) : [plan.fallback];
+      const excluded = removing ? retainedSkills(plan).map(removalName) : [];
       const unavailable = name => {
         if (selected.includes(name)) return '已在此清單';
-        if (excluded.includes(name)) return removing ? '已設為保留' : '已設為備選';
+        if (excluded.includes(name)) return '已設為保留';
         return '';
       };
       list.summary.textContent = `${list.name}（${selected.length}）`;
@@ -179,11 +190,16 @@
       const learned = preferences.seen?.[job.value];
       const available = skillNames([
         ...(skillSuggestions[job.value] ?? []), ...(Array.isArray(learned) ? learned : []),
-        ...openingSkills(plan), ...plan.skills, ...plan.premiumSkills, plan.fallback, ...plan.removeSkills,
+        ...skillNames(preferences.plans?.[job.value]?.premiumSkills), ...openingSkills(plan), ...plan.skills, ...plan.removeSkills,
       ]);
-      setOptions(opening, available, plan.opening, '未設定', name => name === plan.secondOpening ? '已選為第二技能' : '');
-      setOptions(secondOpening, available, plan.secondOpening, '未設定', name => name === plan.opening ? '已選為第一技能' : '');
-      setOptions(fallback, available, plan.fallback, '未設定');
+      const openingOptions = skillNames(available.map(removalName));
+      for (const [index, choice] of openers.entries()) {
+        setOptions(choice, openingOptions, plan[openingKeys[index]], '未設定', name => {
+          const occupied = openingKeys.findIndex(key => plan[key] === name);
+          return occupied >= 0 && occupied !== index ? `已選為第 ${occupied + 1} 順位` : '';
+        });
+      }
+      openingMigration.hidden = !plan.thirdOpening || legacyThirdOpening(preferences.plans?.[job.value]) !== plan.thirdOpening;
       for (const list of lists) showList(list, available);
     }
 
@@ -193,38 +209,47 @@
     }
 
     function showSummary() {
+      const summary = panel.getElementById('farm-summary');
+      const detail = panel.getElementById('farm-summary-detail');
+      if (challengeBattle()) {
+        summary.textContent = `${job.value} · 少林寺／炎魔`;
+        detail.textContent = '自動戰鬥';
+        return;
+      }
       const reboot = mode.value === 'reboot';
-      const modes = `${reboot ? ' · 刷 R 戒' : ''} · ${movementModes[movement.value]}`;
-      const details = `${modes} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
-      panel.getElementById('farm-summary').textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}${details}`;
+      summary.textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}`;
+      detail.textContent = `${reboot ? '刷 R 戒 · ' : ''}${movementModes[movement.value]} · ${checkCommission.checked ? '檢查委託' : '略過委託'} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
     }
 
     function saveRunOptions() {
-      if (mode.value !== 'reboot') normalMap = map.value;
+      if (mode.value === 'normal') normalMap = map.value;
       save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
         saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
-        continueWhenUnfocused: continueWhenUnfocused.checked });
+        continueWhenUnfocused: continueWhenUnfocused.checked, checkCommission: checkCommission.checked });
       showSummary();
     }
 
     function showRunMap() {
       const reboot = mode.value === 'reboot';
       map.value = reboot ? rebootMap : normalMap;
-      map.disabled = reboot;
+      map.disabled = reboot || challengeBattle();
       saveRunOptions();
     }
 
     job.replaceChildren(...jobs.map(name => new Option(name, name)));
     map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
     job.value = jobs.includes(initial.job) ? initial.job : profile.job;
-    mode.value = initial.mode === 'reboot' ? 'reboot' : 'normal';
+    mode.value = migratedChallenge ? 'challenge-battle' :
+      ['normal', 'reboot', 'challenge-battle'].includes(initial.mode) ? initial.mode : 'normal';
+    if (migratedChallenge) save({ mode: mode.value, challengeResumePaused: true });
     sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
     sale.value = saleCeiling(initial.saleCeiling);
+    checkCommission.checked = initial.checkCommission !== false;
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
     movement.value = Object.hasOwn(movementModes, initial.movement) ? initial.movement :
       (initial.stationary === true ? 'stationary-pickup' : 'patrol');
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
-    autoResume.checked = initial.autoResume !== false;
+    syncAutoResume();
     const savedDifficulty = typeof initial.difficulty === 'string' ? clean(initial.difficulty) : profile.difficulty;
     setOptions(difficulty, skillNames([...difficulties, savedDifficulty]), savedDifficulty, '使用遊戲目前難度');
     showPlan();
@@ -238,22 +263,27 @@
     });
     map.addEventListener('change', saveRunOptions);
     difficulty.addEventListener('change', saveRunOptions);
-    mode.addEventListener('change', showRunMap);
+    mode.addEventListener('change', () => {
+      showRunMap();
+      syncAutoResume();
+    });
     sale.addEventListener('change', saveRunOptions);
+    checkCommission.addEventListener('change', saveRunOptions);
     movement.addEventListener('change', saveRunOptions);
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
     autoResume.addEventListener('change', () => {
       if (preset.autoResume) savePreset({ autoResume: false });
-      save({ autoResume: autoResume.checked });
+      if (challengeBattle()) migrationPaused = false;
+      save(challengeBattle() ? { autoResume: autoResume.checked, challengeResumePaused: false } : { autoResume: autoResume.checked });
     });
     window.addEventListener('storage', event => {
       if (autoResume.isConnected && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) {
         syncAutoResume();
       }
     }, { signal });
-    opening.addEventListener('change', () => savePlan({ opening: opening.value }));
-    secondOpening.addEventListener('change', () => savePlan({ secondOpening: secondOpening.value }));
-    fallback.addEventListener('change', () => savePlan({ fallback: fallback.value }));
+    for (const [index, choice] of openers.entries()) {
+      choice.addEventListener('change', () => savePlan({ [openingKeys[index]]: choice.value }));
+    }
     for (const { add, key } of lists) add.addEventListener('change', () => {
       if (add.value) savePlan({ [key]: [...plan[key], add.value] });
     });
@@ -292,11 +322,12 @@
     }
 
     return {
+      challengeBattle,
       autoResume: () => autoResume.checked,
       applyPreset,
       restorePreset,
       savePresetMinimap: minimap => savePreset({ minimap }),
-      retiredMode: initial.mode !== undefined && initial.mode !== mode.value,
+      retiredMode: !migratedChallenge && initial.mode !== undefined && initial.mode !== mode.value,
       runTiming: { mode: initial.runTimingMode, minutes: initial.runTimingMinutes },
       saveRunTiming: (mode, minutes) => save({ runTimingMode: mode, runTimingMinutes: minutes }),
       getConfig(observedJob = job.value) {
@@ -304,7 +335,7 @@
         return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
           difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value),
           stationary: movement.value !== 'patrol', noPickup: movement.value === 'stationary-no-pickup',
-          continueWhenUnfocused: continueWhenUnfocused.checked,
+          continueWhenUnfocused: continueWhenUnfocused.checked, checkCommission: checkCommission.checked,
           plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
       },
       lock(locked) {

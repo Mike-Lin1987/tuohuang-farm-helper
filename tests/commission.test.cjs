@@ -16,14 +16,14 @@ function element({ classes = '', text = '', id, nodes = {}, src, attributes = {}
 }
 
 function card(id, { name = '測試委託', kind = 'item', lit, tier, hidden, count, ready = tier != null,
-  selected, armed, action = armed ? '再點一次' : '上交', src = '/item.png' } = {}) {
+  selected, armed, locked, action = armed ? '再點一次' : '上交', src = '/item.png' } = {}) {
   const nodes = {};
   if (!hidden) nodes[':scope > b'] = [element({ text: name })];
   if (lit) nodes['.stp'] = [element({ text: '★' })];
   if (count) nodes[':scope > em.cn'] = [element({ text: count })];
   if (tier != null) {
     nodes[':scope > .art > span.u2q-own'] = [element({ classes: `u2q-own u2-tier u2-t${tier}`,
-      nodes: { ':scope > img': [element({ src })] } })];
+      nodes: { ':scope > img': [element({ src })], '.lk': locked ? [element()] : [] } })];
   }
   if (ready) nodes[':scope > .act.go'] = [element({ classes: armed ? 'act go arm' : 'act go', text: action })];
   return element({ id, nodes, classes: ['u2q-cell', hidden ? 'hid' : `k-${kind}`, lit ? 'lit' : '', ready ? 'rdy' : '',
@@ -88,6 +88,10 @@ test('只選單件綠藍紫裝，保留金紅裝、卷軸、活動資金、多�
   assert.equal(settle(startBoard(), board(excluded), 300).type, 'close');
   const eligible = { ...excluded, 6: card(6, { tier: 2, name: '月靈戟' }), 7: card(7, { tier: 1 }) };
   assert.equal(settle(startBoard(), board(eligible), 300).target.id, '6');
+  const unlocked = board({ 5: card(5, { tier: 1 }) });
+  const locked = board({ 5: card(5, { tier: 1, locked: true }) });
+  assert.notEqual(locked.board.key, unlocked.board.key);
+  assert.equal(settle(startBoard(), locked, 300).type, 'close');
 });
 
 test('同名款式按最低品階選擇，明確釘住 UID，重新排序與同名換圖不會誤判', () => {
@@ -179,6 +183,47 @@ test('已見選擇列即不可退回單件，點選 UID 後要收到重新渲染
   assert.equal(commission.next(reselect, redrawn, 1201).type, 'submit');
 });
 
+test('相同品階與圖示的兩件裝備仍以 UID 確認切換，可接受原按鈕更新選中狀態', () => {
+  const state = startBoard();
+  const active = card(5, { tier: 0, selected: true, armed: true });
+  arm(state, board({ 5: card(5, { tier: 0 }) }), 300);
+  const chosen = choice('target', 299, 0);
+  const previous = choice('previous', 256, 0, { on: true });
+  const pick = settle(state, board({ 5: active }, 9, [chosen, previous]), 600);
+  assert.equal(pick.type, 'pick');
+  assert.equal(pick.button, chosen);
+  state.target = pick.target;
+  commission.move(state, pick.stage, 800);
+
+  previous.classList.pop();
+  chosen.classList.push('on');
+  const switched = board({ 5: active }, 9, [chosen, previous]);
+  assert.equal(commission.next(state, switched, 850).type, 'wait');
+  assert.equal(commission.next(state, switched, 1150).type, 'wait');
+  assert.equal(commission.next(state, switched, 1151).type, 'submit');
+});
+
+test('關閉檢查時從營地直接繼續，只會關閉可辨識且無待確認操作的委託板', () => {
+  const camp = { type: 'camp', commissionEntry: element() };
+  assert.equal(settle(commission.begin(0, false), camp, 0).type, 'done');
+  const ready = board({ 5: card(5, { tier: 0 }) });
+  const closing = commission.begin(0, false);
+  const close = settle(closing, ready, 0);
+  assert.equal(close.type, 'close');
+  assert.equal(close.button, ready.board.close);
+  commission.move(closing, close.stage, 200);
+  assert.equal(settle(closing, camp, 250).type, 'done');
+  const armed = board({ 5: card(5, { tier: 0, selected: true, armed: true }) });
+  assert.equal(commission.next(commission.begin(0, false), armed, 0).type, 'stop');
+  const processing = board({ 5: card(5, { tier: 0, action: '處理中' }) });
+  assert.equal(commission.next(commission.begin(0, false), processing, 0).type, 'stop');
+  assert.equal(commission.next(commission.begin(0, false), { type: 'commission-confirmation' }, 0).type, 'stop');
+  const unreadable = board({}, 8);
+  const skipping = commission.begin(0, false);
+  assert.equal(commission.next(skipping, unreadable, 0).type, 'wait');
+  assert.equal(commission.next(skipping, unreadable, 8001).type, 'stop');
+});
+
 test('結算後可接續已開啟的完整委託板，已由手動預備的委託不得代送', () => {
   const purple = board({ 5: card(5, { tier: 2, name: '月靈戟', count: '1/1' }) });
   const state = commission.begin(0);
@@ -228,6 +273,24 @@ test('超過 350ms 才提交同一個已確認候選，驗收準確蓋章後讀�
   assert.equal(settle(state, acknowledged, 1150).target.id, '6');
 });
 
+test('重選須重新等超過 350ms，首擊的原始截止仍生效', () => {
+  const ready = board({ 5: card(5, { tier: 1 }) });
+  const confirmation = board({ 5: card(5, { tier: 1, selected: true, armed: true }) });
+  const selected = startBoard();
+  arm(selected, ready, 300);
+  selected.confirmAt = 800;
+  assert.equal(commission.next(selected, confirmation, 860).type, 'wait');
+  assert.equal(commission.next(selected, confirmation, 1150).type, 'wait');
+  assert.equal(commission.next(selected, confirmation, 1151).type, 'submit');
+
+  const late = startBoard();
+  arm(late, ready, 300);
+  late.confirmAt = 8180;
+  assert.equal(commission.next(late, confirmation, 8230).type, 'wait');
+  assert.equal(commission.next(late, confirmation, 8500).type, 'wait');
+  assert.equal(commission.next(late, confirmation, 8531).type, 'stop');
+});
+
 test('候選發生變化或交付後沒有蓋章時停止，既有星章亦不得回退', () => {
   const original = board({ 5: card(5, { tier: 1 }) });
   const changed = startBoard();
@@ -239,19 +302,20 @@ test('候選發生變化或交付後沒有蓋章時停止，既有星章亦不�
   arm(lateConfirmation, original, 300);
   const armed = board({ 5: card(5, { tier: 1, selected: true, armed: true }) });
   assert.equal(commission.next(lateConfirmation, armed, 8300).type, 'wait');
-  assert.deepEqual(commission.next(lateConfirmation, armed, 8501), {
-    type: 'stop', message: '未收到委託格的「再點一次」確認，已停止販售。',
-  });
+  const late = commission.next(lateConfirmation, armed, 8501);
+  assert.equal(late.type, 'stop');
+  assert.match(late.message, /第 6 格「測試委託」未出現「再點一次」確認/u);
 
   const awaiting = startBoard();
   arm(awaiting, original, 300);
   assert.equal(settle(awaiting, armed, 900).type, 'submit');
   commission.move(awaiting, 'verify', 1100);
   assert.equal(settle(awaiting, original, 1350).type, 'wait');
-  const unverified = { type: 'stop', message: '送出委託後無法確認該格已蓋章，已停止販售。' };
-  assert.deepEqual(commission.next(awaiting, original, 9101), unverified);
-  assert.deepEqual(commission.next(awaiting, { type: 'camp' }, 9101), unverified);
-  assert.deepEqual(commission.next(awaiting, board({ 5: card(5, { lit: true }) }), 9300), unverified);
+  for (const screen of [original, { type: 'camp' }, board({ 5: card(5, { lit: true }) })]) {
+    const unverified = commission.next(awaiting, screen, 9300);
+    assert.equal(unverified.type, 'stop');
+    assert.match(unverified.message, /送出第 6 格「測試委託」後無法確認蓋章/u);
+  }
   assert.equal(awaiting.delivered, 0);
 
   const regressed = startBoard();

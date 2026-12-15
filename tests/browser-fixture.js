@@ -19,7 +19,13 @@
   const expandedBag = saleTrial === 'expanded' || saleTrial === 'expanded-invalid';
   const equipmentCapacity = expandedBag ? 300 : 240;
   const commissionCase = fixtureOptions.get('commission') || 'empty';
+  const loadingCommission = commissionCase.startsWith('loading-');
+  const linkedCommission = commissionCase.startsWith('loading-linked');
+  const loadingCommissionId = linkedCommission ? 6 : 1;
+  const loadingCommissionName = linkedCommission ? '伊克雷帝迷蹤服' : '紅色公爵套裝';
   const variantCommission = commissionCase.startsWith('variants');
+  const preserveCommissionChoices = commissionCase.endsWith('-in-place');
+  const switchCommissionChoice = commissionCase === 'variants-switch-in-place';
   const commissionOpen = fixtureOptions.get('commission-open');
   const commissionResume = fixtureOptions.has('commission-resume');
   const quickRounds = fixtureOptions.has('quick-rounds');
@@ -33,6 +39,7 @@
   const startPlayerX = Number(fixtureOptions.get('start-player-x') || 0.5);
   const startPlayerY = Number(fixtureOptions.get('start-player-y') || 0.5);
   const difficultyTrial = fixtureOptions.get('new-difficulty');
+  const difficultyMap = fixtureOptions.get('difficulty-map') || '巨大的樹木';
   const modernCards = fixtureOptions.get('modern-cards');
   const nativeMini = fixtureOptions.get('native-mini');
   let nativeZoom = nativeMini === 'max' ? 3.3 : 1;
@@ -50,6 +57,7 @@
   const centerReturnTrial = fixtureOptions.get('center-return');
   const sealedReturn = ['sealed', 'sealed-auto'].includes(centerReturnTrial);
   const castTrial = fixtureOptions.get('cast-trial');
+  const heroCastTrial = fixtureOptions.get('hero-cast-trial');
   const movingCastCards = fixtureOptions.get('moving-cast-cards');
   const levelCardTrial = fixtureOptions.get('level-cards');
   const potionTrial = fixtureOptions.has('potion-trial');
@@ -61,15 +69,17 @@
   const noPickupTrial = fixtureOptions.has('no-pickup');
   const aquaTrial = fixtureOptions.get('aqua-trial');
   const aquaResumed = aquaTrial === 'resume' || aquaTrial === 'melee';
-  const pickupWarningTrial = potionTrial && warningTrial === 'pickup';
+  const aquaPriorityTrial = aquaTrial?.startsWith('priority-');
+  const pickupRouteTrial = potionTrial && ['pickup', 'pickup-control'].includes(warningTrial);
   const distantLoot = standingTrial || checkPickupRange || fixtureOptions.has('distant-loot');
   const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
   let difficulty = fixtureOptions.get('start-difficulty') || '普通';
-  // 用遊戲顯示名稱/區域建立獨立的時間神殿測試資料。
-  const fixtureMaps = [...maps.filter(stage => stage.name !== '時間神殿').map(stage => ({ ...stage,
+  // 時間神殿與未來之門使用獨立的遊戲選關資料。
+  const fixtureMaps = [...maps.filter(stage => !['時間神殿', '未來之門'].includes(stage.name)).map(stage => ({ ...stage,
     band: stage.name === '水世界' ? '110～130' : '10～30' })),
-  { name: '時間神殿', area: '時間神殿', band: '130～150' }];
+  { name: '時間神殿', area: '時間神殿', band: '130～150' },
+  { name: '未來之門', area: '未來之門', band: '150～170' }];
   const templeResumed = ['late', 'resume-opening', 'resume-intro'].includes(templeTrial);
   let map = fixtureMaps.find(stage => stage.name === (aquaResumed ? '水世界' : templeResumed ? '時間神殿' :
     fixtureOptions.get('start-map'))) ??
@@ -87,9 +97,8 @@
   let nestOnlyUntil;
   let nestLootAt;
   let warning;
-  let warningShown;
   let pickupChaseAt;
-  let pickupAvoided;
+  let pickupCrossedBand;
   let healthFill;
   let sawMagnet;
   let openingQuietAt;
@@ -99,7 +108,7 @@
   let exceededPickupRange;
   let standingPickups;
   let lastStandingPickupAt;
-  let standingReturns;
+  let standingStops;
   let battle;
   let castPractice;
   let aqua;
@@ -150,7 +159,8 @@
   let merchantAttempts = 0;
   let pockets = [];
   let nextSlot = 0;
-  const stamped = new Set(commissionCase === 'excluded' ? [0, 1, 2, 3] : [0, 1, 2, 3, 4]);
+  const stamped = new Set(linkedCommission ? [0, 1, 2, 3, 4, 5, 7, 8] :
+    loadingCommission ? [0, 2, 3, 4, 5, 6, 7] : commissionCase === 'excluded' ? [0, 1, 2, 3] : [0, 1, 2, 3, 4]);
   const donationNames = ['委託綠裝', '委託藍裝', '次場委託綠裝'];
   function addItem(tier, name = `測試裝備 ${nextSlot}`, locked = false) {
     const index = String(nextSlot++);
@@ -357,24 +367,26 @@
     const panel = node('div', '', 'u2-root u2-scr-bingo');
     panel.setAttribute('aria-label', '拓荒委託');
     Object.assign(panel.style, { position: 'fixed', left: '25%', top: '8%', background: '#d6e6dd', padding: '12px', zIndex: 10 });
-    const board = node('section', '', 'u2q-board');
-    const header = node('header');
-    const grid = node('div', '', 'u2q-cells');
+    let board = node('section', '', 'u2q-board');
+    let header = node('header');
+    let grid = node('div', '', 'u2q-cells');
     Object.assign(grid.style, { display: 'grid', gridTemplateColumns: 'repeat(3, 112px)', gap: '5px' });
     const close = button('關閉', () => { record('關閉拓荒委託'); panel.remove(); }, 'u2s-x');
     close.setAttribute('data-act', 'x');
     close.setAttribute('aria-label', '關閉');
-    const reward = button('領獎勵', () => record('失敗：點擊委託獎勵'));
-    reward.setAttribute('data-l', '0');
     let selection = prepared === true ? 5 : null;
     let armedAt = selection === null ? 0 : performance.now();
     let pending = false;
     let changed = false;
     let pickedUID = null;
+    let loading = loadingCommission;
+    let repainted = false;
+    let delayedPaint = false;
 
     const missions = Array.from({ length: 9 }, (_, id) => ({ name: `已交委託 ${id}`, kind: 'quest' }));
-    for (const id of [5, 6, 7, 8]) missions[id] = null;
-    if (['deliver', 'changed', 'failed', 'covered', 'unknown'].includes(commissionCase)) {
+    for (const id of linkedCommission ? [] : loadingCommission ? [8] : [5, 6, 7, 8]) missions[id] = null;
+    if (loadingCommission) missions[loadingCommissionId] = { name: loadingCommissionName, kind: 'item' };
+    if (['deliver', 'changed', 'failed', 'covered', 'helper-covered', 'unknown'].includes(commissionCase)) {
       missions[5] = { name: donationNames[0], kind: 'item' };
       missions[6] = { name: donationNames[1], kind: 'item' };
       missions[7] = { name: donationNames[2], kind: 'item' };
@@ -403,18 +415,67 @@
       return img;
     };
 
-    function drawCommission() {
-      grid.replaceChildren();
-      header.replaceChildren();
+    function assembleBoard() {
+      const reward = button('領獎勵', () => record('失敗：點擊委託獎勵'));
+      reward.setAttribute('data-l', '0');
+      board.append(header);
+      if (linkedCommission) board.insertAdjacentHTML('beforeend',
+        '<svg class="u2q-lines" aria-hidden="true" style="position:absolute;pointer-events:none"></svg>');
+      board.append(grid, reward);
+    }
+
+    function drawCommissionLinks() {
+      const lines = ['s', 'o', 'w', 'f'].map(name => {
+        const group = name === 's' ? '<g transform="translate(0 2)">' : '<g>';
+        const pathClass = name === 'f' && !loading ? `${name} new` : name;
+        return `${group}<path class="${pathClass}" pathLength="1" d="M-1.5 2.3L100 100"/></g>`;
+      }).join('');
+      board.querySelector('.u2q-lines').innerHTML = lines;
+      const offset = loading ? 0 : 4;
+      const stamp = `<svg class="u2q-cl" aria-hidden="true"><g transform="translate(${offset} -3)">${lines}</g></svg>`;
+      for (const cell of grid.querySelectorAll('.u2q-cell.lit')) cell.insertAdjacentHTML('afterbegin', stamp);
+      if (repainted && commissionCase === 'loading-linked-fake') {
+        grid.querySelector(`[data-c="${loadingCommissionId}"]`).insertAdjacentHTML('afterbegin', stamp);
+      }
+      if (repainted && commissionCase === 'loading-linked-lock') {
+        const lock = node('i', '', 'lk');
+        grid.querySelector(`[data-c="${loadingCommissionId}"] .u2q-own`).append(lock);
+        lock.remove();
+      }
+      if (repainted && commissionCase === 'loading-linked-control') {
+        board.querySelector('.u2q-lines').insertAdjacentHTML('beforeend',
+          '<foreignObject><button data-act="re">換格</button></foreignObject>');
+      }
+    }
+
+    function drawCommission(replaceGrid = false) {
+      const oldBoard = linkedCommission && board.isConnected ? board : null;
+      if (oldBoard) {
+        board = board.cloneNode(false);
+        header = header.cloneNode(false);
+        grid = grid.cloneNode(false);
+      }
+      const previousChoices = preserveCommissionChoices && selection === 5 && header.querySelector('.u2q-bar.pk');
+      const paintGrid = replaceGrid && !oldBoard ? grid.cloneNode(false) : grid;
+      paintGrid.replaceChildren();
+      if (!previousChoices) header.replaceChildren();
       missions.forEach((mission, id) => {
         const candidates = mission ? pockets.filter(entry => entry.name === mission.name && !entry.locked && entry.tier !== '4') : [];
         if (variantCommission) candidates.sort((a, b) => Number(b.uid === pickedUID) - Number(a.uid === pickedUID) ||
-          Number(Boolean(a.affixed)) - Number(Boolean(b.affixed)) || Number(a.tier) - Number(b.tier));
+          Number(Boolean(a.affixed)) - Number(Boolean(b.affixed)) ||
+          (switchCommissionChoice ? Number(b.tier) - Number(a.tier) : Number(a.tier) - Number(b.tier)));
         const item = candidates[0];
         const lit = stamped.has(id);
         const ready = !lit && (item || mission?.consumable || mission?.kind === 'gold');
         const armed = ready && selection === id;
         const card = button('', event => {
+          if (loading) {
+            if (commissionCase === 'loading-deadline' && !delayedPaint) {
+              delayedPaint = true;
+              setTimeout(finishLoading, 7500);
+            }
+            return record(`委託載入中未接受首點（${repainted ? '新格' : '快取格'}）`);
+          }
           if (event.target.closest('.re')) return record('失敗：試圖換格');
           if (!ready || mission.multiple || !item || /Reboot/u.test(item.name)) {
             return record(`失敗：點擊禁止的委託格 ${id}`);
@@ -433,7 +494,7 @@
             confirmation(`要交出去的這件「${item.name}」有詞條。交出去就拿不回來，確定要上交嗎？`);
             record('開啟委託額外確認');
             return;
-          } else if (commissionCase === 'failed') {
+          } else if (['failed', 'loading-unverified'].includes(commissionCase)) {
             pending = true;
             record(`委託格 ${id} 送出但未蓋章`);
           } else if (changed) {
@@ -441,6 +502,7 @@
           } else {
             selection = null;
             if (variantCommission && id === 5) record(`委託實際扣除 ${item.uid} 品階 ${item.tier}`);
+            if (loadingCommission) record(`委託實際扣除 ${item.uid} 品階 ${item.tier}`);
             stamped.add(id);
             pockets = pockets.filter(entry => entry !== item);
             record(`交付委託格 ${id} ${item.name}`);
@@ -450,6 +512,11 @@
           selection === id ? 'sel' : ''].join(' '));
         card.dataset.c = id;
         card.style.minHeight = '58px';
+        if (id === 5 && commissionCase === 'helper-covered') {
+          const helper = document.getElementById('tuohuang-farm-controls').getBoundingClientRect();
+          Object.assign(card.style, { position: 'fixed', left: `${helper.right - 70}px`,
+            top: `${helper.top + 16}px`, width: '100px' });
+        }
         if (mission) card.append(node('b', mission.name));
         else card.append(node('span', '?'));
         if (lit) card.append(node('span', '★', 'stp'));
@@ -459,14 +526,22 @@
           const img = itemIcon(item, id);
           if (item) {
             const own = node('span', '', `u2q-own u2-tier u2-t${item.tier}`);
+            if (repainted && commissionCase === 'loading-metadata-change') own.dataset.tip = 'gear:changed';
             own.append(img);
             art.append(own);
           } else art.append(img);
           card.append(art, node('span', commissionCase === 'unknown' ? '未知按鈕' :
             pending && id === selection ? '處理中' : armed ? '再點一次' : '上交', armed ? 'act go arm' : 'act go'));
         } else if (!lit && mission) card.append(node('span', '換格', 'act re'));
-        grid.append(card);
+        paintGrid.append(card);
         if (armed && variantCommission && candidates.length > 1) {
+          if (previousChoices) {
+            for (const control of previousChoices.querySelectorAll('button[data-pick]')) {
+              control.classList.toggle('on', control.dataset.pick === item.uid);
+            }
+            record('委託已更新選中標記並沿用原候選按鈕');
+            return;
+          }
           const row = node('div', '', 'u2q-bar pk');
           row.append(node('em', '交哪一件'));
           for (const candidate of candidates.slice(0, 9)) {
@@ -486,12 +561,73 @@
           header.append(row);
         }
       });
+      if (oldBoard) {
+        assembleBoard();
+        oldBoard.replaceWith(board);
+        drawCommissionLinks();
+      } else if (replaceGrid) {
+        grid.replaceWith(paintGrid);
+        grid = paintGrid;
+      }
     }
 
     drawCommission();
-    board.append(header, grid, reward);
+    assembleBoard();
     panel.append(close, board);
     document.getElementById('app').append(panel);
+    if (linkedCommission && commissionCase !== 'loading-linked-only') drawCommissionLinks();
+    function finishLoading() {
+      if (!panel.isConnected) return;
+      if (commissionCase === 'loading-linked-only') {
+        loading = false;
+        drawCommissionLinks();
+        return record('委託只新增連線並沿用九格');
+      }
+      if (commissionCase === 'loading-no-redraw') {
+        loading = false;
+        return record('委託載入完成並沿用九格');
+      }
+      if (commissionCase === 'loading-transient-selection') {
+        const card = grid.querySelector('[data-c="1"]');
+        card.classList.add('sel');
+        card.classList.remove('sel');
+        record('委託格短暫預選後還原');
+      } else if (commissionCase === 'loading-transient-dialog') {
+        const warning = node('div', '確定要上交嗎？');
+        warning.setAttribute('role', 'alertdialog');
+        modal.append(warning);
+        warning.remove();
+        record('委託短暫額外對話後移除');
+      } else if (commissionCase === 'loading-transient-lock') {
+        const owned = grid.querySelector('[data-c="1"] .u2q-own');
+        const lock = node('span', '', 'lk');
+        owned.append(lock);
+        lock.remove();
+        record('委託裝備短暫顯示鎖記號');
+      } else if (commissionCase === 'loading-transient-choice') {
+        const pick = node('button', '候選裝備');
+        pick.dataset.pick = '候選-1';
+        header.append(pick);
+        pick.remove();
+        record('委託短暫候選後移除');
+      }
+      if (linkedCommission) loading = false;
+      repainted = true;
+      drawCommission(true);
+      if (commissionCase !== 'loading-still-busy') loading = false;
+      record('委託同板換新九格');
+    }
+    if (loadingCommission) {
+      record('委託已繪製快取九格');
+      if (commissionCase !== 'loading-deadline') setTimeout(finishLoading, 1800);
+    }
+    if (commissionCase === 'covered-inside') {
+      const alert = node('div', '', 'notice');
+      alert.setAttribute('role', 'alertdialog');
+      alert.style.opacity = '0';
+      alert.append(node('p', '確定要上交嗎？', 'notice-msg'));
+      panel.append(alert);
+    }
     if (commissionCase === 'covered') {
       const overlay = node('div', '遮住委託板的其他視窗');
       overlay.setAttribute('role', 'dialog');
@@ -640,7 +776,7 @@
   }
 
   function chooseCurrentMap(open = false) {
-    const cap = map.name === '巨大的樹木' ? (round ? 3 : 1) : 4;
+    const cap = map.name === difficultyMap ? (round ? 3 : 1) : 4;
     const view = node('section', '出發拓荒', 'u2-root u2-exp');
     view.setAttribute('role', 'dialog');
     view.setAttribute('aria-label', '出發拓荒');
@@ -653,14 +789,14 @@
     diff.innerHTML = `<span class="tx"><em>難度設定</em><b>${difficulty}<i>×2.5</i></b></span>`;
     view.append(diff);
     for (const stage of fixtureMaps) {
-      const locked = difficultyTrial === 'locked-map' && stage.name === '巨大的樹木';
+      const locked = difficultyTrial === 'locked-map' && stage.name === difficultyMap;
       const select = button('', () => {
         record(`${locked ? '誤點鎖定關卡' : '選擇關卡'} ${stage.name}`);
         map = stage;
-        if (map.name === '巨大的樹木' && difficulties.indexOf(difficulty) > cap) difficulty = '普通';
+        if (map.name === difficultyMap && difficulties.indexOf(difficulty) > cap) difficulty = '普通';
         chooseCurrentMap();
       }, `u2-map${stage === map ? ' on' : ''}${locked ? ' off' : ''}`);
-      select.innerHTML = `<b>${stage.name}</b><span>${stage.area}</span><i>${locked ? '未解鎖' : 'Lv.' + stage.band}</i>`;
+      select.innerHTML = `<b>${stage.name}</b><span>${stage.area}</span><i>${locked ? '🔒 通關解鎖' : 'Lv.' + stage.band}</i>`;
       view.append(select);
     }
     if (open) {
@@ -707,7 +843,7 @@
     const lateLevels = [];
     const lateTags = [];
     for (const [name, tag = '', text = '', revealDelay = 0,
-      level = tag === '天賦' ? '啟用 Lv. 1' : tag === '已啟用・升級' ? 'Lv. 1 → 2' : '', levelDelay = 0, tagDelay = 0] of options) {
+      level = tag === '天賦' ? '啟用 Lv. 1' : tag === '已啟用・升級' ? 'Lv. 1 → 2' : '', levelDelay = 0, tagDelay = 0, extras] of options) {
       const control = button('', () => {
         if (reveals.some(animation => animation.playState !== 'finished')) record('牌面尚未完整就選卡');
         if (lateLevels.some(bar => !bar.textContent)) record('天賦底欄尚未顯示就選卡');
@@ -752,6 +888,21 @@
             record(`底欄顯示 ${name} ${level}`);
           }, levelDelay);
         }
+      }
+      if (extras?.tier !== undefined) control.dataset.tier = extras.tier;
+      if (extras?.change) {
+        const [stat, before, arrow, after] = extras.change;
+        const changes = node('ol', '', 'ic-chg');
+        const change = node('li', '');
+        const next = node('em', extras.changeDelay ? '' : after);
+        change.append(node('b', stat), node('span', before), node('i', arrow), next);
+        changes.append(change);
+        control.append(changes);
+        if (extras.changeDelay) setTimeout(() => {
+          if (!control.isConnected) return;
+          next.textContent = after;
+          record('冷卻前後值已顯示');
+        }, extras.changeDelay);
       }
       row.append(control);
       if (revealDelay) reveals.push(control.animate([{ opacity: 0 }, { opacity: 1 }],
@@ -870,9 +1021,9 @@
   function pendingTalentCards(scenario) {
     const hit = scenario === 'pending-talent';
     const title = '本局等級提升！Lv. 7';
-    const shield = ['反射之盾', '紅色強化', '', 0, 'Lv. 8 → 9'];
+    const shield = ['反射之盾', '藍色強化', '', 0, 'Lv. 8 → 9'];
     const combo = ['鬥氣爆發', '天賦', '', 0, '啟用 Lv. 10'];
-    const other = ['戰意喪失', '天賦', '', 0, '啟用 Lv. 3'];
+    const other = ['戰意喪失', '已啟用・升級', '', 0, 'Lv. 3 → 4'];
     const skillBar = node('div', '', 'ih-skills');
     battle.append(skillBar);
     let tip;
@@ -902,10 +1053,10 @@
     showTip('聲勢');
     const onTake = name => {
       if (name === combo[0]) pending = false;
-      cards(title, [shield, ['戰意喪失', '已啟用・升級', '', 0, 'Lv. 3 → 4']],
+      cards(title, [shield],
         () => record('完成待抽天賦回放'), 0, hit ? 2 : 0);
     };
-    const hand = scenario === 'pending-talent-unknown' ? [shield] : [shield, other];
+    const hand = scenario === 'pending-talent-unknown' ? [shield] : [other, shield];
     cards(title, hand, onTake, 2, 2, scenario === 'pending-talent-exhausted', (left, reroll) => {
       if (hit && left === 0) return cards(title, [shield, combo], onTake, 2, 0);
       // 遊戲可在同一牌窗重抽到同一手，此時剩餘次數是唯一變化。
@@ -931,6 +1082,31 @@
         reroll.disabled = true;
       }, 3200);
     }
+  }
+
+  function prioritizedLevelCards() {
+    const usual = ['一般首選', '藍色強化'];
+    const red = ['未列清單紅牌', '', '', 0, '', 0, 0, { tier: 4 }];
+    const orange = ['未列清單橙牌', '金色強化'];
+    const activation = ['新啟用被動', '被動', '', 0, '啟用 Lv. 15'];
+    const purple = ['紫牌', '紫色強化'];
+    const lower = ['縮短冷卻', '藍色強化', '', 0, '', 0, 0,
+      { change: ['冷卻', '5秒', '→', '4.6 秒'], changeDelay: 1050 }];
+    const higher = ['冷卻增加', '藍色強化', '', 0, '', 0, 0, { change: ['冷卻', '5秒', '→', '6 秒'] }];
+    const added = ['新增冷卻', '藍色強化', '', 0, '', 0, 0, { change: ['冷卻', '', '新增', '3 秒'] }];
+    const description = ['普通冷卻敘述', '藍色強化', '冷卻 5秒，技能描述提到啟用 Lv. 12'];
+    const third = ['第三技能', '強化・新技能', '', 0, 'Lv. 1'];
+    const fourth = ['第四技能', '強化・新技能', '', 0, 'Lv. 1'];
+    const hands = [
+      [red, third, fourth], [red, fourth], [usual, red, orange, activation], [usual, orange, activation, purple],
+      [usual, purple, activation], [usual, purple, ['冷卻百分比', '藍色強化', '冷卻時間 −8%']],
+      [usual, higher, added, lower], [usual, higher, added, description],
+    ];
+    const next = index => cards(index === 3 ? '選擇強化技能' : '本局等級提升！Lv. 7', hands[index], () => {
+      if (index + 1 < hands.length) next(index + 1);
+      else record('完成六段排序回放');
+    }, 2, 2);
+    next(0);
   }
 
   function launch(reloading = false) {
@@ -982,7 +1158,8 @@
       canvas.style.height = `${aquaCanvas.height}px`;
     }
     const scene = document.createElement('canvas');
-    scene.id = 'gl';
+    scene.id = heroCastTrial && heroCastTrial !== 'no-frame' ? 'cv' : 'gl';
+    if (heroCastTrial === 'no-frame' || fixtureOptions.has('no-scene-capture')) scene.captureStream = undefined;
     scene.width = 768;
     scene.height = 640;
     mini.append(canvas);
@@ -1041,9 +1218,8 @@
     nestOnlyUntil = 0;
     nestLootAt = 0;
     warning = null;
-    warningShown = false;
     pickupChaseAt = 0;
-    pickupAvoided = false;
+    pickupCrossedBand = false;
     sawMagnet = false;
     openingQuietAt = 0;
     spawned = false;
@@ -1052,7 +1228,7 @@
     exceededPickupRange = false;
     standingPickups = 0;
     lastStandingPickupAt = 0;
-    standingReturns = 0;
+    standingStops = 0;
     centerReturn = centerReturnTrial && round === 2 ? { stage: 'outbound' } : null;
     keys.clear();
     if (jobCards) {
@@ -1061,6 +1237,11 @@
       return;
     }
     if (levelCardTrial) {
+      if (levelCardTrial === 'six-step') {
+        prioritizedLevelCards();
+        draw();
+        return;
+      }
       if (levelCardTrial.startsWith('pending-talent')) {
         pendingTalentCards(levelCardTrial);
         draw();
@@ -1103,7 +1284,7 @@
       draw();
       return;
     }
-    if (castTrial) {
+    if (castTrial || heroCastTrial) {
       const name = fixtureJob === '英雄' ? '究極突刺' : fixtureOptions.get('cast-skill') || '瞬步連擊';
       const skillBar = node('div', '', 'ih-skills');
       const mode = castTrial === 'off' ? 'off' : castTrial === 'moving' ? 'mv' : '';
@@ -1112,6 +1293,21 @@
       gear = { x: 0.69, y: 0.50 };
       castPractice = { name, slot, mask, cooldown, firstWalkAt: 0, contactAt: 0, quietAt: 0, nextCast: 0,
         hasTarget: false, finished: false };
+      if (heroCastTrial) {
+        gear.x = fixtureOptions.has('hero-near') ? 0.549 : 0.675;
+        Object.assign(castPractice, { stage: '去程', startedAt: performance.now(), attempts: 0, casts: 0 });
+        if (heroCastTrial === 'priority') {
+          const stats = node('div', '', 'ih-st');
+          const row = node('div', '', 'gr');
+          const bar = node('div', '', 'g');
+          healthFill = node('i', '', 'f');
+          healthFill.style.transform = 'translateX(-10%)';
+          bar.append(healthFill);
+          row.append(bar);
+          stats.append(row);
+          battle.append(stats);
+        }
+      }
       draw();
       return;
     }
@@ -1223,7 +1419,8 @@
       battle.append(stats);
       cards('選一個起手技能', [['迴旋斬']], () => {
         openingQuietAt = performance.now();
-        potion = pickupWarningTrial ? { x: 0.447, y: 0.5 } : { x: 0.477, y: 0.51 };
+        potion = pickupRouteTrial ? { x: 0.447, y: 0.5 } : { x: 0.477, y: 0.51 };
+        if (warningTrial === 'pickup') warning = { ...position, rx: 102, ry: 70 };
         record('血量 71%，地上出現藥水');
       });
       draw();
@@ -1529,7 +1726,9 @@
     if (!reloading && !saleTrial) for (const tier of [['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]) addItem(tier);
     if (!reloading && saleTrial === 'multi' && round === 2) for (const tier of ['1', '2', '3']) addItem(tier);
     if (!reloading && rebootCase && rebootCase !== 'empty') addItem('1', 'Reboot海賊之戒');
-    if (!reloading && commissionCase === 'excluded') {
+    if (!reloading && loadingCommission) {
+      addItem(linkedCommission ? '2' : '1', loadingCommissionName);
+    } else if (!reloading && commissionCase === 'excluded') {
       addItem('3', '委託金裝');
       addItem('4', '委託紅裝');
       addItem('0', '同款裝備 ×2');
@@ -1540,7 +1739,7 @@
       addItem('3', '紫鋼劍');
       if (commissionCase !== 'variants-gold') {
         addItem('0', '紫鋼劍');
-        pockets.at(-1).affixed = commissionCase !== 'variants' && commissionCase !== 'variants-change';
+        pockets.at(-1).affixed = commissionCase === 'variants-affix' || commissionCase === 'single-affix';
         if (commissionCase === 'single-affix') pockets.splice(-2, 1);
       }
       addItem('1', donationNames[1]);
@@ -1555,7 +1754,8 @@
     const result = node('section', '', 'ir2 win');
     if (map.name === '時間神殿') record('結算顯示：拓荒成功 時間神殿');
     const title = node('div', '', 'ttl');
-    const resultMap = node('i', resultUI === 'wrong-map' ? '未選取的正式地圖' : map.name);
+    const wrongMap = fixtureOptions.get('wrong-result-map') || '未選取的正式地圖';
+    const resultMap = node('i', resultUI === 'wrong-map' ? wrongMap : map.name);
     title.append(node('b', '拓荒成功'), resultMap);
     let cover;
     const back = button(resultUI ? '回營地' : '回到獵人營地', () => {
@@ -1868,7 +2068,7 @@
     } else if (!hidePlayer) dot(ctx, position, '#fff', false);
     if (extraWhiteDot) dot(ctx, extraWhiteDot, '#fff', false);
     if (nestTrial) ctx.resetTransform();
-    drawScene(battle.querySelector('#gl'));
+    drawScene(battle.querySelector('#gl, #cv'));
   }
 
   function sizeNativeMinimap(canvas, mini) {
@@ -2132,9 +2332,29 @@
     aqua.castLogged = false;
     aqua.percent.textContent = '100%';
     aqua.bar.hidden = false;
-    aqua.name.textContent = `${stage === 'final' ? '最終 ' : ''}BOSS・海怒斯　Lv.145`;
+    if (stage === 'final' && aquaPriorityTrial) {
+      aqua.deadFinalBar?.remove();
+      aqua.deadFinalBar = null;
+      aqua.phaseStartX = aquaChartPoint(position).x;
+      if (aquaTrial !== 'priority-marker') {
+        const finalBar = aqua.bar.cloneNode(true);
+        finalBar.querySelector('.ih-boss-n').textContent = '最終 BOSS・海怒斯　Lv.145';
+        aqua.finalPercent = finalBar.querySelector('.ih-boss-p');
+        if (aquaTrial === 'priority-before') aqua.bar.before(finalBar);
+        else aqua.bar.after(finalBar);
+      }
+    } else {
+      aqua.name.textContent = stage === 'final' ? '最終 BOSS・海怒斯　Lv.145' : 'BOSS・海怒斯　Lv.135';
+    }
+    if (stage === 'regular' && aquaTrial === 'priority-marker') {
+      aqua.deadFinalBar = aqua.bar.cloneNode(true);
+      aqua.deadFinalBar.querySelector('.ih-boss-n').textContent = '最終 BOSS・海怒斯　Lv.145';
+      aqua.deadFinalBar.querySelector('.ih-boss-p').textContent = '0%';
+      aqua.bar.after(aqua.deadFinalBar);
+      record('東側活王、0% 終王血條與洞窟紅點同時存在');
+    }
     aqua.notice.textContent = stage === 'blocked' ? '最終 BOSS：打倒場上的 BOSS 後出現'
-      : stage === 'regular' ? '最終 BOSS：0:04 後出現' : '';
+      : stage === 'regular' ? '最終 BOSS：0:04 後出現' : aquaPriorityTrial ? '最終 BOSS：0:01 後出現' : '';
     record(stage === 'final' ? '洞窟出現最終海怒斯' :
       stage === 'blocked' ? '終王登場受阻，東側同名海怒斯是前置' : '東側同名海怒斯出現，只有倒數');
     if (stage === 'final' && aquaTrial === 'obscured') record('終王位置被裝備標記完全遮住，仍可見正式主血條');
@@ -2170,9 +2390,14 @@
     if (aqua.stage) {
       const radius = 4 + Math.sin((performance.now() - aqua.stageAt) / 160) * 0.8;
       const boss = aqua.stage === 'final' ? aquaFinal : aquaEast;
-      if (aquaTrial === 'obscured' && aqua.stage === 'final') mark(aquaMapPoint(...boss), '#15131e', 6.2, '#ff3b3b');
-      else mark(aquaMapPoint(...boss), '#ff3b3b', radius, 'rgba(0,0,0,.75)');
+      const obscured = aqua.stage === 'final' && (aquaTrial === 'obscured' || (aquaPriorityTrial && aquaTrial !== 'priority-marker'));
+      if (obscured) mark(aquaMapPoint(...boss), '#15131e', 6.2, '#ff3b3b');
+      else if (!aqua.markerHiddenAt || performance.now() - aqua.markerHiddenAt >= 1900) {
+        mark(aquaMapPoint(...boss), '#ff3b3b', radius, 'rgba(0,0,0,.75)');
+      }
+      if (aqua.deadFinalBar) mark(aquaMapPoint(...aquaFinal), '#ff3b3b', 4.5, 'rgba(0,0,0,.75)');
       if (aqua.stage === 'final') {
+        if (aquaPriorityTrial) mark(aquaMapPoint(...aquaEast), '#ff3b3b', 4, 'rgba(0,0,0,.75)');
         mark(aquaMapPoint(193, 404), '#ff3b3b', 4, 'rgba(0,0,0,.75)');
         mark(aquaMapPoint(490, 352), '', 5, '#ff3b3b');
       }
@@ -2202,14 +2427,29 @@
           : '失敗：助手尚未完成首次停步判定即移動');
       }
     }
-    if (!aqua.stage && aqua.hiddenSince && now - aqua.hiddenSince >= 1500) setAquaStage('regular');
-    if (aqua.stage === 'regular' && now - aqua.stageAt >= 1800) {
-      if (!aqua.earlyMove) record('倒數、隱藏血條與同名中途血條期間均未追擊');
+    if (!aqua.stage && aqua.hiddenSince) {
+      const elapsed = now - aqua.hiddenSince;
+      if (aquaPriorityTrial && elapsed >= 750 && !aqua.zeroBar) {
+        aqua.zeroBar = true;
+        aqua.bar.hidden = false;
+        aqua.percent.textContent = '0%';
+        record('出現 0% 的最終海怒斯血條');
+      }
+      if (aquaPriorityTrial && elapsed >= 1650 && !aqua.unrelatedBar) {
+        aqua.unrelatedBar = true;
+        aqua.name.textContent = 'BOSS・其他首領　Lv.145';
+        aqua.percent.textContent = '100%';
+        aqua.notice.textContent = '最終 BOSS・海怒斯　Lv.145 已被擊倒';
+        record('場上有其他首領，提示為海怒斯擊殺');
+      }
+      if (elapsed >= (aquaPriorityTrial ? 2550 : 1500)) setAquaStage('regular');
+    }
+    if (aqua.stage === 'regular' && !aquaPriorityTrial && now - aqua.stageAt >= 1800) {
       setAquaStage(aquaTrial === 'blocked' ? 'blocked' : 'final');
     }
-    if ((dx || dy) && (!aqua.stage || aqua.stage === 'regular') && !aqua.earlyMove) {
+    if ((dx || dy) && !aqua.stage && !aqua.earlyMove) {
       aqua.earlyMove = true;
-      record('失敗：尾王可追擊前已移動');
+      record('失敗：場上沒有存活的海怒斯時已移動');
     }
     const from = aquaChartPoint(position);
     const norm = Math.hypot(dx, dy) || 1;
@@ -2223,14 +2463,38 @@
       aqua.hitCoast = true;
       record('失敗：碰到不可通行的海岸');
     }
+    const actual = aquaChartPoint(position);
+    if (aquaPriorityTrial && aqua.stage === 'regular' && actual.x >= 335 &&
+        Math.hypot(actual.x - aquaEast[0], actual.y - aquaEast[1]) <= 155) {
+      record('倒數仍在時，確實向東靠近海怒斯');
+      setAquaStage('final');
+    }
+    if (aquaPriorityTrial && aqua.stage === 'final' && !aqua.turnedWest && actual.x < aqua.phaseStartX - 6) {
+      aqua.turnedWest = true;
+      record('東側海怒斯仍存活，已改往西側洞窟');
+    }
+    if (aquaTrial === 'priority-marker' && aqua.stage === 'final') {
+      if (!aqua.markerHiddenAt && Math.hypot(actual.x - aquaFinal[0], actual.y - aquaFinal[1]) <= 20) {
+        aqua.markerHiddenAt = now;
+        aqua.markerHiddenX = actual.x;
+        record('玩家白點靠近後，短暫遮住洞窟紅點');
+      }
+      if (aqua.markerHiddenAt && now - aqua.markerHiddenAt < 1900 && actual.x > aqua.markerHiddenX + 4) {
+        if (!aqua.turnedDuringOcclusion) record('失敗：洞窟紅點被遮住時掉頭回東側');
+        aqua.turnedDuringOcclusion = true;
+      }
+    }
     const insideCave = point => point.x < 205 && point.y > 390;
-    if (aqua.stage === 'final' && !aqua.crossedCave && !insideCave(from) && insideCave(aquaChartPoint(position))) {
+    if (aqua.stage === 'final' && !aqua.crossedCave && !insideCave(from) && insideCave(actual)) {
       aqua.crossedCave = true;
       record('沿南側狹窄水道進入洞窟');
     }
     if (aqua.stage === 'final' && aquaTrial !== 'melee' && !aqua.travelCard && next.y > 270) {
       aqua.travelCard = true;
-      cards('本局等級提升！', [['快速舞斬']], () => record('途中選卡完成，繼續打王'));
+      cards('本局等級提升！', [['快速舞斬']], () => {
+        if ([...keys].some(key => key.startsWith('Arrow'))) record('失敗：選卡時方向鍵仍被按住');
+        record('途中選卡完成，繼續打王');
+      });
     }
     if (aqua.stage === 'final' && aquaTrial === 'warning' && !aqua.warned && next.y > 290) {
       aqua.warned = true;
@@ -2248,15 +2512,9 @@
       healthFill.style.transform = 'translateX(-10%)';
       record('先撿到藥水，血量回到 90%');
     }
-    if (warning && now >= warning.until) {
-      const escaped = Math.hypot((position.x - warning.x) * 6000 / warning.rx,
-        (position.y - warning.y) * 4500 / warning.ry) > 1;
-      record(escaped ? '已躲出紅色預警，恢復追王' : '失敗：玩家未躲出預警');
-      warning = null;
-    }
+    if (warning && now >= warning.until) warning = null;
     if (aqua.stage === 'final' || aqua.stage === 'blocked') {
       const target = aqua.stage === 'final' ? aquaFinal : aquaEast;
-      const actual = aquaChartPoint(position);
       const range = Math.hypot(actual.x - target[0], actual.y - target[1]);
       const attackRange = aquaTrial === 'melee' ? 75 / 16.9 : 8;
       if (range <= attackRange && !dx && !dy) {
@@ -2269,7 +2527,9 @@
             record(aqua.stage === 'final' ? '進入洞窟攻擊範圍，放開方向鍵並由遊戲自動攻擊' : '東側前置王在停步自動攻擊後倒下');
           }
         }
-        aqua.percent.textContent = `${Math.max(1, Math.ceil(100 - (now - aqua.attackAt) / 14))}%`;
+        if (aquaTrial !== 'priority-marker') {
+          (aqua.finalPercent ?? aqua.percent).textContent = `${Math.max(1, Math.ceil(100 - (now - aqua.attackAt) / 14))}%`;
+        }
         if (now - aqua.attackAt >= 1500) {
           if (aqua.stage === 'blocked') setAquaStage('final');
           else {
@@ -2355,6 +2615,114 @@
     draw();
   }
 
+  function tickHeroCastTrial(dx, dy) {
+    const now = performance.now();
+    const cast = castPractice;
+    const moving = dx || dy;
+    const noPickup = heroCastTrial === 'no-pickup';
+    const step = heroCastTrial === 'repeat' ? 0.00065 : 0.0013;
+    const blockDuring = heroCastTrial === 'blocked-pickup' ? '去程' : heroCastTrial === 'blocked-return' ? '回程' : null;
+    if (moving && cast.stage === blockDuring) cast.blockFrom ??= now + 270;
+    const blocked = cast.stage === blockDuring && now >= cast.blockFrom && !cast.unblocked;
+    if (blocked && !cast.blockLogged) {
+      cast.blockLogged = true;
+      record(`${cast.stage}遇到暫時封路，近怪持續存在`);
+    }
+    if (blocked && dy) {
+      cast.unblocked = true;
+      record(`${cast.stage}偵測到受阻，開始繞路`);
+    }
+    if (!blocked || cast.unblocked) {
+      position.x += step * dx;
+      position.y += step * dy;
+    }
+    battle.dataset.castPosition = `${position.x.toFixed(4)},${position.y.toFixed(4)}`;
+    battle.dataset.castKeys = [...keys].filter(key => key.startsWith('Arrow')).join(' ');
+    if (moving && cast.stage === '去程') cast.firstWalkAt ||= now;
+    if (dx < 0 && cast.stage === '回程') cast.returnWalked = true;
+    if (gear && Math.hypot(gear.x - position.x, gear.y - position.y) < 0.009) {
+      gear = null;
+      cast.stage = fixtureOptions.has('hero-near') ? '拾取處' : '回程';
+      cast.quietAt = 0;
+      record(`拾取掉落裝備，進入${cast.stage}`);
+    }
+    const homeDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
+    if (cast.stage === '回程' && cast.returnWalked && homeDistance <= 0.048) {
+      cast.stage = '原點';
+      record('拾取後返回原來範圍');
+    }
+    if (cast.nextCast && moving && cast.heldAfterCast) {
+      cast.heldAfterCast = false;
+      record(`冷卻期間恢復方向鍵（${Math.round(now - cast.castAt)} ms）`);
+    }
+    if (cast.nextCast && now >= cast.nextCast && (noPickup || cast.stage !== cast.castStage)) {
+      cast.nextCast = 0;
+      cast.attempted = false;
+      cast.mask.style.transform = 'scaleY(0)';
+      cast.cooldown.textContent = '';
+      record(`技能冷卻結束（${cast.stage}）`);
+    }
+    const contact = noPickup ? now - cast.startedAt >= 900 : cast.stage === '去程' ?
+      cast.firstWalkAt > 0 && now - cast.firstWalkAt >= 175 : cast.stage === '拾取處' || (cast.stage === '回程' && cast.returnWalked);
+    if (!contact || moving) {
+      cast.quietAt = 0;
+      cast.attempted = false;
+    } else {
+      cast.quietAt ||= now;
+    }
+    const quietMs = cast.quietAt ? now - cast.quietAt : 0;
+    cast.hasTarget = contact && heroCastTrial !== 'no-marker' &&
+      (heroCastTrial !== 'flicker' || quietMs < 65 || quietMs >= 435);
+    if (cast.hasTarget && contact && !cast.contactAt) {
+      cast.contactAt = now;
+      record('近身活怪進入範圍');
+    }
+    if (!cast.hasTarget && contact && heroCastTrial === 'flicker' && !cast.occluded && quietMs >= 65) {
+      cast.occluded = true;
+      record('近身活怪仍在，怪點暫被遮住');
+    }
+    if (heroCastTrial === 'priority') {
+      if (!cast.warningShown && quietMs >= 140) {
+        cast.warningShown = true;
+        warning = { ...position, rx: 86, ry: 74 };
+        record('站定時腳下出現紅色預警');
+      }
+      if (warning && !cast.casts && moving && !cast.warningInterrupted) {
+        cast.warningInterrupted = true;
+        record('失敗：紅圈出現後提早中斷站定');
+      }
+      if (potion && Math.hypot(position.x - potion.x, position.y - potion.y) < 0.010) {
+        potion = null;
+        warning = null;
+        healthFill.style.transform = 'translateX(-10%)';
+        record('撿到優先補血藥水');
+      }
+    }
+    const settleMs = heroCastTrial === 'delayed' ? 775 : 500;
+    if (!cast.nextCast && quietMs >= settleMs && !cast.attempted && !cast.slot.classList.contains('off')) {
+      cast.attempted = true;
+      cast.attempts += 1;
+      if (blocked || (heroCastTrial === 'repeat' && cast.attempts <= 2)) {
+        record(`第 ${cast.attempts} 次完整站定未施放`);
+      } else {
+        cast.nextCast = now + 650;
+        cast.castAt = now;
+        cast.castStage = cast.stage;
+        cast.heldAfterCast = true;
+        if (heroCastTrial !== 'unknown-map') cast.mask.style.transform = 'scaleY(1)';
+        if (heroCastTrial !== 'delayed') cast.cooldown.textContent = '0.7';
+        cast.casts += 1;
+        record(`第 ${cast.casts} 次究極突刺進入冷卻（${cast.stage}，站定 ${Math.round(quietMs)} ms）`);
+        if (heroCastTrial === 'priority' && cast.casts === 1) {
+          potion = { x: position.x - 0.026, y: position.y };
+          healthFill.style.transform = 'translateX(-30%)';
+          record('血量降到 70%，地上出現藥水');
+        }
+      }
+    }
+    draw();
+  }
+
   function tickCenterReturn(dx, dy) {
     const scenario = centerReturn;
     const now = performance.now();
@@ -2416,11 +2784,13 @@
         nest = { x: 0.60, y: 0.50 };
         nestOnlyUntil = performance.now() + 1400;
         record('龍蛋巢出現');
-      } else if (pickupWarningTrial) {
+      } else if (pickupRouteTrial) {
+        warning = null;
         healthFill.style.transform = 'translateX(-30%)';
         record('血量降到 70%');
       } else {
-        chest = standingEdge ? { x: 0.548, y: 0.50 } : distantLoot ? { x: 0.705, y: 0.51 } : { x: 0.551, y: 0.5 };
+        // 三個拾取點的直接路徑都避開原點，能區分折返和正常前往下一件。
+        chest = standingEdge ? { x: 0.478, y: 0.544 } : distantLoot ? { x: 0.705, y: 0.51 } : { x: 0.551, y: 0.5 };
         gear = standingTrial ? null : distantLoot ? { x: 0.64, y: 0.65 } : { x: 0.50, y: 0.542 };
         magnet = standingEdge ? { x: 0.465, y: 0.50 } : potionTrial ? { x: 0.522, y: 0.516 }
           : distantLoot ? { x: 0.553, y: 0.554 } : { x: 0.534, y: 0.518 };
@@ -2433,41 +2803,31 @@
     }
     const dx = Number(keys.has('ArrowRight')) - Number(keys.has('ArrowLeft'));
     const dy = Number(keys.has('ArrowDown')) - Number(keys.has('ArrowUp'));
+    if (heroCastTrial) return tickHeroCastTrial(dx, dy);
     if (castPractice) return tickCastPractice(dx, dy);
     if (temple) return tickTemple(dx, dy);
     if (aqua) return tickAqua(dx, dy);
     if (centerReturn) return tickCenterReturn(dx, dy);
-    const step = pickupWarningTrial ? 0.00075 : 0.0021;
+    const step = pickupRouteTrial ? 0.00075 : 0.0021;
     if (!iceMovementBlocked) {
       position.x += step * dx;
       position.y += step * dy;
     }
-    if (pickupWarningTrial) {
+    if (autoResumeTrial) battle.dataset.playerX = String(position.x);
+    if (pickupRouteTrial) {
       const now = performance.now();
       position.y = Math.max(0.47, Math.min(0.53, position.y));
       if (spawned && potion && dx < 0 && !pickupChaseAt) {
         pickupChaseAt = now;
         record('已出發追拾取：走向補血藥水');
+        if (warningTrial === 'pickup') {
+          warning = { x: 0.47, y: 0.5, rx: 45, ry: 3800, line: true, vertical: true };
+          record('拾取途中，玩家和藥水之間出現紅帶');
+        }
       }
-      if (!warningShown && pickupChaseAt && now - pickupChaseAt >= 100 && position.x <= 0.4955) {
-        warningShown = true;
-        warning = { x: 0.47, y: 0.5, rx: 45, ry: 3800, until: now + 2400, line: true, vertical: true };
-        record('拾取途中，玩家和藥水之間出現紅帶');
-      }
-      if (warning) {
-        if (Math.abs((position.x - warning.x) * 6000) <= warning.rx) {
-          record('失敗：拾取時誤闖紅帶');
-          battle.remove();
-          return;
-        }
-        if (!pickupAvoided && (dx >= 0 || dy !== 0)) {
-          pickupAvoided = true;
-          record('紅帶仍在，已在安全側停步或改向');
-        }
-        if (now >= warning.until) {
-          record('拾取路線的紅帶解除');
-          warning = null;
-        }
+      if (warning?.line && !pickupCrossedBand && (warning.x - position.x) * 6000 > warning.rx) {
+        pickupCrossedBand = true;
+        record('穿過仍在地上的紅帶');
       }
     }
     if (nestTrial) {
@@ -2489,8 +2849,8 @@
         record('龍蛋仍在，已撿到真正裝備');
       }
       const atCenter = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.066;
-      const atStationaryPoint = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.012;
-      if (nestLootAt && (nestTrial === 'stationary' ? atStationaryPoint && !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
+      const atLoot = Math.hypot(position.x - 0.5, position.y - 0.548) <= 0.015;
+      if (nestLootAt && (nestTrial === 'stationary' ? atLoot && !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
         record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，已回到原中央');
         end();
       }
@@ -2498,8 +2858,8 @@
       return;
     }
     const sincePickup = performance.now() - lastStandingPickupAt;
-    if (standingTrial && !standingEdge && lastStandingPickupAt && sincePickup >= 330 && sincePickup <= 540 && (dx || dy)) {
-      record('拾取後未停在原地');
+    if (standingTrial && lastStandingPickupAt && sincePickup >= 330 && sincePickup <= 540 && (dx || dy)) {
+      record('失敗：拾取後未停在原地');
     }
     if (standingTrial && !standingEdge && standingPickups === 2 && sincePickup >= 330 && (dx || dy)) record('最後一件拾取後走動');
     if (!spawned && !movedBeforeDrops && (position.x !== 0.5 || position.y !== 0.5)) {
@@ -2512,9 +2872,10 @@
       battle.dataset.stationaryKeys = [...keys].filter(key => /^Arrow/u.test(key)).join(' ');
       if (centerDistance > 0.070) record('失敗：走出原站樁點的近距離範圍');
       const pickups = standingPickups + Number(!magnet);
-      if (pickups > standingReturns && centerDistance <= 0.012 && !dx && !dy) {
-        standingReturns = pickups;
-        record(`第 ${pickups} 件拾取後回到原站樁點停步`);
+      if (pickups && centerDistance <= 0.014) record('失敗：拾取後折返原站樁點');
+      if (pickups > standingStops && sincePickup >= 330 && !dx && !dy) {
+        standingStops = pickups;
+        record(`第 ${pickups} 件拾取後就地停步`);
       }
     }
     if (!crossedPatrol && centerDistance > 0.067) {
@@ -2527,15 +2888,11 @@
     }
     const status = document.getElementById('tuohuang-farm-controls')?.shadowRoot?.querySelector('[role=status]')?.textContent;
     if (potion && Math.hypot(potion.x - position.x, potion.y - position.y) < 0.011) {
-      if (pickupWarningTrial && (!warningShown || warning || !pickupAvoided)) {
-        record('失敗：未完成避險流程便撿到藥水');
-        battle.remove();
-        return;
-      }
       potion = null;
       healthFill.style.transform = 'translateX(-10%)';
       record('撿到藥水，血量回到 90%');
-      if (pickupWarningTrial) {
+      if (pickupRouteTrial) {
+        record(`藥水路線耗時 ${Math.round(performance.now() - pickupChaseAt)} ms`);
         end();
         return;
       }
@@ -2559,7 +2916,7 @@
           if (!standingTrial) return;
           lastStandingPickupAt = performance.now();
           standingPickups += 1;
-          if (standingPickups === 1) chest = standingEdge ? { x: 0.455, y: 0.50 } : { x: 0.56, y: 0.63 };
+          if (standingPickups === 1) chest = standingEdge ? { x: 0.526, y: 0.538 } : { x: 0.56, y: 0.63 };
           if (standingEdge && standingPickups === 2) {
             chest = { x: 0.68, y: 0.50 };
             record('第三箱出現在原站樁點附近範圍外');
@@ -2577,7 +2934,7 @@
         record('拾取完成後原地等待');
         end();
       }
-    } else if (!pickupWarningTrial && spawned && !chest && !gear && !magnet &&
+    } else if (!pickupRouteTrial && spawned && !chest && !gear && !magnet &&
         !modal.childElementCount && (!distantLoot || centerDistance < 0.064)) {
       if (distantLoot) record('拾取後回到中央');
       end();
@@ -2632,6 +2989,7 @@
         gear = { x: startPlayerX === 0.5 ? 0.65 : startPlayerX - 0.045, y: 0.50 };
         draw();
       }),
+      button('移除掉落裝備', () => { gear = null; draw(); }),
       button('短暫顯示單一近點', () => {
         extraWhiteDot = { x: 0.52, y: 0.55 };
         hidePlayer = true;
@@ -2719,7 +3077,7 @@
         openMerchant();
       } else camp();
     } else camp();
-  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || levelCardTrial || modernCards ||
+  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || heroCastTrial || levelCardTrial || modernCards ||
     (jobCards && fixtureOptions.get('job-cards') === 'battle')) launch();
   else camp();
 })();

@@ -12,6 +12,7 @@ const events = page => page.locator('#events').textContent();
 const inventoryEntries = page => events(page).then(log => (log.match(/^販售帳本 .+$/gmu) ?? [])
   .map(line => JSON.parse(line.slice('販售帳本 '.length))));
 const config = page => panel(page).getByText('職業、技能與關卡', { exact: true });
+const commissionSetting = page => panel(page).getByRole('checkbox', { name: '檢查拓荒委託' });
 
 async function wait(page, locator, expected, timeout = 22000) {
   try {
@@ -27,7 +28,7 @@ async function launch(page) {
   await button('出發').click();
 }
 
-async function trial(browser, { name, ceiling, reboot = false, rounds = 1, extra = '' }, verify) {
+async function trial(browser, { name, ceiling, reboot = false, rounds = 1, extra = '', checkCommission, beforeLaunch }, verify) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
   try {
     await context.addInitScript(() => {
@@ -47,9 +48,15 @@ async function trial(browser, { name, ceiling, reboot = false, rounds = 1, extra
     assert.deepEqual(await field.locator('option').allTextContents(), ['藍色以下', '紫色以下', '金色以下']);
     if (reboot) await panel(page).getByLabel('刷圖模式').selectOption('reboot');
     if (ceiling) await field.selectOption(ceiling);
+    if (checkCommission !== undefined) {
+      const checkbox = commissionSetting(page);
+      assert.equal(await checkbox.isChecked(), true);
+      await checkbox.setChecked(checkCommission);
+    }
     assert.equal(await panel(page).getByLabel('刷圖模式').inputValue(), reboot ? 'reboot' : 'normal');
     assert.equal(await panel(page).getByLabel('關卡').inputValue(), map);
     await config(page).click();
+    if (beforeLaunch) await beforeLaunch(page);
     await launch(page);
     await verify(page);
     assert.deepEqual(exceptions, []);
@@ -102,13 +109,15 @@ async function restored(browser) {
   });
 }
 
-async function multipleRounds(browser) {
-  await trial(browser, { name: 'multi', ceiling: 'purple', rounds: 2 }, async page => {
+async function multipleRounds(browser, checkCommission) {
+  await trial(browser, { name: 'multi', ceiling: 'purple', rounds: 2, checkCommission }, async page => {
     await wait(page, status(page), /已完成 2 場，累計賣出 5 件/u, 35000);
     const entries = await inventoryEntries(page);
     assert.deepEqual(entries.map(entry => entry.sold.map(item => item.uid)),
       [['裝備-0', '裝備-1', '裝備-2'], ['裝備-7', '裝備-8']]);
     assert.deepEqual(entries.map(entry => entry.tiers), [['0', '1', '2'], ['0', '1', '2']]);
+    const log = await events(page);
+    assert.equal((log.match(/^開啟拓荒委託$/gmu) ?? []).length, checkCommission === false ? 0 : 2);
   });
 }
 
@@ -206,11 +215,180 @@ async function commissionChoices(browser, mode, stopMessage) {
     const log = await events(page);
     assert.match(log, /回營地[\s\S]*開啟拓荒委託[\s\S]*開始核對委託格 5 紫鋼劍/u);
     assert.match(log, /交付委託格 6 委託藍裝[\s\S]*關閉拓荒委託[\s\S]*走到摩根/u);
-    if (mode === 'variants') {
+    if (mode === 'variants' || mode === 'variants-switch-in-place') {
       assert.match(log, /委託明確選擇 裝備-1 品階 0[\s\S]*委託實際扣除 裝備-1 品階 0[\s\S]*交付委託格 5 紫鋼劍/u);
+      if (mode === 'variants-switch-in-place') assert.match(log, /委託已更新選中標記並沿用原候選按鈕/u);
     } else {
       assert.doesNotMatch(log, /委託實際扣除|交付委託格 5/u);
     }
+    assert.doesNotMatch(log, /失敗：/u);
+  });
+}
+
+async function commissionHelperCovered(browser) {
+  await trial(browser, { name: 'zero-commission', extra: '&commission=helper-covered' }, async page => {
+    const covered = page.locator('.u2q-cell[data-c="5"]');
+    await covered.waitFor();
+    assert.deepEqual(await covered.evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      const at = x => document.elementFromPoint(rect.left + rect.width * x, rect.top + rect.height / 2);
+      return [at(.5)?.id, button.contains(at(.8))];
+    }), ['tuohuang-farm-controls', true]);
+    await wait(page, status(page), /已完成 1 場，累計賣出 0 件/u, 13000);
+    const log = await events(page);
+    assert.match(log, /交付委託格 5 委託綠裝[\s\S]*交付委託格 6 委託藍裝[\s\S]*走到摩根/u);
+    assert.equal((log.match(/交付委託格 5/gu) ?? []).length, 1);
+    assert.doesNotMatch(log, /失敗：/u);
+  });
+}
+
+async function commissionWhileLoading(browser, mode) {
+  await trial(browser, { name: 'zero-commission', extra: `&result-ui=new&commission=${mode}` }, async page => {
+    const firstIgnored = /委託載入中未接受首點（快取格）/u;
+    if (mode === 'loading-f8') {
+      await wait(page, page.locator('#events'), firstIgnored);
+      await page.keyboard.press('F8');
+      await wait(page, status(page), /已按 F8 停止/u);
+      await wait(page, page.locator('#events'), /委託同板換新九格/u);
+      await page.waitForTimeout(600);
+    } else {
+      const completed = /已完成 1 場，累計賣出 0 件/u;
+      const notArmed = /第 2 格「紅色公爵套裝」未出現「再點一次」確認，已停止販售/u;
+      const unverified = /送出第 2 格「紅色公爵套裝」後無法確認蓋章/u;
+      const expected = mode === 'loading-ready' ? completed : mode === 'loading-unverified' ? unverified : notArmed;
+      await wait(page, status(page), new RegExp(`${expected.source}|${notArmed.source}`, 'u'), 17000);
+      assert.match(await status(page).textContent(), expected, await events(page));
+    }
+    const log = await events(page);
+    assert.match(log, firstIgnored);
+    assert.match(log, mode === 'loading-no-redraw' ? /委託載入完成並沿用九格/u : /委託同板換新九格/u);
+    assert.equal((log.match(/委託載入中未接受首點（快取格）/gu) ?? []).length, 1);
+    assert.equal((log.match(/委託載入中未接受首點（新格）/gu) ?? []).length, mode === 'loading-still-busy' ? 1 : 0);
+    const reselected = ['loading-ready', 'loading-unverified'].includes(mode);
+    assert.equal((log.match(/開始核對委託格 1 紅色公爵套裝/gu) ?? []).length, reselected ? 1 : 0);
+    assert.equal((log.match(/委託格 1 送出但未蓋章/gu) ?? []).length, mode === 'loading-unverified' ? 1 : 0);
+    if (mode === 'loading-ready') {
+      assert.equal((log.match(/委託實際扣除 裝備-0 品階 1/gu) ?? []).length, 1);
+      assert.equal((log.match(/交付委託格 1 紅色公爵套裝/gu) ?? []).length, 1);
+      assert.match(log, /委託同板換新九格[\s\S]*開始核對委託格 1[\s\S]*交付委託格 1[\s\S]*走到摩根/u);
+    } else {
+      assert.doesNotMatch(log, /委託實際扣除|交付委託格|走到摩根|販售帳本/u);
+      assert.match(await panel(page).locator('#farm-commission').textContent(), /7\/9 · 本場交付 0 件/u);
+    }
+    assert.doesNotMatch(log, /失敗：/u);
+  });
+}
+
+async function commissionWithLinks(browser, mode) {
+  await trial(browser, { name: 'zero-commission', ceiling: 'purple', extra: `&result-ui=new&commission=loading-linked${mode}` }, async page => {
+    const completed = /已完成 1 場，累計賣出 0 件/u;
+    const halted = /第 7 格「伊克雷帝迷蹤服」未出現「再點一次」確認，已停止販售/u;
+    await wait(page, status(page), new RegExp(`${completed.source}|${halted.source}`, 'u'), 17000);
+    const log = await events(page);
+    assert.match(await status(page).textContent(), mode ? halted : completed, log);
+    assert.equal(log.match(/委託載入中未接受首點（快取格）/gu)?.length, 1);
+    assert.match(log, mode === '-only' ? /委託只新增連線並沿用九格/u : /委託同板換新九格/u);
+    assert.doesNotMatch(log, /失敗：|委託載入中未接受首點（新格）/u);
+    const summary = await panel(page).locator('#farm-commission').textContent();
+    if (mode) {
+      assert.doesNotMatch(log, /開始核對委託格|委託實際扣除|交付委託格|走到摩根|販售帳本/u);
+      assert.match(summary, /8\/9 · 本場交付 0 件/u);
+    } else {
+      assert.equal(log.match(/開始核對委託格 6 伊克雷帝迷蹤服/gu)?.length, 1);
+      assert.equal(log.match(/委託實際扣除 裝備-0 品階 2/gu)?.length, 1);
+      assert.equal(log.match(/交付委託格 6 伊克雷帝迷蹤服/gu)?.length, 1);
+      assert.match(log, /委託同板換新九格[\s\S]*開始核對委託格 6[\s\S]*交付委託格 6[\s\S]*走到摩根/u);
+      assert.match(summary, /9\/9 · 本場交付 1 件/u);
+    }
+  });
+}
+
+async function skippedCommission(browser, mode) {
+  const open = mode === 'closed' ? '' : `&commission-open=${mode === 'armed' ? 'armed' : 'ready'}`;
+  const commission = mode === 'covered' ? 'covered-inside' : 'deliver';
+  const beforeLaunch = mode === 'closed' ? async page => {
+    await page.reload();
+    await config(page).click();
+    assert.equal(await commissionSetting(page).isChecked(), false);
+    assert.match(await panel(page).locator('#farm-commission-help').textContent(), /委託裝也可能售出/u);
+    await config(page).click();
+    await panel(page).getByRole('button', { name: '一鍵掛網設定' }).click();
+    await wait(page, panel(page).locator('#farm-preset-status'), /已套用/u);
+    assert.equal(await panel(page).locator('#farm-check-commission').isChecked(), false);
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tuohuang-farm-settings')).checkCommission), false);
+  } : undefined;
+  await trial(browser, { name: 'rings', ceiling: 'gold', checkCommission: false, beforeLaunch,
+    extra: `&commission=${commission}${open}${beforeLaunch ? '&preset-trial=camp' : ''}` }, async page => {
+    if (mode === 'armed' || mode === 'covered') {
+      const reason = mode === 'armed' ? /有待確認或處理中的操作/u : /額外上交確認/u;
+      await wait(page, status(page), reason);
+      assert.equal(await page.locator('.u2-scr-bingo').count(), 1);
+      assert.doesNotMatch(await events(page), /關閉拓荒委託|開始核對委託格|交付委託格|走到摩根|販售帳本/u);
+      return;
+    }
+    await wait(page, status(page), /已完成 1 場，累計賣出 6 件/u);
+    const log = await events(page);
+    assert.equal((log.match(/^開啟拓荒委託$/gmu) ?? []).length, mode === 'ready' ? 1 : 0);
+    assert.equal((log.match(/^關閉拓荒委託$/gmu) ?? []).length, mode === 'ready' ? 1 : 0);
+    assert.doesNotMatch(log, /開始核對委託格|委託明確選擇|交付委託格|失敗：/u);
+    assert.match(log, /檢查角色背包[\s\S]*確認上鎖[\s\S]*確認上鎖[\s\S]*走到摩根/u);
+    const [ledger] = await inventoryEntries(page);
+    assert.deepEqual(ledger.sold.map(item => item.uid), [0, 1, 2, 3, 9, 10].map(index => `裝備-${index}`));
+    assert.deepEqual(ledger.kept.filter(item => item.name === 'Reboot戰士之戒').map(item => item.locked), [true, true]);
+    assert.equal(await panel(page).locator('#farm-commission').isVisible(), false);
+  });
+}
+
+async function stopCommission(browser) {
+  await trial(browser, { name: 'zero-commission', extra: '&commission=failed' }, async page => {
+    await wait(page, status(page), /等待第 6 格「委託綠裝」處理完成/u);
+    assert.match(await panel(page).locator('#farm-commission').textContent(), /5\/9 · 本場交付 0 件/u);
+    await page.keyboard.press('F8');
+    await wait(page, status(page), /已按 F8 停止/u);
+    await page.locator('.u2-scr-bingo').getByRole('button', { name: '關閉' }).click();
+    await config(page).click();
+    await commissionSetting(page).uncheck();
+    assert.equal(await panel(page).locator('#farm-commission').isVisible(), false);
+    const log = await events(page);
+    assert.equal((log.match(/送出但未蓋章/gu) ?? []).length, 1);
+    assert.doesNotMatch(log, /交付委託格|走到摩根|販售帳本/u);
+  });
+}
+
+async function restoredCommission(browser, mode) {
+  await trial(browser, { name: 'checkpoint', extra: '&auto-resume-trial=sale-checkpoint&commission=deliver',
+    checkCommission: mode === 'persisted' ? false : undefined }, async page => {
+    await wait(page, page.locator('#events'), /選擇 迴旋斬/u);
+    if (mode === 'manual') {
+      await page.keyboard.press('F8');
+      await wait(page, status(page), /已按 F8 停止/u);
+      await config(page).click();
+      await commissionSetting(page).uncheck();
+      await config(page).click();
+    } else {
+      await page.evaluate(mode => {
+        const settingsKey = 'tuohuang-farm-settings';
+        const battleKey = 'tuohuang-battle-v1';
+        const settings = JSON.parse(localStorage.getItem(settingsKey));
+        const checkpoint = JSON.parse(sessionStorage.getItem(battleKey));
+        if (mode === 'persisted' && checkpoint.progress.config.checkCommission !== false) {
+          throw new Error('未將關閉委託寫入 checkpoint。');
+        }
+        if (mode === 'legacy') delete checkpoint.progress.config.checkCommission;
+        settings.checkCommission = mode === 'persisted';
+        localStorage.setItem(settingsKey, JSON.stringify(settings));
+        sessionStorage.setItem(battleKey, JSON.stringify(checkpoint));
+      }, mode);
+    }
+    await page.reload();
+    if (mode === 'manual') await panel(page).getByRole('button', { name: '接續本場', exact: true }).click();
+    await wait(page, status(page), /0\/1 場 · /u);
+    await page.getByRole('button', { name: '模擬結算', exact: true }).click();
+    await wait(page, status(page), /已完成 1 場，累計賣出/u);
+    const log = await events(page);
+    const count = mode === 'legacy' ? 2 : 0;
+    assert.equal((log.match(/交付委託格/gu) ?? []).length, count);
+    assert.equal((log.match(/^開啟拓荒委託$/gmu) ?? []).length, count ? 1 : 0);
     assert.doesNotMatch(log, /失敗：/u);
   });
 }
@@ -275,6 +453,7 @@ async function verify() {
     f8: () => stopAndChange(browser),
     reload: () => restored(browser),
     multi: () => multipleRounds(browser),
+    'multi-skip': () => multipleRounds(browser, false),
     empty: () => emptyToVillage(browser, 'empty'),
     'zero-hidden': () => emptyToVillage(browser, 'zero-hidden', { cancel: false }),
     'zero-disabled': () => emptyToVillage(browser, 'zero-disabled', { cancel: false, ceiling: 'blue' }),
@@ -302,6 +481,34 @@ async function verify() {
     expanded: () => expanded(browser, 'expanded'),
     'expanded-invalid': () => expanded(browser, 'expanded-invalid'),
     'commission-variants': () => commissionChoices(browser, 'variants'),
+    'commission-switch-in-place': () => commissionChoices(browser, 'variants-switch-in-place'),
+    'commission-active-in-place': () => commissionChoices(browser, 'variants-active-in-place', /無法核對委託所選裝備/u),
+    'commission-helper-covered': () => commissionHelperCovered(browser),
+    'commission-loading-ready': () => commissionWhileLoading(browser, 'loading-ready'),
+    'commission-loading-no-redraw': () => commissionWhileLoading(browser, 'loading-no-redraw'),
+    'commission-loading-still-busy': () => commissionWhileLoading(browser, 'loading-still-busy'),
+    'commission-loading-transient-selection': () => commissionWhileLoading(browser, 'loading-transient-selection'),
+    'commission-loading-transient-dialog': () => commissionWhileLoading(browser, 'loading-transient-dialog'),
+    'commission-loading-transient-lock': () => commissionWhileLoading(browser, 'loading-transient-lock'),
+    'commission-loading-transient-choice': () => commissionWhileLoading(browser, 'loading-transient-choice'),
+    'commission-loading-metadata-change': () => commissionWhileLoading(browser, 'loading-metadata-change'),
+    'commission-loading-deadline': () => commissionWhileLoading(browser, 'loading-deadline'),
+    'commission-loading-f8': () => commissionWhileLoading(browser, 'loading-f8'),
+    'commission-loading-unverified': () => commissionWhileLoading(browser, 'loading-unverified'),
+    'commission-loading-linked': () => commissionWithLinks(browser, ''),
+    'commission-loading-linked-only': () => commissionWithLinks(browser, '-only'),
+    'commission-loading-linked-fake': () => commissionWithLinks(browser, '-fake'),
+    'commission-loading-linked-lock': () => commissionWithLinks(browser, '-lock'),
+    'commission-loading-linked-control': () => commissionWithLinks(browser, '-control'),
+    'commission-game-covered': () => commissionChoices(browser, 'covered', /另有遊戲視窗開啟，已停止販售/u),
+    'commission-stop-f8': () => stopCommission(browser),
+    'commission-skip': () => skippedCommission(browser, 'closed'),
+    'commission-skip-open': () => skippedCommission(browser, 'ready'),
+    'commission-skip-armed': () => skippedCommission(browser, 'armed'),
+    'commission-skip-extra': () => skippedCommission(browser, 'covered'),
+    'commission-reload-off': () => restoredCommission(browser, 'persisted'),
+    'commission-reload-old': () => restoredCommission(browser, 'legacy'),
+    'commission-manual-change': () => restoredCommission(browser, 'manual'),
     'commission-gold': () => commissionChoices(browser, 'variants-gold'),
     'commission-change': () => commissionChoices(browser, 'variants-change', /委託格或裝備候選已變更/u),
     'commission-affixed': () => commissionChoices(browser, 'variants-affix', /最低品階裝備有詞條/u),

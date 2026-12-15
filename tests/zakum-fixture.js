@@ -12,7 +12,8 @@
     windows.replaceChildren();
     modal.replaceChildren();
   }
-  function battle({ hint = '', intro = '', job = '', party = false, spectator = false } = {}) {
+  function battle({ hint = '', intro = '', announcement = '', boss = '', bossParts = [], job = '',
+    party = false, spectator = false, minimap = true } = {}) {
     windows.replaceChildren();
     modal.replaceChildren();
     hud.innerHTML = '<div class="ih"><div class="ix-mini"><canvas width="132" height="104"></canvas></div></div>';
@@ -24,14 +25,30 @@
     ctx.beginPath();
     ctx.arc(66, 52, 2.5, 0, Math.PI * 2);
     ctx.fill();
+    if (!minimap) canvas.parentElement.remove();
     const frame = hud.querySelector('.ih');
     frame.insertAdjacentHTML('beforeend', '<div class="ix-ann"><div class="ix-ann-in intro"><b><span></span></b></div></div>' +
       '<div class="ih-next"></div><button aria-label="開啟寶箱" data-log="開啟寶箱">開啟寶箱</button>' +
       '<div class="ix-minibar"><button data-mz="xl" data-log="更改地圖">更改地圖</button></div>' +
       '<div class="ih-skills"><button class="ih-slot tog off" data-log="更改施放"><img class="ih-ico" alt="瞬步連擊"></button></div>');
     setHint(hint);
-    frame.querySelector('.ix-ann').hidden = !intro;
-    frame.querySelector('.ix-ann span').textContent = intro;
+    frame.querySelector('.ix-ann').hidden = !(intro || announcement);
+    frame.querySelector('.ix-ann-in').classList.toggle('intro', Boolean(intro));
+    frame.querySelector('.ix-ann-in').classList.toggle('boss', Boolean(announcement));
+    frame.querySelector('.ix-ann span').textContent = intro || announcement;
+    if (boss) {
+      frame.insertAdjacentHTML('beforeend', '<div class="ih-boss"><span class="ih-boss-n"></span></div>');
+      frame.querySelector('.ih-boss-n').textContent = boss;
+    }
+    if (bossParts.length) {
+      const list = frame.appendChild(document.createElement('div'));
+      list.className = 'ih-bossx';
+      for (const title of bossParts) {
+        const name = list.appendChild(document.createElement('span'));
+        name.className = 'ih-bx-n';
+        name.textContent = title;
+      }
+    }
     if (job) {
       hud.insertAdjacentHTML('beforeend', '<div class="oh-status"><span class="jb"></span></div>');
       hud.querySelector('.jb').textContent = job;

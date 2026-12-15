@@ -32,7 +32,9 @@ async function verifyNewJobs(browser, fixture) {
       await selectJob.selectOption(job);
       assert.equal(await selectOpening.inputValue(), '');
       assert.equal(await panel.locator('#farm-opening-second').inputValue(), '');
-      assert.equal(await panel.locator('#farm-fallback').inputValue(), '');
+      assert.equal(await panel.locator('#farm-opening-third').inputValue(), '');
+      assert.equal(await panel.locator('#farm-opening-fourth').inputValue(), '');
+      assert.equal(await panel.locator('#farm-fallback').count(), 0);
       const options = await selectOpening.locator('option').evaluateAll(entries => entries.map(option => option.value));
       assert.ok(options.includes(alternate) && options.includes(opening));
       assert.ok(!options.includes('迴旋斬'));
@@ -112,12 +114,38 @@ async function verifyModernCards(browser, fixture) {
   }
 }
 
+async function verifyPriorityCards(browser, fixture) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 950 } });
+  try {
+    await page.addInitScript(() => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
+      plans: { 英雄: { opening: '首位缺席', thirdOpening: '第三技能', fourthOpening: '第四技能', skills: ['一般首選'] } },
+    })));
+    await page.goto(`${fixture}?level-cards=six-step&job=英雄`);
+    const panel = page.locator('#tuohuang-farm-controls');
+    const events = page.locator('#events');
+    await panel.getByRole('button', { name: '接續本場', exact: true }).click();
+    try {
+      await events.filter({ hasText: '完成六段排序回放' }).waitFor({ timeout: 12000 });
+    } catch (cause) {
+      throw new Error(`六段排序沒有完成\n${await panel.locator('[role=status]').textContent()}\n${await events.textContent()}`, { cause });
+    }
+    assert.deepEqual((await events.textContent()).match(/^(?:選擇 .+|冷卻前後值已顯示|重抽|移除 .+)$/gmu), [
+      '選擇 第三技能', '選擇 第四技能', '選擇 未列清單紅牌', '選擇 未列清單橙牌', '選擇 新啟用被動',
+      '選擇 紫牌', '冷卻前後值已顯示', '選擇 縮短冷卻', '選擇 一般首選',
+    ]);
+    console.log('Chromium fixture 通過：已知起手、紅橙、啟用、紫、冷卻及清單依序執行，不重抽；辨識實際冷卻前後值與新增欄。');
+  } finally {
+    await page.close();
+  }
+}
+
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined,
     headless: process.env.TUOHUANG_HEADFUL !== '1' });
   try {
     const fixture = pathToFileURL(join(__dirname, 'browser-fixture.html')).href;
     await verifyModernCards(browser, fixture);
+    await verifyPriorityCards(browser, fixture);
     const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
     await context.addInitScript(() => {
       localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
@@ -147,7 +175,7 @@ async function verify() {
       try {
         await openingContext.addInitScript(opening => {
           localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
-            plans: { 英雄: { opening, secondOpening: '振奮', skills: ['反射之盾'], premiumSkills: ['反射之盾'] } } }));
+            plans: { 英雄: { opening, secondOpening: '振奮', skills: ['反射之盾'] } } }));
         }, firstOpening);
         const openingPage = await openingContext.newPage();
         const openingErrors = [];
@@ -177,7 +205,8 @@ async function verify() {
       try {
         await talentContext.addInitScript(() => {
           localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
-            plans: { 英雄: { opening: '聲勢', skills: ['反射之盾'], premiumSkills: ['反射之盾'] } } }));
+            plans: { 英雄: { opening: '聲勢' } } }));
+          Math.random = () => 0;
         });
         const talentPage = await talentContext.newPage();
         const talentErrors = [];

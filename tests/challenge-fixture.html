@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>特殊副本原生畫布回放</title>
+<style>
+  #modal:not(:empty), .crm { position: fixed; inset: 100px auto auto 390px; padding: 20px; background: white; z-index: 2; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: -1; }
+  [hidden] { display: none !important; }
+  .ix-mini { transform-origin: top left; }
+  canvas { display: block; }
+</style>
+<div id="app"><canvas id="cv" width="700" height="500"></canvas><div id="hud"></div><div id="windows"></div><div id="modal"></div></div>
+<pre id="events"></pre>
+<script src="../chrome-extension/rules.js"></script>
+<script src="../chrome-extension/merchant.js"></script>
+<script src="../chrome-extension/commission.js"></script>
+<script src="../chrome-extension/magnet.js"></script>
+<script src="../chrome-extension/settings.js"></script>
+<script src="zakum-fixture.js"></script>
+<script src="challenge-fixture.js"></script>
+<script src="../chrome-extension/game.js"></script>

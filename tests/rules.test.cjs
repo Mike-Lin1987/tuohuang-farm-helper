@@ -8,7 +8,7 @@ const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), lev
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
-test('技能牌只有遊戲的數字品階時，紅金設定及技能寶箱仍按品質排名', () => {
+test('技能牌只有遊戲數字品階時，升級與技能寶箱仍辨識紅金', () => {
   const plan = rules.skillPlan('暗影神偷', { skills: ['瞬步連擊'], premiumSkills: ['迴旋斬'] });
   const spin = { ...card('迴旋斬', '強化', '', '4'), level: 'Lv. 8 → 9' };
   const step = { ...card('瞬步連擊', '藍色強化', '', '1'), level: 'Lv. 2 → 3' };
@@ -61,27 +61,27 @@ test('冰原小地圖在 125% 縮放時辨識實心白點，排除白色外框',
     { x: 103 / width, y: 58 / height });
 });
 
-test('一般升級的單張待抽鬥氣爆發優先於紅色反射之盾', () => {
+test('一般升級有紅色技能時直接選取，即使同手出現待抽天賦', () => {
   const plan = rules.skillPlan('英雄', { skills: ['反射之盾'], premiumSkills: ['反射之盾'] });
   const shield = { ...card('反射之盾', '紅色強化'), level: 'Lv. 8 → 9' };
   const combo = talent('鬥氣爆發', '啟用 Lv. 10');
   const options = state({ plan, upgrade: true, pendingOpeners: [], pendingTalents: [combo.name] });
-  assert.deepEqual(rules.cardAction([shield, combo], options), { type: 'take', card: combo });
+  assert.deepEqual(rules.cardAction([shield, combo], options), { type: 'take', card: shield });
 });
 
-test('一般升級追抽待抽天賦，等重抽可用或次數歸零', () => {
-  const plan = rules.skillPlan('英雄', { opening: '聲勢', premiumSkills: ['反射之盾'] });
-  const shield = { ...card('反射之盾', '紅色強化'), level: 'Lv. 8 → 9' };
+test('一般升級無六段命中才追待抽天賦，等重抽可用或次數歸零', () => {
+  const plan = rules.skillPlan('英雄', { opening: '聲勢' });
+  const shield = { ...card('反射之盾', '藍色強化'), level: 'Lv. 8 → 9' };
   const combo = talent('鬥氣爆發', '啟用 Lv. 10');
   const other = talent('其他天賦', '啟用 Lv. 3');
   const opener = { ...card('聲勢', '強化・新技能'), level: 'Lv. 1' };
   const options = state({ plan, upgrade: true, pendingOpeners: ['聲勢'], pendingTalents: [combo.name], hasReroll: true });
-  assert.deepEqual(rules.cardAction([shield, other], options), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([shield, other], options), { type: 'take', card: other });
   assert.deepEqual(rules.cardAction([shield], options), { type: 'reroll' });
-  assert.deepEqual(rules.cardAction([shield, other], { ...options, removing: true }), { type: 'cancel-removal' });
+  assert.deepEqual(rules.cardAction([shield], { ...options, removing: true }), { type: 'cancel-removal' });
   for (const controls of [{ canReroll: false }, { remainingRerolls: NaN }]) {
     const waiting = { ...options, ...controls };
-    assert.deepEqual(rules.cardAction([shield, other], waiting), { type: 'pause', awaitingTalentReroll: true });
+    assert.equal(rules.cardAction([shield, other], waiting).card, other);
     assert.deepEqual(rules.cardAction([shield], waiting), { type: 'pause', awaitingTalentReroll: true });
     assert.equal(rules.cardAction([shield, combo], waiting).card, combo);
     assert.equal(rules.cardAction([shield, other, opener], waiting).card, opener);
@@ -113,7 +113,7 @@ test('一般升級的完整 Lv 卡依未補起手及使用者長清單順序選�
   assert.equal(rules.cardAction([other, preferred, opener], options).card, opener);
   assert.equal(rules.cardAction([other, preferred, openerWithActivation], options).card, openerWithActivation);
   assert.equal(rules.cardAction([other, preferred, openerWithoutLevel], options).card, openerWithoutLevel);
-  assert.equal(rules.cardAction([openerUpgrade, preferred], options).card, preferred);
+  assert.deepEqual(rules.cardAction([openerUpgrade, preferred], options), { type: 'take', card: openerUpgrade });
   assert.equal(rules.cardAction([opener, preferred], { ...options, pendingOpeners: [] }).card, preferred);
   assert.equal(rules.cardAction([preferred], { ...options, removing: true }).type, 'cancel-removal');
 });
@@ -154,7 +154,7 @@ test('一般升級先補任意正整數等級的首次啟用，並維持起手�
     talent('戰意喪失', '啟用 Lv. 0'), { ...first, level: '', text: first.level }]) {
     assert.equal(choose([preferred, impostor]), preferred);
   }
-  assert.equal(choose([preferred, first], { pendingOpeners: [] }), first);
+  assert.equal(choose([preferred, first], { pendingOpeners: [] }), preferred);
   const upgrade = { ...first, tag: '已啟用・升級', level: 'Lv. 9 → 10' };
   assert.deepEqual(rules.cardAction([upgrade], options), { type: 'take', card: upgrade });
   assert.deepEqual(rules.cardAction([first], options), { type: 'take', card: first, pickedOpening: first.name });
@@ -175,13 +175,122 @@ test('站定施放只使用已知地形內的附近活怪色點，排除同色�
     assert.ok(read() > 250 && read() < 340);
     assert.equal(read('雲彩露臺＜4＞'), Infinity);
     assert.equal(read('未知地圖'), Infinity);
+    const withoutMap = allowUnknown => rules.minimapEnemyDistance(image, player, undefined, dpr, 650, allowUnknown);
+    assert.equal(withoutMap(true), Infinity);
+    paint(6 * dpr, 0, [255, 74, 74]);
+    assert.equal(withoutMap(false), Infinity);
+    assert.ok(withoutMap(true) < 650);
     for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) paint((5 + dx) * dpr, dy * dpr, [255, 59, 59]);
     assert.ok(read() < 200);
   }
 });
 
+test('未來之門依完整地形的寬高等比例換算小地圖及近身怪物距離', () => {
+  for (const dpr of [1, 2]) {
+    const width = 132 * dpr;
+    const height = 104 * dpr;
+    assert.equal(rules.minimapWorldScale(width, height, '未來之門', dpr), 92 * dpr / 4732);
+    assert.equal(rules.minimapWorldScale(width, 164 * dpr, '未來之門', dpr), 120 * dpr / 4998);
+
+    const data = new Uint8ClampedArray(width * height * 4);
+    const paint = dx => data.set([255, 74, 74, 255], 4 * (height / 2 * width + width / 2 + dx * dpr));
+    const distance = () => rules.minimapEnemyDistance({ width, height, data }, { x: 0.5, y: 0.5 }, '未來之門', dpr, 340);
+    paint(7);
+    assert.equal(distance(), Infinity);
+    paint(5);
+    assert.ok(distance() > 250 && distance() < 340);
+  }
+});
+
+test('未來之門從縮放後的玩家白點定位，走過中庭窄口與尾王長廊', () => {
+  const { toChart } = rules.futureProjection(168, 132, 1);
+  const start = toChart({ x: 49.0295858 / 168, y: 16.6508876 / 132 });
+  assert.ok(rules.distance(start, { x: 250, y: 128 }) < 1);
+  const west = { x: 198, y: 338 };
+  const east = { x: 345, y: 334 };
+  const fromWesternVault = rules.futureWaypoint(west, east);
+  assert.ok(fromWesternVault && fromWesternVault.x > west.x &&
+    (fromWesternVault.x < 270 || 338 + (fromWesternVault.y - 338) * 75 / (fromWesternVault.x - 198) >= 346),
+    '東行先經中庭，不橫穿中央建築');
+  const fromSouthernVault = rules.futureWaypoint({ x: 258, y: 413 }, { x: 490, y: 250 });
+  assert.ok(fromSouthernVault && fromSouthernVault.x < 280 && fromSouthernVault.y < 400,
+    '庭院先北返窄口，再轉向殿堂');
+  const fromCorridor = rules.futureWaypoint({ x: 353, y: 402 }, { x: 490, y: 250 });
+  assert.ok(fromCorridor && fromCorridor.x > 380 && fromCorridor.y >= 289, '走廊先朝殿堂外的折點前進');
+  assert.equal(rules.futureWaypoint({ x: 480, y: 415 }, east), null, '場外座標不指定移動');
+  for (const step of [2, 3, 5]) {
+    for (const goal of [west, east, { x: 258, y: 413 }, { x: 490, y: 250 }]) {
+      let position = { x: 250, y: 128 };
+      let waypoint;
+      for (let i = 0; i < 365 && rules.distance(position, goal) > 6; i += 1) {
+        waypoint = rules.futureWaypoint(position, goal, waypoint);
+        const keys = rules.futureMovement(position, waypoint);
+        if (!keys.length) break;
+        const dx = Number(keys.includes('ArrowRight')) - Number(keys.includes('ArrowLeft'));
+        const dy = Number(keys.includes('ArrowDown')) - Number(keys.includes('ArrowUp'));
+        position = { x: position.x + step * dx / keys.length ** 0.5, y: position.y + step * dy / keys.length ** 0.5 };
+      }
+      assert.ok(rules.distance(position, goal) <= 6, `步幅 ${step} 從出生到 ${goal.x},${goal.y}，實際 ${position.x},${position.y}`);
+    }
+  }
+});
+
+test('未來之門續場辨識需要獨特的入口、中庭與殿堂地形圖案', () => {
+  const width = 311, height = 247;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const paint = (cx, cy, rx, ry) => {
+    for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+      if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1) data.set([255, 255, 255, 26], (y * width + x) * 4);
+    }
+  };
+  const frame = () => rules.futureMinimapMatches({ width, height, data }, 1);
+  assert.equal(frame(), false);
+  // 按 311×247 的公開投影記錄六個區域及兩串小地圖地形片段。
+  for (const ellipse of [[87, 27, 42, 21], [73, 53, 22, 29], [59, 81, 22, 28], [45, 103, 17, 22],
+    [59, 120, 27, 30], [104, 164, 43, 50], [51, 173, 16, 16], [153, 170, 16, 16], [93, 225, 16, 16],
+    [144, 210, 29, 21], [173, 211, 31, 20], [199, 196, 25, 26], [216, 173, 23, 28],
+    [227, 151, 23, 26], [240, 130, 23, 26], [254, 112, 26, 20]]) paint(...ellipse);
+  assert.equal(frame(), true);
+  paint(155, 123, 154, 120);
+  assert.equal(frame(), false, '一整塊灰色地形無法通過外部缺口的核對');
+});
+
+test('未來之門只承認配對守衛、寶庫完成及實際的尾王主血條', () => {
+  assert.deepEqual(rules.futureBattleNotice('上級騎士B守在左下邊的精靈基地：打倒牠才能開寶物庫'),
+    { name: '精靈基地', stage: 'guard' });
+  assert.equal(rules.futureBattleNotice('上級騎士A守在左下邊的精靈基地：打倒牠才能開寶物庫'), null);
+  assert.equal(rules.futureBattleNotice('BOSS 擊破'), null);
+  assert.equal(rules.futureBattleNotice('最終 BOSS：再打倒 8 隻'), null);
+  assert.deepEqual(rules.futureBattleNotice('秘密庭院的寶物庫打開了'), { name: '秘密庭院', stage: 'opened' });
+  assert.deepEqual(rules.futureBossLabel('最終 BOSS・上級騎士E　Lv.170'), { stage: 'finale' });
+  assert.equal(rules.futureBossLabel('BOSS・上級騎士E　Lv.170'), null);
+});
+
+test('未來之門只以白色圓心和深色輪廓補認抗鋸齒玩家白點', () => {
+  const width = 44, height = 44;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const frame = (future = true) => rules.analyzeMinimap({ width, height, data }, null, 1, false, undefined,
+    {}, true, true, future).player;
+  const draw = dark => {
+    for (let y = -4; y <= 4; y += 1) for (let x = -4; x <= 4; x += 1) {
+      const radius = Math.hypot(x, y);
+      const color = radius <= 2 ? [255, 255, 255, 255] :
+        dark && radius <= 3.5 ? [12, 12, 12, 190] : [255, 255, 255, 25];
+      data.set(color, ((16 + y) * width + 16 + x) * 4);
+    }
+  };
+  draw(true);
+  assert.deepEqual(frame(), { x: 16.5 / 44, y: 16.5 / 44 });
+  assert.equal(frame(false), null);
+  draw(false);
+  assert.equal(frame(), null, '看不到深色圓輪廓就不補認低密度白色');
+});
+
 test('讀取血量時先用數字，圖示血量使用紅色血條百分比', () => {
   assert.equal(rules.healthPercent('[7,000/10,000+600]', 'translateX(-39%)'), 70);
+  assert.equal(rules.healthPercent('[7,000/10,000]+600'), 70);
+  assert.equal(rules.healthPercent('[701/1000] + 60', 'translateX(-30.0%)'), 70.1);
+  assert.equal(rules.healthPercent('[0/1000]+60'), 0);
   assert.equal(rules.healthPercent('701/1000'), 70.1);
   assert.equal(rules.healthPercent('', 'translateX(-30%)'), 70);
   assert.equal(rules.healthPercent('', 'translateX(-100%)'), 0);
@@ -189,14 +298,58 @@ test('讀取血量時先用數字，圖示血量使用紅色血條百分比', ()
   assert.equal(rules.healthPercent('', 'none'), null);
 });
 
-test('兩個起手欄位會先找尚未取得的技能，並保留原本的選卡順位', () => {
+test('原生小地圖區分本人、帶圖示的掉落環及兩瓶藥，藥環部分在視口外仍可定位', () => {
+  for (const ratio of [1, 1.25, 2, 1.25 * 2.4 ** 0.4]) {
+    const width = Math.round(132 * ratio);
+    const height = Math.round(104 * ratio);
+    const data = new Uint8ClampedArray(width * height * 4);
+    const draw = (cx, cy, radius, color, inner = 0) => {
+      for (let y = Math.max(0, Math.floor((cy - radius) * ratio)); y < (cy + radius) * ratio; y += 1) {
+        for (let x = Math.max(0, Math.floor((cx - radius) * ratio)); x < (cx + radius) * ratio; x += 1) {
+          const d = Math.hypot((x + 0.5) / ratio - cx, (y + 0.5) / ratio - cy);
+          if (d <= radius && d >= inner) data.set(color, 4 * (y * width + x));
+        }
+      }
+    };
+    const dark = [12, 16, 24, 209];
+    const white = [255, 255, 255, 255];
+    const yellow = [255, 208, 75, 255];
+    draw(66, 52, 3.6, [0, 0, 0, 191]);
+    draw(66, 52, 2.4, white);
+    draw(85.25, 52.24, 6.4, dark);
+    draw(85.25, 52.24, 7.2, yellow, 5.6);
+    draw(85.25, 52.24, 2.88, yellow);
+    draw(85.45, 50.84, 1.984, [244, 244, 244, 255]);
+    for (const x of [2.8, 95]) {
+      draw(x, 28, 4, dark);
+      draw(x, 28, 4.7, white, 3.3);
+      draw(x, 28, 2, [255, 90, 110, 255]);
+    }
+    draw(103, 74, 4, dark);
+    draw(103, 74, 4.7, white, 3.3);
+    draw(40, 45, 3.3, [255, 59, 59, 255]);
+
+    const marks = rules.analyzeMinimap({ width, height, data }, null, ratio, false, undefined, {}, true, true);
+    assert.ok(marks.player && Math.abs(marks.player.x * width / ratio - 66) <= 0.6, `本人白點 / ${ratio}`);
+    assert.equal(marks.loot.length, 1, `真正掉落數 / ${ratio}`);
+    assert.equal(marks.potions?.length, 2, `藥水數 / ${ratio}`);
+    const [edge, center] = marks.potions.toSorted((a, b) => a.x - b.x);
+    assert.ok(Math.abs(edge.x * width / ratio - 2.8) < 1.2, `邊緣藥水 / ${ratio}`);
+    assert.ok(Math.abs(center.x * width / ratio - 95) < 0.7, `完整藥水 / ${ratio}`);
+    draw(66, 52, 4, [0, 0, 0, 0]);
+    assert.equal(rules.analyzeMinimap({ width, height, data }, null, ratio, false, undefined, {}, true, true).player,
+      null, `沒有人時不採用箱子亮心 / ${ratio}`);
+  }
+});
+
+test('前兩個起手欄位先找尚未取得的技能，缺席時走六段排序', () => {
   const original = rules.skillPlan('暗影神偷', { ...rules.profile, skills: [...rules.profile.skills, '致命暗殺'] });
   const plan = rules.skillPlan('暗影神偷', { ...original, opening: '楓幣炸彈', secondOpening: '致命暗殺' });
   assert.deepEqual(rules.openingSkills(original), ['迴旋斬']);
   assert.deepEqual(rules.openingSkills(plan), ['楓幣炸彈', '致命暗殺']);
   assert.equal(rules.skillPlan('暗影神偷', { ...plan, secondOpening: plan.opening }).secondOpening, '');
   assert.deepEqual(plan.skills, original.skills);
-  assert.deepEqual(plan.premiumSkills, original.premiumSkills);
+  assert.equal(Object.hasOwn(plan, 'premiumSkills'), false);
   const high = card('輪斬流派', '紅色強化');
   const candidates = [high, card('致命暗殺'), card('楓幣炸彈')];
   const both = state({ plan, opening: true, pendingOpeners: rules.openingSkills(plan) });
@@ -204,25 +357,27 @@ test('兩個起手欄位會先找尚未取得的技能，並保留原本的選�
   assert.equal(rules.cardAction(candidates.slice(0, 2), both).type, 'reroll');
   const second = state({ plan, pendingOpeners: ['致命暗殺'] });
   assert.equal(rules.cardAction(candidates, second).card.name, '致命暗殺');
-  assert.equal(rules.cardAction([high, card('落葉斬')], second).type, 'open-removal');
-  assert.equal(rules.cardAction([high], { ...second, remainingRemovals: 0 }).type, 'reroll');
-  assert.deepEqual(rules.cardAction([high], { ...second, remainingRemovals: 0, remainingRerolls: 0 }),
+  assert.equal(rules.cardAction([high, card('落葉斬')], second).card, high);
+  const other = card('其他技能');
+  assert.equal(rules.cardAction([other, card('落葉斬')], second).type, 'open-removal');
+  assert.equal(rules.cardAction([other], { ...second, remainingRemovals: 0 }).type, 'reroll');
+  assert.deepEqual(rules.cardAction([other], { ...second, remainingRemovals: 0, remainingRerolls: 0 }),
     { type: 'pause', awaitingOpeners: true });
   assert.equal(rules.cardAction(candidates, { ...second, pendingOpeners: [] }).card.name, '輪斬流派');
 });
 
-test('起手選迴旋斬，紅金優先只適用於指定三項', () => {
+test('開場以迴旋斬為先，一般升級的紅橙優先套用所有職業技能', () => {
   const candidates = [card('迴旋斬', '紅色強化'), card('輪斬流派', '金色強化'), card('快速舞斬', '紅色強化')];
   assert.equal(rules.chooseCard(candidates, true).name, '迴旋斬');
-  assert.equal(rules.chooseCard(candidates).name, '迴旋斬');
-  assert.equal(rules.chooseCard(candidates.slice(1)).name, '輪斬流派');
+  assert.equal(rules.chooseCard(candidates).name, '快速舞斬');
+  assert.equal(rules.chooseCard(candidates.slice(1)).name, '快速舞斬');
   assert.equal(rules.chooseCard([card('快速舞斬'), card('爆斬流派', '', '', 'orange')]).name, '爆斬流派');
   assert.equal(rules.chooseCard([card('快速舞斬'), card('爆斬流派', '橙色強化')]).name, '爆斬流派');
-  assert.equal(rules.chooseCard([card('迴旋斬', '綠色強化'), card('快速舞斬'), card('落葉斬', '紅色強化')]).name, '快速舞斬');
+  assert.equal(rules.chooseCard([card('迴旋斬', '綠色強化'), card('快速舞斬'), card('落葉斬', '紅色強化')]).name, '落葉斬');
   assert.equal(rules.chooseCard([card('瞬步連擊', '強化・新技能')]), null);
 });
 
-test('指定紅橙和起手之後，紫色技能優先於一般技能與換牌', () => {
+test('高順位紅橙和起手之後，紫色技能優先於一般技能與換牌', () => {
   const purple = card('飛刀斬', '紫色強化');
   const usual = card('快速舞斬');
   const candidates = [usual, purple];
@@ -231,7 +386,7 @@ test('指定紅橙和起手之後，紫色技能優先於一般技能與換牌',
   assert.equal(rules.chooseCard([...candidates, card('爆斬流派', '橙色強化')]).name, '爆斬流派');
   assert.equal(rules.chooseCard([purple, card('迴旋斬')], true).name, '迴旋斬');
   assert.equal(rules.chooseCard([purple, card('快速舞斬', '', '', 'purple')]).name, '快速舞斬');
-  assert.equal(rules.chooseCard([card('瞬步連擊', '紫色強化'), usual]).name, '快速舞斬');
+  assert.equal(rules.chooseCard([card('瞬步連擊', '紫色強化'), usual]).name, '瞬步連擊');
   assert.equal(rules.chooseRemoval([purple, card('致命暗殺')]).name, '致命暗殺');
 });
 
@@ -255,21 +410,43 @@ test('道具只選明確增加掉寶率者，且取效果最大者', () => {
   assert.equal(rules.chooseCard([...items, card('迴旋斬', '紅色強化')], false, true).name, '打寶符');
 });
 
-test('不同職業使用各自的起手、紅橙、優先與備選技能', () => {
+test('舊備選轉為第三順位且保留同名的一般技能，舊紅橙設定不再參與', () => {
   const plan = rules.skillPlan('英雄', { opening: ' 究極突刺 ', skills: ['究極突刺', ' 反射之盾 ', '究極突刺', '保留技能'],
     premiumSkills: ['反射之盾', '保留技能'], fallback: '保留技能' });
-  assert.deepEqual(plan.skills, ['究極突刺', '反射之盾']);
+  assert.deepEqual(plan.skills, ['究極突刺', '反射之盾', '保留技能']);
+  assert.equal(Object.hasOwn(plan, 'premiumSkills'), false);
+  assert.equal(plan.thirdOpening, '保留技能');
+  assert.equal(plan.fourthOpening, '');
+  assert.equal(Object.hasOwn(plan, 'fallback'), false);
   assert.deepEqual(rules.skillPlan('神射手').skills, []);
-  assert.equal(rules.skillPlan('暗影神偷').fallback, '瞬步連擊');
+  assert.deepEqual(rules.openingSkills(rules.skillPlan('暗影神偷')), ['迴旋斬']);
   const candidates = [card('迴旋斬', '紅色強化'), card('究極突刺'), card('反射之盾', '橙色強化')];
   assert.equal(rules.chooseCard(candidates, true, false, false, plan).name, '究極突刺');
-  assert.equal(rules.chooseCard(candidates, false, false, false, plan).name, '反射之盾');
+  assert.equal(rules.chooseCard(candidates, false, false, false, plan).name, '迴旋斬');
   assert.equal(rules.chooseRemoval(candidates, plan).name, '迴旋斬');
   const exhausted = state({ job: '英雄', plan, remainingRemovals: 0, remainingRerolls: 0 });
   assert.equal(rules.cardAction([card('保留技能'), card('瞬步連擊')], exhausted).card.name, '保留技能');
-  assert.equal(rules.cardAction([card('保留技能')], { ...exhausted, remainingRerolls: 1 }).type, 'reroll');
+  assert.equal(rules.cardAction([card('保留技能')], { ...exhausted, remainingRerolls: 1 }).card.name, '保留技能');
   assert.equal(rules.cardAction([card('反射之盾')], state({ opening: true, job: '英雄', plan })).type, 'reroll');
   assert.equal(rules.cardAction([card('反射之盾')], state({ job: '英雄', plan: rules.skillPlan('英雄') })).type, 'pause');
+});
+
+test('四個起手欄保存原槽位，空值不回填，別名只保留最早順位', () => {
+  const selected = rules.skillPlan('暗影神偷', {
+    opening: '舜步連擊', secondOpening: '', thirdOpening: '瞬步連擊 Lv. 2', fourthOpening: '楓葉炸彈',
+    fallback: '迴旋斬', removeSkills: ['舜步連擊', '楓幣炸彈', '落葉斬'],
+  });
+  assert.deepEqual(rules.openingKeys.map(key => selected[key]), ['瞬步連擊', '', '', '楓幣炸彈']);
+  assert.deepEqual(rules.openingSkills(selected), ['瞬步連擊', '楓幣炸彈']);
+  assert.deepEqual(selected.removeSkills, ['落葉斬']);
+  assert.equal(rules.skillPlan('暗影神偷', { fallback: '' }).thirdOpening, '');
+  assert.equal(rules.skillPlan('暗影神偷', { thirdOpening: '', fallback: '瞬步連擊' }).thirdOpening, '');
+  assert.equal(rules.skillPlan('暗影神偷', { thirdOpening: null, fallback: '瞬步連擊' }).thirdOpening, '');
+  assert.equal(rules.skillPlan('暗影神偷', { opening: '舜步連擊', fallback: '瞬步連擊' }).thirdOpening, '');
+  assert.equal(rules.legacyThirdOpening({ fallback: '舜步連擊 Lv. 2' }), '瞬步連擊');
+  assert.equal(rules.legacyThirdOpening({ fallback: '' }), '');
+  assert.equal(rules.legacyThirdOpening({ thirdOpening: '', fallback: '瞬步連擊' }), '');
+  assert.equal(rules.chooseRemoval([card('楓葉炸彈'), card('舜步連擊'), card('落葉斬')], selected).name, '落葉斬');
 });
 
 test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能名', () => {
@@ -280,13 +457,14 @@ test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能�
     removeSkills: ['落葉斬 Lv.1', '迴旋斬'],
   });
   assert.equal(plan.opening, '瞬步連擊');
-  assert.equal(plan.fallback, '迴旋斬');
+  assert.equal(plan.thirdOpening, '迴旋斬');
   assert.deepEqual(plan.skills, ['瞬步激流', '影舞流派']);
-  assert.deepEqual(plan.premiumSkills, ['影舞流派']);
+  assert.equal(Object.hasOwn(plan, 'premiumSkills'), false);
   assert.deepEqual(plan.removeSkills, ['落葉斬']);
   assert.equal(rules.chooseCard([card('瞬步連擊')], true, false, false, plan)?.name, '瞬步連擊');
   assert.equal(rules.chooseCard([card('瞬步激流'), card('落葉斬')], false, false, false, plan)?.name, '瞬步激流');
-  assert.equal(rules.cardAction([card('迴旋斬')], state({ plan, remainingRemovals: 0, remainingRerolls: 0 })).card?.name, '迴旋斬');
+  assert.equal(rules.cardAction([card('迴旋斬')], state({ plan, pendingOpeners: ['迴旋斬'],
+    remainingRemovals: 0, remainingRerolls: 0 })).card?.name, '迴旋斬');
 });
 
 test('龍魔導與影武者列出各自的正式卡名，配法預設為空白', () => {
@@ -299,7 +477,7 @@ test('龍魔導與影武者列出各自的正式卡名，配法預設為空白',
     assert.ok(rules.jobs.includes(job));
     assert.deepEqual(rules.skillSuggestions[job], skills);
     assert.deepEqual(rules.skillPlan(job), {
-      opening: '', secondOpening: '', skills: [], premiumSkills: [], fallback: '', removeSkills: [],
+      opening: '', secondOpening: '', thirdOpening: '', fourthOpening: '', skills: [], removeSkills: [],
     });
     const plan = rules.skillPlan(job, { opening: skills[1], skills: [skills[2]] });
     assert.equal(rules.chooseCard([card(skills[0]), card(skills[1])], true, false, false, plan)?.name, skills[1]);
@@ -309,7 +487,7 @@ test('龍魔導與影武者列出各自的正式卡名，配法預設為空白',
 
 test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字', () => {
   assert.deepEqual(rules.maps.map(stage => stage.name), [
-    '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界', '時間神殿',
+    '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界', '時間神殿', '未來之門',
   ]);
   for (const stage of rules.maps) {
     assert.equal(rules.isMapButton(`${stage.name} ${stage.area} Lv.1～10`, stage), true);
@@ -353,6 +531,23 @@ test('龍之谷、水世界與時間神殿只認目前選定的預覽及自己�
   }
 });
 
+test('未來之門核對選關卡、建議等級預覽及自己的結算', () => {
+  const future = rules.maps.find(stage => stage.name === '未來之門');
+  const temple = rules.maps.find(stage => stage.name === '時間神殿');
+  const futureButton = '未來之門\n未來之門\nLv.150～170';
+  const templeButton = '時間神殿\n時間神殿\nLv.130～150';
+  const menu = `${templeButton}\n${futureButton}\n`;
+  assert.deepEqual(future, { name: '未來之門', area: '未來之門' });
+  assert.equal(rules.isMapButton(futureButton, future), true);
+  assert.equal(rules.isMapButton('未來之門\n未來之門\n🔒 通關解鎖', future), true);
+  assert.equal(rules.isMapButton(templeButton, future), false);
+  assert.equal(rules.isSelectedMap(menu + '未來之門 未來之門 建議 Lv.150～170', future), true);
+  assert.equal(rules.isSelectedMap(menu + '時間神殿 時間神殿 建議 Lv.130～150', future), false);
+  assert.equal(rules.isResultMap('拓荒成功\n未來之門', future), true);
+  assert.equal(rules.isResultMap('拓荒成功\n未來之門', temple), false);
+  assert.equal(rules.isResultMap('拓荒成功\n時間神殿', future), false);
+});
+
 test('BUFF 寶箱依掉寶率、冷卻縮減、攻擊加成選取，皆無時可放棄', () => {
   const chest = state({ chest: true, itemsOnly: true, canSkip: true });
   const range = card('炒泡麵', '', '撿取範圍 +30%（整局有效）');
@@ -377,7 +572,7 @@ test('技能升級寶箱取最高強化品質，依綠、藍、紫、金、紅�
   assert.deepEqual(rules.cardAction([candidates[1], card('輪斬流派')], chest), { type: 'pause', awaitingQuality: true });
 });
 
-test('英雄升級先啟用新天賦，普通 Lv.1 新技能與已啟用天賦維持原順位', () => {
+test('英雄升級的啟用 Lv 高於紫與清單，仍低於任意紅橙', () => {
   const plan = rules.skillPlan('英雄', { skills: ['究極突刺', '進階鬥氣'], premiumSkills: ['反射之盾'] });
   const newSkill = { ...card('究極突刺', '強化・新技能', '技能說明：天賦 啟用 Lv. 1'), level: 'Lv. 1' };
   const blue = { ...card('進階鬥氣', '藍色強化'), level: 'Lv. 6 → 7' };
@@ -388,13 +583,13 @@ test('英雄升級先啟用新天賦，普通 Lv.1 新技能與已啟用天賦�
 
   assert.equal(rules.cardAction([blue, newSkill, talent('戰意喪失')], options).card.name, '戰意喪失');
   assert.equal(rules.cardAction([red, purple, { ...talent('戰意喪失', '　啟用Ｌｖ．１　'), tag: '　天賦　' }], options).card.name,
-    '戰意喪失');
+    '反射之盾');
   assert.equal(rules.cardAction([talent('戰意喪失')], state({ plan: rules.skillPlan('英雄') })).card.name, '戰意喪失');
-  assert.equal(rules.cardAction([red, talent('戰意喪失', '啟用 Lv. 10')], options).card.name, '戰意喪失');
+  assert.equal(rules.cardAction([purple, talent('戰意喪失', '啟用 Lv. 10')], options).card.name, '戰意喪失');
   for (const impostor of [activated, talent('戰意喪失', 'Lv. 1 → 2'), talent('戰意喪失', '啟用 Lv. 0'),
-    talent('戰意喪失', '啟用 Lv. 1 → 2'), { ...newSkill, level: '啟用 Lv.1' },
+    talent('戰意喪失', '啟用 Lv. 1 → 2'),
     { ...talent('戰意喪失', ''), text: '啟用 Lv. 1' }]) {
-    assert.equal(rules.cardAction([red, impostor], options).card.name, red.name);
+    assert.equal(rules.cardAction([purple, impostor], options).card.name, purple.name);
   }
   assert.equal(rules.cardAction([activated, blue, newSkill], options).card.name, '究極突刺');
 });
@@ -418,20 +613,61 @@ test('一般升級先補同手的指定起手，缺席時照常啟用天賦，�
     { type: 'skip-chest' });
 });
 
-test('數張新天賦同手依起手待抽、一般清單、牌面順序選取', () => {
+test('同級啟用卡依待抽、一般清單與牌面，紅牌與未學起手各依其順位', () => {
   const regular = card('輪斬流派', '紅色強化');
   const shock = talent('震盪爆');
   const strike = talent('隱身強襲');
   const acquired = card('震盪爆', '已啟用・升級');
   const options = state({ pendingOpeners: [], pendingTalents: [shock.name, strike.name] });
-  assert.equal(rules.cardAction([strike, regular, shock], options).card.name, '震盪爆');
-  assert.equal(rules.cardAction([acquired, regular, strike], options).card.name, '隱身強襲');
+  assert.equal(rules.cardAction([strike, regular, shock], options).card.name, '輪斬流派');
+  assert.equal(rules.cardAction([strike, shock], options).card.name, '震盪爆');
+  assert.equal(rules.cardAction([acquired, strike], options).card.name, '隱身強襲');
   assert.equal(rules.cardAction([regular], options).card.name, '輪斬流派');
-  assert.equal(rules.cardAction([regular, shock, strike], { ...options, pendingTalents: [] }).card.name, shock.name);
+  assert.equal(rules.cardAction([shock, strike], { ...options, pendingTalents: [] }).card.name, shock.name);
   const plan = rules.skillPlan('暗影神偷', { ...rules.profile, skills: [strike.name] });
-  assert.equal(rules.cardAction([regular, shock, strike], { ...options, pendingTalents: [], plan }).card.name, strike.name);
-  assert.equal(rules.cardAction([regular, shock, strike], { ...options, plan }).card.name, shock.name);
-  assert.equal(rules.cardAction([regular, shock, card('致命暗殺')], { ...options, pendingOpeners: ['致命暗殺'] }).card.name, '致命暗殺');
+  assert.equal(rules.cardAction([shock, strike], { ...options, pendingTalents: [], plan }).card.name, strike.name);
+  assert.equal(rules.cardAction([shock, strike], { ...options, plan }).card.name, shock.name);
+  assert.equal(rules.cardAction([regular, shock, card('致命暗殺', '新技能')], { ...options, pendingOpeners: ['致命暗殺'] }).card.name, '致命暗殺');
+});
+
+test('一般技能六段排序套用有等級及無等級牌，命中即選且不追待抽', () => {
+  const plan = rules.skillPlan('英雄', { skills: ['一般首選', '第二紅牌'], premiumSkills: ['舊專屬'],
+    removeSkills: ['舊專屬'] });
+  const options = state({ plan, pendingTalents: ['待抽天賦'], hasReroll: true, remainingRerolls: 3 });
+  const regular = card('一般首選', '藍色強化');
+  const cooldownCard = card('冷卻減少', '綠色強化', '冷卻 5秒 → 4.6 秒');
+  const purple = card('紫牌', '紫色強化');
+  const passive = { ...card('新被動', '被動'), level: '啟用 Lv. 15' };
+  const orange = card('橙牌', '', '', '3');
+  const red = card('第一紅牌', '', '', '4');
+  const selections = [regular, cooldownCard, purple, passive, orange, red];
+  for (const [index, selected] of selections.entries()) {
+    const hand = selections.slice(0, index + 1);
+    assert.deepEqual(rules.cardAction(hand, options), { type: 'take', card: selected });
+    assert.deepEqual(rules.cardAction(hand, { ...options, removing: true }), { type: 'cancel-removal' });
+  }
+  const priorityRed = card('第二紅牌', '紅色強化');
+  assert.equal(rules.cardAction([red, priorityRed], options).card, priorityRed);
+  assert.equal(rules.cardAction([red, { ...priorityRed, enabled: false }], options).card, red);
+  for (const tag of ['金色強化', '橘色強化', '橙色強化']) {
+    const candidate = card('合法橙牌', tag);
+    assert.equal(rules.cardAction([passive, candidate], options).card, candidate);
+  }
+  assert.deepEqual(rules.cardAction([card('舊專屬')], options), { type: 'reroll' });
+  assert.equal(rules.chooseRemoval([card('舊專屬')], plan, true).name, '舊專屬');
+  assert.equal(rules.cardAction([regular, { ...red, tag: '物品' }], options).card, regular);
+});
+
+test('冷卻減少接受實際前後差及明確減幅，跳過原始冷卻、增加、新增及零減幅', () => {
+  const plan = rules.skillPlan('英雄', { skills: ['普通優先'] });
+  const base = card('普通優先', '藍色強化');
+  const action = text => rules.cardAction([base, card('帶冷卻欄', '綠色強化', text)], state({ plan })).card.name;
+  for (const text of ['冷卻 5秒 → 4.6 秒', '冷卻時間　５ → ４．６秒', '冷卻時間 −8%', '降低冷卻時間 8%',
+    '冷卻時間縮短 0.3 秒', '冷卻縮減 5% → 8%', '冷卻時間 12% → 9%']) assert.equal(action(text), '帶冷卻欄', text);
+  for (const text of ['冷卻 5秒', '冷卻 新增 5秒', '冷卻增加 8%', '冷卻時間 4秒 → 5秒', '冷卻 4秒 → 4秒',
+    '冷卻縮減 8% → 5%', '冷卻時間 −0%', '冷卻 8% → 4秒', '攻擊 5 → 4', '說明提到啟用 Lv. 10']) {
+    assert.equal(action(text), '普通優先', text);
+  }
 });
 
 test('沒有指定牌時先移除落葉斬、楓幣炸彈，移除耗盡才重抽', () => {
@@ -458,7 +694,9 @@ test('缺指定起手時依職業設定移除，再自動選新出現的牌', ()
   assert.equal(rules.cardAction([card('迴旋斬'), ...candidates], opening).type, 'open-removal');
   assert.equal(rules.cardAction(candidates, { ...opening, remainingRemovals: 0 }).type, 'reroll');
   const exhausted = { ...opening, remainingRemovals: 0, remainingRerolls: 0 };
-  assert.equal(rules.cardAction([card('快速舞斬'), ...candidates], exhausted).card?.name, '快速舞斬');
+  assert.equal(rules.cardAction([card('快速舞斬'), ...candidates], exhausted).card?.name, '瞬步連擊');
+  assert.equal(rules.cardAction([card('快速舞斬'), ...candidates.slice(0, 2)],
+    { ...exhausted, openingFallback: true }).card?.name, '快速舞斬');
   assert.equal(rules.cardAction(candidates, exhausted).card?.name, '瞬步連擊');
   assert.equal(rules.cardAction(candidates, { ...exhausted, remainingRerolls: 1, canReroll: false }).type, 'pause');
 });
@@ -491,6 +729,26 @@ test('開場缺技能 1 時只移除列名的技能，仍有移除次數也能�
   }
 });
 
+test('開場僅移除可點擊的指定技能，紅橙及非清單牌不會搶過移除或觸發隨機移除', () => {
+  const plan = rules.skillPlan('暗影神偷', { opening: '迴旋斬', secondOpening: '致命暗殺',
+    skills: ['優先技能'], removeSkills: ['楓葉炸彈', '落葉斬', '致命暗殺', '優先技能'] });
+  const open = state({ opening: true, openingFallback: true, hasRemove: true, hasReroll: true, plan });
+  const listed = card('楓幣炸彈', '紅色強化');
+  const next = card('落葉斬', '橙色強化');
+  const red = card('其他技能', '紅色強化');
+  const first = card('迴旋斬');
+  const protectedSkill = card('致命暗殺');
+  const unavailable = { ...listed, enabled: false };
+  const item = { ...listed, tag: '道具' };
+  assert.deepEqual(rules.cardAction([first, red, next, listed], open), { type: 'open-removal' });
+  assert.equal(rules.cardAction([first, red, next, listed], { ...open, removing: true }).card, listed);
+  assert.equal(rules.cardAction([red, unavailable, next], { ...open, removing: true }).card, next);
+  assert.equal(rules.cardAction([first, red, unavailable, item, protectedSkill], open).card.name, first.name);
+  assert.deepEqual(rules.cardAction([red, unavailable, item, protectedSkill], open), { type: 'reroll' });
+  assert.deepEqual(rules.cardAction([red, unavailable, item, protectedSkill], { ...open, removing: true }), { type: 'cancel-removal' });
+  assert.deepEqual(rules.cardAction([red], { ...open, removing: true, plan: rules.skillPlan('英雄') }), { type: 'cancel-removal' });
+});
+
 test('確認重抽為零才改拿起手技能 2，升級繼續找 1，再恢復原順位', () => {
   const plan = rules.skillPlan('暗影神偷', { ...rules.profile, secondOpening: '致命暗殺' });
   const first = card('迴旋斬');
@@ -507,19 +765,53 @@ test('確認重抽為零才改拿起手技能 2，升級繼續找 1，再恢復�
   assert.equal(rules.cardAction([second], state({ opening: true, plan: onlySecond })).card.name, second.name);
 });
 
-test('指定技能與換牌都用不到時才選瞬步連擊', () => {
+test('原生開場依一至四順位補位，一般升級只補尚未學習且本手可選的技能', () => {
+  const plan = rules.skillPlan('暗影神偷', { opening: '迴旋斬', secondOpening: '致命暗殺',
+    thirdOpening: '瞬步連擊', fourthOpening: '楓幣炸彈', skills: ['正常加點'] });
+  const open = state({ opening: true, openingFallback: true, plan, hasReroll: true, remainingRemovals: 0 });
+  const first = card('迴旋斬');
+  const second = card('致命暗殺');
+  const third = card('舜步連擊');
+  const fourth = card('楓葉炸彈');
+  const priority = card('正常加點', '', '', 4);
+  const hand = [priority, fourth, third, second, first];
+  assert.equal(rules.cardAction(hand, open).card.name, first.name);
+  assert.equal(rules.cardAction(hand.slice(0, 4), open).type, 'reroll');
+  const exhausted = { ...open, remainingRerolls: 0 };
+  for (const opener of [second, third, fourth]) {
+    const available = hand.slice(0, hand.indexOf(opener) + 1);
+    assert.equal(rules.cardAction(available, exhausted).card.name, rules.skillName(opener.name));
+  }
+  assert.equal(rules.cardAction([priority], exhausted).card.name, priority.name);
+  assert.equal(rules.cardAction([priority, { ...fourth, tag: '道具' }], exhausted).card.name, priority.name);
+  assert.equal(rules.cardAction([priority, { ...third, enabled: false }, fourth], exhausted).card.name, fourth.name);
+  assert.equal(rules.cardAction([priority, fourth, third], { ...open, hasReroll: false, remainingRerolls: NaN }).card.name, '瞬步連擊');
+
+  const level = state({ plan, upgrade: true, pendingOpeners: ['瞬步連擊', '楓幣炸彈'] });
+  const normalUpgrade = { ...priority, level: 'Lv. 3 → 4' };
+  const newThird = { ...third, tag: '新技能', level: 'Lv. 1' };
+  const newFourth = { ...fourth, tag: '新技能', level: 'Lv. 1' };
+  const oldThird = { ...newThird, tag: '已啟用・升級', level: 'Lv. 1 → 2' };
+  assert.equal(rules.cardAction([normalUpgrade, newFourth, newThird], level).card, newThird);
+  assert.equal(rules.cardAction([normalUpgrade, newFourth, oldThird], level).card, newFourth);
+  assert.equal(rules.cardAction([normalUpgrade, newFourth, newThird], { ...level, pendingOpeners: ['楓幣炸彈'] }).card, newFourth);
+  assert.equal(rules.cardAction([normalUpgrade, newFourth, newThird], { ...level, pendingOpeners: [] }).card, normalUpgrade);
+  assert.equal(rules.cardAction([{ ...newThird, tier: 1 }, normalUpgrade], { ...level, skillChest: true }).card, normalUpgrade);
+});
+
+test('沒有設定舊備選時，未列入清單的低階技能按既有換牌與等待規則處理', () => {
   const candidates = [card('楓幣炸彈'), card('瞬步連擊'), card('致命暗殺')];
   const exhausted = state({ canRemove: false, canReroll: false, remainingRemovals: 0, remainingRerolls: 0 });
   assert.equal(rules.cardAction(candidates, state()).type, 'open-removal');
   assert.equal(rules.cardAction(candidates, state({ canRemove: false, remainingRemovals: 0 })).type, 'reroll');
-  assert.equal(rules.cardAction(candidates, exhausted).card?.name, '瞬步連擊');
+  assert.equal(rules.cardAction(candidates, exhausted).type, 'pause');
   assert.equal(rules.cardAction([...candidates, card('輪斬流派')], exhausted).card?.name, '輪斬流派');
-  assert.equal(rules.chooseRemoval([card('瞬步連擊'), card('致命暗殺')])?.name, '致命暗殺');
+  assert.equal(rules.chooseRemoval([card('瞬步連擊'), card('致命暗殺')])?.name, '瞬步連擊');
   assert.equal(rules.cardAction([card('致命暗殺')], exhausted).type, 'pause');
   assert.equal(rules.cardAction([card('瞬步連擊')], { ...exhausted, itemsOnly: true }).type, 'pause');
 });
 
-test('換牌次數仍有剩餘或讀不到時，不選瞬步連擊', () => {
+test('換牌次數仍有剩餘或讀不到時，維持等待且不搶低階技能', () => {
   const candidates = [card('瞬步連擊'), card('落葉斬')];
   assert.equal(rules.cardAction(candidates, state({ canRemove: false })).type, 'pause');
   assert.equal(rules.cardAction(candidates, state({ canRemove: false, canReroll: false })).type, 'pause');
@@ -556,16 +848,15 @@ test('中央待機仍維持小範圍', () => {
   assert.equal(rules.inPatrolArea(center, { x: 0.62, y: 0.50 }), false);
 });
 
-test('水世界要求明確的最終血條或被同名東側王阻擋的訊息', () => {
+test('水世界辨識普通與最終海怒斯，倒數、擊殺和其他首領不算血條名稱', () => {
   const final = '最終 BOSS・海怒斯　Lv.145';
   const regular = 'BOSS・海怒斯　Lv.135';
-  const blocked = '最終 BOSS：打倒場上的 BOSS 後出現';
   assert.equal(rules.aquaBossPhase(final), 'final');
-  assert.equal(rules.aquaBossPhase(regular, blocked), 'prerequisite');
-  assert.equal(rules.aquaBossPhase(regular, '最終 BOSS：0:05 後出現'), null);
-  assert.equal(rules.aquaBossPhase('', blocked), null);
-  assert.equal(rules.aquaBossPhase('BOSS・其他首領　Lv.135', blocked), null);
+  assert.equal(rules.aquaBossPhase(regular), 'prerequisite');
+  assert.equal(rules.aquaBossPhase(''), null);
+  assert.equal(rules.aquaBossPhase('BOSS・其他首領　Lv.135'), null);
   assert.equal(rules.aquaBossPhase('最終 BOSS：海怒斯 0:05 後出現'), null);
+  assert.equal(rules.aquaBossPhase('最終 BOSS・海怒斯　Lv.145 已被擊倒'), null);
 });
 
 test('水世界按不同像素比辨認固定首領點，略過分身、普通怪與紅環', () => {
@@ -603,6 +894,7 @@ test('水世界按不同像素比辨認固定首領點，略過分身、普通�
     assert.equal(read(null).boss, null);
     assert.ok(read(null).loot.some(point => Math.hypot(point.x * 132 - loot[0], point.y * 104 - loot[1]) < 1));
     assert.ok(read('prerequisite').boss);
+    assert.equal(read('prerequisite').finalBoss, null);
     disk(final, 6, [0, 0, 0, 0]);
     drawBoss(final, 3.2);
     const result = read('final');
@@ -611,6 +903,9 @@ test('水世界按不同像素比辨認固定首領點，略過分身、普通�
     assert.ok(Math.abs(result.boss.x * 132 - final[0]) < 0.75);
     assert.ok(Math.abs(result.boss.y * 104 - final[1]) < 0.75);
     assert.ok(result.loot.every(point => rules.distance(point, result.boss) > 0.025));
+    const both = read('prerequisite');
+    assert.ok(both.boss);
+    assert.deepEqual(both.finalBoss, result.boss);
   }
 });
 

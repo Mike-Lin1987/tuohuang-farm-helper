@@ -6,9 +6,7 @@
     map: '巨大的樹木',
     difficulty: '煉獄',
     opening: '迴旋斬',
-    fallback: '瞬步連擊',
     skills: Object.freeze(['快速舞斬', '輪斬流派', '迴旋斬', '爆斬流派']),
-    premiumSkills: Object.freeze(['輪斬流派', '迴旋斬', '爆斬流派']),
     removeSkills: Object.freeze(['落葉斬', '楓幣炸彈']),
   });
 
@@ -24,13 +22,14 @@
     { name: '龍之谷', area: '神木村' },
     { name: '水世界', area: '水世界' },
     { name: '時間神殿', area: '時間神殿' },
+    { name: '未來之門', area: '未來之門' },
   ]);
   const skillSuggestions = Object.freeze({
     英雄: ['究極突刺', '反射之盾'], 聖騎士: ['騎士衝擊波'], 黑騎士: ['龍咆哮'],
     火毒: ['火流星'], 冰雷: ['電閃雷鳴', '暴風雪'], 主教: ['天怒'],
-    箭神: ['暴風神射', '箭雨'], 夜使者: ['風魔手裏劍'],
-    暗影神偷: [...profile.skills, profile.fallback, '落葉斬', '楓幣炸彈', '致命暗殺', '煙幕彈', '隱身術', '飛刀斬'],
-    拳霸: ['魔龍降臨'], 槍神: ['瞬‧迅雷', '海盜魚雷'],
+    箭神: ['暴風神射', '箭雨'], 神射手: ['必殺狙擊'], 夜使者: ['風魔手裏劍', '飛雷神'],
+    暗影神偷: [...profile.skills, '瞬步連擊', '落葉斬', '楓幣炸彈', '致命暗殺', '煙幕彈', '隱身術', '飛刀斬'],
+    拳霸: ['魔龍降臨', '衝擊拳', '閃．連殺'], 槍神: ['瞬‧迅雷', '海盜魚雷'],
     龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
     影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
   });
@@ -46,21 +45,23 @@
     const normalized = skillName(name);
     return removalAliases.get(normalized) ?? normalized;
   };
-  const openingSkills = plan => skillNames([plan.opening, plan.secondOpening]);
-  const retainedSkills = plan => [...openingSkills(plan), plan.fallback, ...plan.skills, ...plan.premiumSkills].filter(Boolean);
+  const openingKeys = Object.freeze(['opening', 'secondOpening', 'thirdOpening', 'fourthOpening']);
+  const legacyThirdOpening = saved => saved && !Object.hasOwn(saved, 'thirdOpening') ? removalName(saved.fallback) : '';
+  const openingSkills = plan => skillNames(openingKeys.map(key => removalName(plan[key])));
+  const retainedSkills = plan => [...openingSkills(plan), ...plan.skills];
 
   function skillPlan(job, saved) {
     const defaults = job === profile.job ? profile : {};
     const plan = saved ?? defaults;
-    const fallback = skillName(plan.fallback);
-    const opening = skillName(plan.opening);
-    const secondOpening = skillName(plan.secondOpening);
+    const usedOpeners = new Set();
     const normalized = {
-      opening,
-      secondOpening: secondOpening === opening ? '' : secondOpening,
-      skills: skillNames(plan.skills).filter(name => name !== fallback),
-      premiumSkills: skillNames(plan.premiumSkills).filter(name => name !== fallback),
-      fallback,
+      ...Object.fromEntries(openingKeys.map(key => {
+        const name = removalName(plan[key]) || (key === 'thirdOpening' ? legacyThirdOpening(saved) : '');
+        if (usedOpeners.has(name)) return [key, ''];
+        usedOpeners.add(name);
+        return [key, name];
+      })),
+      skills: skillNames(plan.skills),
     };
     const protectedNames = new Set(retainedSkills(normalized).map(removalName));
     const removals = [...new Set(skillNames(plan.removeSkills ?? defaults.removeSkills).map(removalName))];
@@ -120,6 +121,21 @@
     return best;
   }
 
+  const cooldownChange = /冷卻(?:時間|秒數)?\s*(縮減)?\s*:?\s*(\d+(?:\.\d+)?)\s*(秒|%)?\s*(?:→|➜|->)\s*(\d+(?:\.\d+)?)\s*(秒|%)?/gu;
+  const cooldownSeconds = /冷卻(?:時間|秒數)?\s*:?\s*(?:[−-]|縮短|降低|減少)\s*(\d+(?:\.\d+)?)\s*秒|(?:縮短|降低|減少)\s*冷卻(?:時間|秒數)?\s*(\d+(?:\.\d+)?)\s*秒|冷卻縮減\s*\+?\s*(\d+(?:\.\d+)?)\s*秒/u;
+
+  function reducesCooldown(text) {
+    const rows = text.normalize('NFKC').split(/[\n。；;，,]+/u).map(line => clean(line));
+    const changes = rows.flatMap(line => [...line.matchAll(cooldownChange)]);
+    if (changes.length) return changes.some(([, reduction, from, fromUnit, to, toUnit]) =>
+      (!fromUnit || !toUnit || fromUnit === toUnit) && (reduction ? Number(to) > Number(from) : Number(to) < Number(from)));
+    return rows.some(line => {
+      if (/→|➜|->/u.test(line)) return false;
+      const change = line.match(cooldown) ?? line.match(cooldownSeconds);
+      return Number(change?.[1] ?? change?.[2] ?? change?.[3] ?? 0) > 0;
+    });
+  }
+
   const qualityRanks = new Map([
     ['green', '綠', '綠色', '綠階'], ['blue', '藍', '藍色', '藍階'], ['purple', '紫', '紫色', '紫階'],
     ['gold', 'orange', 'amber', '金', '金色', '金階', '橙', '橙色', '橙階', '橘', '橘色', '橘階'],
@@ -135,6 +151,8 @@
   function isPurpleSkill(card) {
     return !/道具|物品/u.test(clean(card.tag ?? '')) && quality(card) === qualityRanks.get('purple');
   }
+
+  const selectableSkill = card => card.enabled !== false && skillName(card.name) && !/道具|物品/u.test(clean(card.tag ?? ''));
 
   function matchSkillLevel(level) {
     const match = /^(?<activation>啟用\s*)?Lv\.?\s*(?<level>[1-9]\d*)(?:\s*(?:→|->)\s*(?:Lv\.?\s*)?(?<nextLevel>[1-9]\d*))?(?:\s*\((?:已)?滿(?:級)?\))?$/iu
@@ -154,24 +172,45 @@
     return Boolean(matchSkillLevel(level));
   }
 
-  function chooseLevelCard(cards, plan) {
-    const candidates = cards.filter(card => card.enabled !== false && isSkillLevel(card.level));
+  function chooseLevelCard(cards) {
+    const candidates = cards.filter(card => isSkillLevel(card.level));
     if (!candidates.length) return null;
-    const byOrder = names => {
-      for (const name of names) {
-        const card = candidates.find(entry => skillName(entry.name) === name);
-        if (card) return card;
-      }
-      return null;
-    };
-    const premium = candidates.filter(card => quality(card) >= qualityRanks.get('gold') &&
-      plan.premiumSkills.includes(skillName(card.name)));
-    premium.sort((a, b) => quality(b) - quality(a) ||
-      plan.premiumSkills.indexOf(skillName(a.name)) - plan.premiumSkills.indexOf(skillName(b.name)));
-    const preferred = premium[0] ?? byOrder(plan.skills) ?? byOrder(plan.fallback ? [plan.fallback] : []);
-    if (preferred) return { type: 'take', card: preferred };
     if (candidates.length === 1) return { type: 'take', card: candidates[0] };
     return { type: 'take', card: candidates[Math.floor(Math.random() * candidates.length)], random: true };
+  }
+
+  function bySkillOrder(cards, names) {
+    for (const name of names) {
+      const card = cards.find(candidate => skillName(candidate.name) === name);
+      if (card) return card;
+    }
+    return null;
+  }
+
+  function choosePrioritySkill(cards, plan, pendingTalents = []) {
+    const firstInGroup = group => bySkillOrder(group, plan.skills) ?? group[0];
+    const atTier = tier => firstInGroup(cards.filter(card => quality(card) === qualityRanks.get(tier)));
+    const redOrOrange = atTier('red') ?? atTier('orange');
+    if (redOrOrange) return redOrOrange;
+    const activations = cards.filter(card => isTalentActivationLevel(card.level) && !clean(card.tag ?? '').includes('已啟用'));
+    return bySkillOrder(activations, pendingTalents) ?? firstInGroup(activations) ?? atTier('purple') ??
+      firstInGroup(cards.filter(card => reducesCooldown(card.text ?? ''))) ?? bySkillOrder(cards, plan.skills);
+  }
+
+  function chooseNewOpener(cards, names) {
+    if (!names.length) return null;
+    const hasLevel = cards.some(card => isSkillLevel(card.level));
+    const newSkills = cards.filter(card => {
+      if (isNewTalent(card)) return true;
+      const tag = clean(card.tag ?? '');
+      const level = clean(card.level ?? '');
+      const match = matchSkillLevel(level);
+      const newTag = tag.includes('新技能');
+      const firstLevel = match && !match.nextLevel &&
+        (newTag || (match.activation ? tag === '被動' : match.level === '1'));
+      return !/天賦|已啟用|色強化/u.test(tag) && (firstLevel || (!level && (newTag || (!tag && !hasLevel))));
+    });
+    return names.map(name => newSkills.find(card => removalName(card.name) === name)).find(Boolean);
   }
 
   function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile,
@@ -179,25 +218,13 @@
     const choice = cards.map(card => ({ ...card, name: skillName(card.name) }));
 
     if (!itemsOnly && !chest) {
+      const skills = choice.filter(selectableSkill);
       if (pendingOpeners.length) {
-        for (const skill of pendingOpeners) {
-          const card = choice.find(candidate => candidate.name === skill);
-          if (card) return card;
-        }
-        return null;
+        return opening ? pendingOpeners.map(name => skills.find(card => removalName(card.name) === name)).find(Boolean) ?? null :
+          chooseNewOpener(skills, pendingOpeners) ?? choosePrioritySkill(skills, plan) ?? null;
       }
-      const premium = choice.filter(card => plan.premiumSkills.includes(card.name) && quality(card) >= qualityRanks.get('gold'));
-      premium.sort((a, b) => quality(b) - quality(a) ||
-        plan.premiumSkills.indexOf(a.name) - plan.premiumSkills.indexOf(b.name));
-      if (premium.length) return premium[0];
-
-      const purple = choice.filter(card => card.name !== plan.fallback && isPurpleSkill(card));
-      const eligible = purple.length ? purple : choice;
-      for (const skill of plan.skills) {
-        const card = eligible.find(candidate => candidate.name === skill);
-        if (card) return card;
-      }
-      if (purple.length) return purple[0];
+      const priority = choosePrioritySkill(skills, plan);
+      if (priority) return priority;
     }
     if (opening) return null;
 
@@ -219,8 +246,8 @@
 
   function chooseRemoval(cards, plan = profile, openingHand = false) {
     const keptSkills = new Set(retainedSkills(plan).map(removalName));
-    const unwanted = cards.filter(card => !keptSkills.has(removalName(card.name)) &&
-      (openingHand || !isPurpleSkill(card)) && dropBonus(card.text ?? '') === 0);
+    const unwanted = cards.filter(card => card.enabled !== false && !keptSkills.has(removalName(card.name)) &&
+      (openingHand ? selectableSkill(card) : !isPurpleSkill(card)) && dropBonus(card.text ?? '') === 0);
     for (const name of plan.removeSkills) {
       const candidate = unwanted.find(card => removalName(card.name) === name);
       if (candidate) return candidate;
@@ -228,38 +255,31 @@
     return openingHand ? null : unwanted[0] ?? null;
   }
 
-  function cardAction(cards, { opening, itemsOnly, chest, skillChest, upgrade, canSkip, removing,
-    canRemove, canReroll, hasReroll, remainingRemovals, remainingRerolls, plan = profile, pendingOpeners, pendingTalents = [] }) {
+  function chooseRemainingOpening(cards, plan) {
+    const excluded = new Set(plan.removeSkills.map(removalName));
+    const available = cards.filter(selectableSkill);
+    const skills = available.filter(card => !excluded.has(removalName(card.name)));
+    const preferred = bySkillOrder(skills, plan.skills);
+    return preferred ?? (skills.length ? skills : available).sort((a, b) => quality(b) - quality(a))[0];
+  }
+
+  function cardAction(cards, { opening, itemsOnly, chest, skillChest, canSkip, removing,
+    canRemove, canReroll, hasReroll, hasRemove, remainingRemovals, remainingRerolls, openingFallback = false,
+    plan = profile, pendingOpeners, pendingTalents = [] }) {
     if (skillChest) {
       const ranked = cards.map(card => ({ card, rank: quality(card) }));
       if (!ranked.length || ranked.some(entry => !entry.rank)) return { type: 'pause', awaitingQuality: true };
       ranked.sort((a, b) => b.rank - a.rank);
       return { type: 'take', card: ranked[0].card };
     }
-    const standardUpgrade = upgrade && !opening && !itemsOnly && !chest;
-    const talents = !opening && !itemsOnly && !chest ? cards.filter(isNewTalent) : [];
-    const talentByOrder = names => talents.length
-      ? names.map(name => talents.find(card => skillName(card.name) === name)).find(Boolean) : undefined;
-    if (standardUpgrade) {
-      const hasLevel = cards.some(card => card.enabled !== false && isSkillLevel(card.level));
-      const newSkills = cards.filter(card => {
-        if (card.enabled === false) return false;
-        if (isNewTalent(card)) return true;
-        const tag = clean(card.tag ?? '');
-        const level = clean(card.level ?? '');
-        const match = matchSkillLevel(level);
-        const newTag = tag.includes('新技能');
-        const firstLevel = match && !match.nextLevel &&
-          (newTag || (match.activation ? tag === '被動' : match.level === '1'));
-        return !/道具|物品|天賦|已啟用|色強化/u.test(tag) &&
-          (firstLevel || (!level && (newTag || (!tag && !hasLevel))));
-      });
-      const unlearned = (pendingOpeners ?? openingSkills(plan))
-        .map(name => newSkills.find(card => skillName(card.name) === name)).find(Boolean);
+    const openers = pendingOpeners ?? openingSkills(plan);
+    if (!opening && !itemsOnly && !chest) {
+      const skills = cards.filter(selectableSkill);
+      const unlearned = chooseNewOpener(skills, openers);
       if (unlearned) return removing ? { type: 'cancel-removal' } :
-        { type: 'take', card: unlearned, pickedOpening: skillName(unlearned.name) };
-      const target = talentByOrder(pendingTalents);
-      if (target) return removing ? { type: 'cancel-removal' } : { type: 'take', card: target };
+        { type: 'take', card: unlearned, pickedOpening: removalName(unlearned.name) };
+      const priority = choosePrioritySkill(skills, plan, pendingTalents);
+      if (priority) return removing ? { type: 'cancel-removal' } : { type: 'take', card: priority };
       const rerollsKnown = Number.isFinite(remainingRerolls);
       const hasRerolls = rerollsKnown && remainingRerolls > 0;
       if (pendingTalents.length && (hasRerolls || (hasReroll && !rerollsKnown))) {
@@ -267,33 +287,29 @@
         if (hasRerolls && canReroll) return { type: 'reroll' };
         return { type: 'pause', awaitingTalentReroll: true };
       }
-      const talent = talentByOrder(plan.skills) ?? talents[0];
-      const choice = talent ? { type: 'take', card: talent } : chooseLevelCard(cards, plan);
+      const choice = chooseLevelCard(skills);
       if (choice) return removing ? { type: 'cancel-removal' } : choice;
     }
     const openingHand = opening && !itemsOnly && !chest;
-    const openerChoices = openingHand && remainingRerolls !== 0
-      ? (pendingOpeners ?? openingSkills(plan)).slice(0, 1) : pendingOpeners;
-    const talent = talentByOrder([...pendingTalents, ...plan.skills]) ?? talents[0];
-    const card = openerChoices?.length
-      ? (standardUpgrade ? null : chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices)) ?? talent
-      : talent ?? chooseCard(cards, opening, itemsOnly, chest, plan, openerChoices);
+    const wantsOpening = openers.length > 0;
+    const openerChoices = remainingRerolls !== 0 && !(openingFallback && !hasReroll) ? openers.slice(0, 1) : openers;
+    const card = openingHand && openerChoices.length ? chooseCard(cards, true, false, false, plan, openerChoices) :
+      (itemsOnly || chest) ? chooseCard(cards, false, itemsOnly, chest, plan) : null;
     if (chest) return card ? { type: 'take', card } : { type: canSkip ? 'skip-chest' : 'pause' };
-    if (!card && !retainedSkills(plan).length && !plan.removeSkills.length) {
-      return { type: 'pause' };
-    }
     const unwanted = openingHand || !card ? chooseRemoval(cards, plan, openingHand) : null;
     if (removing) return unwanted ? { type: 'remove-card', card: unwanted } : { type: 'cancel-removal' };
+    const unconfigured = !retainedSkills(plan).length && !plan.removeSkills.length;
+    if (!card && unconfigured && !(openingHand && openingFallback)) return { type: 'pause' };
     if (canRemove && remainingRemovals > 0 && unwanted) return { type: 'open-removal' };
     if (card) return { type: 'take', card };
-    if ((openingHand || remainingRemovals === 0) && canReroll && remainingRerolls > 0) return { type: 'reroll' };
-    if (!itemsOnly && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
-    if (!itemsOnly && remainingRemovals === 0 && remainingRerolls === 0) {
-      const alternate = opening ? chooseCard(cards, false, false, false, plan) : null;
-      if (alternate) return { type: 'take', card: alternate };
-      const fallback = plan.fallback && cards.find(candidate => skillName(candidate.name) === plan.fallback);
-      if (fallback) return { type: 'take', card: fallback };
+    if ((openingHand || remainingRemovals === 0) && canReroll && remainingRerolls > 0 && !unconfigured &&
+        (!openingHand || !openingFallback || wantsOpening)) return { type: 'reroll' };
+    if (openingHand && openingFallback && (!unwanted || !hasRemove || remainingRemovals === 0) &&
+        (!wantsOpening || !hasReroll || remainingRerolls === 0)) {
+      const safe = chooseRemainingOpening(cards, plan);
+      return safe ? { type: 'take', card: safe } : { type: 'pause', awaitingOpeners: Boolean(pendingOpeners?.length) };
     }
+    if (!itemsOnly && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
     return { type: 'pause' };
   }
 
@@ -409,11 +425,10 @@
   });
   const aquaAttackRadius = 7;
 
-  function aquaBossPhase(name, notice) {
+  function aquaBossPhase(name) {
     const title = clean(name);
     if (/^最終 BOSS\s*[・·]\s*海怒斯\s+Lv\.\s*\d+$/iu.test(title)) return 'final';
-    if (/^BOSS\s*[・·]\s*海怒斯\s+Lv\.\s*\d+$/iu.test(title) &&
-        /^最終 BOSS\s*:\s*打倒場上的 BOSS 後出現$/u.test(clean(notice))) return 'prerequisite';
+    if (/^BOSS\s*[・·]\s*海怒斯\s+Lv\.\s*\d+$/iu.test(title)) return 'prerequisite';
     return null;
   }
 
@@ -575,7 +590,7 @@
   const inPatrolArea = (center, point, tolerance = 0) => distance(center, point) <= patrolRadius + tolerance;
 
   function healthPercent(label, fillTransform) {
-    const health = label?.match(/\[?\s*([\d,]+)\s*\/\s*([\d,]+)(?:\s*\+\s*[\d,]+)?\s*\]?$/);
+    const health = label?.match(/\[?\s*([\d,]+)\s*\/\s*([\d,]+)\s*\]?\s*(?:\+\s*[\d,]+\s*\]?)?\s*$/u);
     if (health) {
       const current = Number(health[1].replaceAll(',', ''));
       const maximum = Number(health[2].replaceAll(',', ''));
@@ -603,6 +618,7 @@
   const minimapWorldSpans = Object.freeze({
     冒險者修練場3: [3900, 2950], 巨大的樹木: [4780, 3740], 結冰的平原II: [5520, 3820],
     '雲彩露臺＜4＞': [7893, 7260], 龍之谷: [6808, 6606], 水世界: [9600, 6523], 時間神殿: [5693, 6092],
+    未來之門: [4998, 4732],
   });
 
   function minimapWorldScale(width, height, mapName, pixelRatio) {
@@ -610,9 +626,464 @@
     return span ? Math.min((width - 12 * pixelRatio) / span[0], (height - 12 * pixelRatio) / span[1]) : 0;
   }
 
-  function minimapEnemyDistance({ width, height, data }, player, mapName, dpr, radius) {
+  function shaolinWave(text) {
+    const value = clean(text);
+    if (value === '準備') return 'prepare';
+    if (/^第一波\s+\d[\d,]*\s*\/\s*\d[\d,]*$/u.test(value)) return 'first';
+    if (/^第二波\s+\d[\d,]*\s*\/\s*\d[\d,]*$/u.test(value)) return 'second';
+    if (/^武林妖僧\s+\d{1,3}%$/u.test(value)) return 'boss';
+    return value === '全破' ? 'cleared' : null;
+  }
+
+  function zakumWave(text, announcement, boss) {
+    const value = clean(text);
+    if (announcement === '暴虐炎魔' || boss === 'humanoid') return 'humanoid';
+    if (/^門開了\s*:\s*往北到試煉洞窟$/u.test(value)) return 'gate1';
+    if (/^門開了\s*:\s*往北到通往殘暴炎魔之門$/u.test(value)) return 'gate2';
+    if (/^門開了\s*:\s*往北到炎魔祭壇$/u.test(value)) return 'gate3';
+    if (/^第\s*1\s*關\s*:\s*剩\s*\d+\s*隻(?:\s*增援還有\s*\d+\s*隻)?$/u.test(value)) return 'first';
+    if (/^第\s*2\s*關\s*:(?:\s*守關王)?(?:\s*剩\s*\d+\s*隻)?(?:\s*增援還有\s*\d+\s*隻)?$/u.test(value) ||
+        announcement === '煉獄獵犬王') return 'second';
+    if (/^封印圖騰\s*[0-4]\s*\/\s*4$/u.test(value)) return 'totems';
+    if (boss || /^(?:炎魔甦醒了|熔岩上漲|炎魔本體|第\s*[一二三123]\s*形態)$/u.test(announcement)) return 'altar';
+    return null;
+  }
+
+  function challengeProgress(kind, text) {
+    const value = clean(text);
+    const wave = kind === 'shaolin' && value.match(/^(?:第一波|第二波)\s+(\d[\d,]*)\s*\//u);
+    if (wave) return Number(wave[1].replaceAll(',', ''));
+    const remaining = kind === 'zakum' && value.match(/^第\s*[12]\s*關\s*:\s*(?:守關王\s*)?剩\s*(\d+)\s*隻/u);
+    if (remaining) return -Number(remaining[1]);
+    const totems = kind === 'zakum' && value.match(/^封印圖騰\s*([0-4])\s*\/\s*4$/u);
+    return totems ? Number(totems[1]) : null;
+  }
+
+  const shaolinGround = {
+    boxes: [[0, 40, 640, 380, 120], [-1180, 40, 220, 300, 110], [1180, 40, 220, 300, 110], [0, -660, 380, 70, 90]],
+    halls: [[-700, 40, -980, 40, 300], [700, 40, 980, 40, 300], [0, -520, 0, -420, 300], [0, 480, 0, 880, 170]],
+    nodes: [[0, 620], [0, 390], [0, 40], [-650, 40], [-980, 40], [650, 40], [980, 40], [0, -420], [0, -620]],
+  };
+  const zakumGround = [
+    { halls: [[-300, 2380, 300, 2380, 260], [-300, 2700, 300, 2700, 260]], nodes: [[0, 2700], [0, 2370]] },
+    { halls: [[-380, 1570, 380, 1570, 280]], nodes: [[0, 1570], [0, 1420]] },
+    { halls: [[-330, 770, 330, 770, 250]], nodes: [[0, 770], [-320, 770], [320, 770]] },
+    { halls: [[-560, -210, 560, -210, 190], [-560, 60, 560, 60, 190], [-420, -470, -420, -800, 335],
+      [420, -470, 420, -800, 335], [-420, -930, 420, -930, 160]],
+      nodes: [[0, 120], [0, -135], [-420, 0], [420, 0], [-420, -250], [420, -250],
+        [-420, -500], [420, -500], [-420, -820], [420, -820], [0, -930]] },
+  ];
+  const zakumGates = [[2130, 1830, 1700], [1310, 1000, 865], [540, 230, 110]];
+  const zakumPads = [[-470, -250], [470, -250], [-330, 20], [330, 20]].map(([x, y]) => ({ x, y }));
+  const challengeBounds = { shaolin: [0, 115, 3020, 1870], zakum: [0, 912.5, 1510, 4095] };
+  const challengeLayouts = new Map();
+
+  function challengeProjection(kind, width, height, pixelRatio) {
+    const bounds = challengeBounds[kind];
+    if (!bounds) return null;
+    const [cx, cy, spanX, spanY] = bounds;
+    const scale = Math.min((width - 12 * pixelRatio) / spanX, (height - 12 * pixelRatio) / spanY);
+    if (!Number.isFinite(scale) || scale <= 0) return null;
+    return {
+      scale,
+      toWorld: point => ({ x: cx + (point.x * width - width / 2) / scale, y: cy + (point.y * height - height / 2) / scale }),
+      toMinimap: point => ({ x: 0.5 + (point.x - cx) * scale / width, y: 0.5 + (point.y - cy) * scale / height }),
+    };
+  }
+
+  const challengeTerrainSamples = {
+    shaolin: {
+      ground: [
+        [[-365, -215], [260, -205], [-330, 220], [340, 240], [0, -170]],
+        [[-1335, -100], [-1315, 185], [-1040, -160], [-995, 170], [-870, 50]],
+        [[1335, -100], [1315, 185], [1040, -160], [995, 170], [870, 50]],
+        [[-217, -705], [193, -680], [0, -555], [-100, -747], [60, -750]],
+        [[-62, 645], [70, 655], [78, 810], [-70, 887], [0, 945]],
+      ],
+      gaps: [[1150, 620], [-1150, 620], [650, -680], [-650, -680], [450, 870], [-900, 900]],
+    },
+    zakum: {
+      ground: [
+        [[0, 2820], [470, 2415], [-470, 2600], [-175, 2670], [165, 2300]],
+        [[260, 1560], [-450, 1580], [0, 1450], [140, 1750], [-174, 1400]],
+        [[480, 770], [-450, 770], [175, 640], [-160, 930], [0, 740]],
+        [[0, -205], [-435, -720], [440, -780], [0, -940], [170, 110]],
+      ],
+      gaps: [[570, 2030], [-570, 2010], [570, 1170], [-550, 1180], [500, 390], [-500, 430], [0, -630]],
+    },
+  };
+
+  function challengeTerrainMatches(kind, { width, height, data }, pixelRatio) {
+    const projection = challengeProjection(kind, width, height, pixelRatio);
+    const locations = challengeTerrainSamples[kind];
+    if (!projection || !locations) return false;
+    const matches = ([x, y], ground) => {
+      const point = projection.toMinimap({ x, y });
+      const px = Math.floor(point.x * width);
+      const py = Math.floor(point.y * height);
+      let count = 0;
+      for (let row = py - 2; row <= py + 2; row += 1) {
+        for (let col = px - 2; col <= px + 2; col += 1) {
+          if (col < 0 || col >= width || row < 0 || row >= height) continue;
+          const at = 4 * (row * width + col);
+          const alpha = data[at + 3];
+          if (ground ? alpha >= 12 && alpha <= 135 && Math.min(data[at], data[at + 1], data[at + 2]) >= 215 : alpha <= 4) count += 1;
+        }
+      }
+      return count >= (ground ? 9 : 15);
+    };
+    // 每個區域都要有分開的地形證據，容許其餘位置被本人、怪物與隊友蓋住。
+    return locations.ground.every(region => region.filter(point => matches(point, true)).length >= 2) &&
+      locations.gaps.filter(point => matches(point, false)).length >= locations.gaps.length - 2;
+  }
+
+  function capsuleContains([ax, ay, bx, by, radius], { x, y }, margin) {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+    return Math.hypot(x - ax - t * dx, y - ay - t * dy) <= radius - margin;
+  }
+
+  function challengeLayout(kind, phase) {
+    const key = kind === 'shaolin' ? kind : phase === 'humanoid' ? 'altar' : phase;
+    if (challengeLayouts.has(key)) return challengeLayouts.get(key);
+    const index = ['first', 'second', 'totems', 'altar'].indexOf(key);
+    const gate = ['gate1', 'gate2', 'gate3'].indexOf(key);
+    const gateInfo = zakumGates[gate];
+    const sections = kind === 'shaolin' ? [shaolinGround] : index >= 0 ? [zakumGround[index]] :
+      gate >= 0 ? [zakumGround[gate], zakumGround[gate + 1]] : [];
+    if (!sections.length) return null;
+    const halls = sections.flatMap(section => section.halls);
+    const boxes = sections.flatMap(section => section.boxes ?? []);
+    const nodes = sections.flatMap(section => section.nodes);
+    if (gateInfo) {
+      const [from, to, exit] = gateInfo;
+      halls.push([0, from, 0, to, 95]);
+      nodes.push([0, from + 45], [0, to], [0, exit]);
+    }
+    const layout = { halls, boxes, nodes: nodes.map(([x, y]) => ({ x, y })), gateInfo };
+    challengeLayouts.set(key, layout);
+    return layout;
+  }
+
+  function challengeWalkable(layout, point, margin) {
+    return layout.halls.some(hall => capsuleContains(hall, point, margin)) ||
+      layout.boxes.some(([cx, cy, halfX, halfY, radius]) =>
+        Math.hypot(Math.max(0, Math.abs(point.x - cx) - halfX), Math.max(0, Math.abs(point.y - cy) - halfY)) <= radius - margin);
+  }
+
+  function challengePassage(layout, from, to) {
+    if (!layout || !challengeWalkable(layout, from, -36)) return false;
+    const length = distance(from, to);
+    const steps = Math.max(1, Math.ceil(length / 22));
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      const point = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+      if (!challengeWalkable(layout, point, Math.min(28, length * t - 36))) return false;
+    }
+    return true;
+  }
+
+  function challengeWaypoint(layout, position, goal) {
+    if (challengePassage(layout, position, goal)) return goal;
+    layout.links ??= layout.nodes.map((node, index) => layout.nodes.flatMap((other, to) =>
+      index !== to && challengePassage(layout, node, other) ? [{ to, length: distance(node, other) }] : []));
+    const routes = layout.nodes.map((node, index) => ({
+      index, cost: challengePassage(layout, node, goal) ? distance(node, goal) : Infinity,
+    }));
+    const pending = routes.slice();
+    let best = Infinity;
+    let waypoint = null;
+    while (pending.length) {
+      pending.sort((a, b) => a.cost - b.cost);
+      const { index, cost } = pending.shift();
+      if (cost >= best) break;
+      const node = layout.nodes[index];
+      const length = distance(position, node);
+      if (length > 42 && cost + length < best && challengePassage(layout, position, node)) {
+        best = cost + length;
+        waypoint = node;
+      }
+      for (const edge of layout.links[index]) routes[edge.to].cost = Math.min(routes[edge.to].cost, cost + edge.length);
+    }
+    return waypoint;
+  }
+
+  function challengeObjective(kind, phase, position, enemies, lava = false, previous = null, selection = {}) {
+    if (!phase) return null;
+    const layout = challengeLayout(kind, phase);
+    if (!layout || !challengeWalkable(layout, position, -36)) return null;
+    const approach = (goal, radius, reason) => {
+      const remaining = distance(position, goal);
+      const northLane = kind === 'zakum' && ['altar', 'humanoid'].includes(phase) && reason === 'enemy' &&
+        position.y < -820 && goal.y > -800 && Math.abs(position.x) < 160 &&
+        Math.abs(goal.x) > 85 && Math.sign(goal.x) * position.x < Math.abs(goal.x) - 24
+        ? { x: Math.sign(goal.x) * 225, y: -930 } : null;
+      const sameRoute = previous?.layout === layout && previous.reason === reason && previous.waypoint &&
+        previous.waypoint !== previous.goal && distance(previous.goal, goal) < 120 &&
+        distance(position, previous.waypoint) > 60 && challengePassage(layout, position, previous.waypoint);
+      const waypoint = northLane && challengePassage(layout, position, northLane) ? northLane :
+        sameRoute ? previous.waypoint : challengeWaypoint(layout, position, goal);
+      if (!waypoint) return null;
+      return { layout, goal, reason, waypoint, arrived: waypoint === goal && remaining <= radius };
+    };
+    if (layout.gateInfo) {
+      const [from, , exit] = layout.gateInfo;
+      if (position.y <= exit + 12) return { layout, reason: 'gate', arrived: true };
+      const destination = position.y > from + 25 && Math.abs(position.x) > 46 ? { x: 0, y: from + 68 } : { x: 0, y: exit };
+      return approach(destination, 12, 'gate');
+    }
+    if (kind === 'zakum' && phase === 'altar' && lava) {
+      const pads = zakumPads.slice().sort((a, b) => distance(position, a) - distance(position, b));
+      for (const pad of pads) {
+        const escape = approach(pad, 54, 'lava');
+        if (escape) return escape;
+      }
+      return null;
+    }
+    if (selection.covered && challengePassage(layout, position, selection.covered)) {
+      return { layout, goal: selection.covered, reason: 'enemy', arrived: true };
+    }
+    const targets = enemies.slice().sort((a, b) => Number(b === selection.preferred) - Number(a === selection.preferred) ||
+      Number(b.boss) - Number(a.boss) || distance(position, a) - distance(position, b));
+    if (kind === 'shaolin' && ['prepare', 'first', 'second'].includes(phase) &&
+        (phase === 'prepare' || position.y > 510 || previous?.reason === 'center') &&
+        !targets.some(target => challengeWalkable(layout, target, -30))) {
+      return approach({ x: 0, y: 300 }, 85, 'center');
+    }
+    for (const target of targets.slice(0, 12)) {
+      if (!challengeWalkable(layout, target, -30)) continue;
+      const remaining = distance(position, target);
+      if (remaining <= (target.obscured ? 156 : 146) && challengePassage(layout, position, target)) {
+        return { layout, target, goal: target, reason: 'enemy', arrived: true };
+      }
+      const direct = approach(target, 100, 'enemy');
+      if (direct) return { ...direct, target };
+      // 小地圖中心可能因邊緣像素而落在牆內，改以同側可站定的攻擊點接近。
+      const nearby = compass.map(({ x, y }) => ({ x: target.x + x * 104, y: target.y + y * 104 }))
+        .filter(point => challengeWalkable(layout, point, 28))
+        .sort((a, b) => distance(position, a) - distance(position, b));
+      for (const point of nearby) {
+        const flank = approach(point, 38, 'enemy');
+        if (flank) return { ...flank, target };
+      }
+    }
+    return { layout, reason: 'waiting', arrived: true };
+  }
+
+  function challengeMovement(objective, position, blocked = '') {
+    if (!objective || objective.arrived || !objective.waypoint) return [];
+    const { layout, waypoint } = objective;
+    const remaining = distance(position, waypoint);
+    const step = Math.min(84, Math.max(16, remaining));
+    let best = { keys: [], remaining };
+    for (const direction of compass) {
+      if (direction.keys.join(' ') === blocked) continue;
+      const next = { x: position.x + direction.x * step, y: position.y + direction.y * step };
+      const after = distance(next, waypoint);
+      if (after < best.remaining && challengePassage(layout, position, next)) best = { keys: direction.keys, remaining: after };
+    }
+    return best.keys;
+  }
+
+  function futureProjection(width, height, pixelRatio) {
+    // 271030100 的平面座標外框 x=170..527、y=98..436。每格等於 14 世界單位。
+    const scale = minimapWorldScale(width, height, '未來之門', pixelRatio) * 14;
+    if (!Number.isFinite(scale) || scale <= 0) return null;
+    const x = width / 2 - 348.5 * scale;
+    const y = height / 2 - 267 * scale;
+    return {
+      scale,
+      toChart: point => ({ x: (point.x * width - x) / scale, y: (point.y * height - y) / scale }),
+      toMinimap: point => ({ x: (x + point.x * scale) / width, y: (y + point.y * scale) / height }),
+    };
+  }
+
+  function futureMinimapMatches({ width, height, data }, pixelRatio) {
+    const projection = futureProjection(width, height, pixelRatio);
+    if (!projection) return false;
+    const groups = [
+      [2, [[250, 134], [206, 221], [202, 252]]],
+      [4, [[188, 338], [245, 332], [353, 337], [255, 420], [252, 295], [284, 305], [268, 358], [302, 346]]],
+      [3, [[382, 391], [427, 351], [462, 288], [511, 247]]],
+    ];
+    const gaps = [[344, 144], [293, 213], [183, 299], [217, 407], [312, 432], [352, 312], [380, 325], [460, 380]];
+    const sample = ([x, y], terrain) => {
+      const point = projection.toMinimap({ x, y });
+      const px = Math.floor(point.x * width);
+      const py = Math.floor(point.y * height);
+      let matches = 0;
+      for (let row = py - 1; row <= py + 1; row += 1) for (let col = px - 1; col <= px + 1; col += 1) {
+        if (col < 0 || col >= width || row < 0 || row >= height) continue;
+        const at = 4 * (row * width + col);
+        const alpha = data[at + 3];
+        if (terrain ? alpha >= 22 && alpha <= 125 && Math.min(data[at], data[at + 1], data[at + 2]) >= 235
+          : alpha === 0) matches += 1;
+      }
+      return matches >= 5;
+    };
+    // 非重疊區的白色地形 alpha 約 26。留一些取樣容差給視框、白點與掉落覆蓋。
+    return groups.every(([minimum, points]) => points.filter(point => sample(point, true)).length >= minimum) &&
+      gaps.filter(point => sample(point, false)).length >= gaps.length - 2;
+  }
+
+  const futureVaults = Object.freeze([
+    { name: '精靈基地', guard: '上級騎士B', level: 152, center: { x: 198, y: 338 }, post: { x: 222, y: 335 } },
+    { name: '武器庫', guard: '上級騎士A', level: 158, center: { x: 345, y: 334 }, post: { x: 321, y: 332 } },
+    { name: '秘密庭院', guard: '上級騎士D', level: 164, center: { x: 258, y: 413 }, post: { x: 262, y: 389 } },
+  ]);
+  const futureFinale = Object.freeze({ x: 490, y: 250 });
+
+  function futureBattleNotice(text) {
+    const label = clean(text);
+    if (/^最終 BOSS 擊破(?:\s*!.*)?$/u.test(label)) return { stage: 'cleared' };
+    if (/^開庫中\s*:\s*(?:守住|還要)\s*[1-9]\d*\s*秒$/u.test(label)) return { stage: 'charging' };
+    const defender = /^(上級騎士[A-D])\s*守在(?:(?:[左右][上下]?|[上下東西南北])邊的)?(.+?)\s*:\s*打倒[牠它]才能開寶物庫(?:\s*!.*)?$/u.exec(label);
+    if (defender) {
+      const vault = futureVaults.find(site => site.guard === defender[1] && site.name === defender[2]);
+      if (vault) return { name: vault.name, stage: 'guard' };
+    }
+    for (const { name } of futureVaults) {
+      const prefix = `${name}的寶物庫`;
+      if (label.startsWith(prefix)) {
+        const suffix = label.slice(prefix.length);
+        if (/^沒人守了(?:\s*[:!].*)?$/u.test(suffix)) return { name, stage: 'ready' };
+        if (/^(?:打開了|已打開)(?:\s*[:!].*)?$/u.test(suffix)) return { name, stage: 'opened' };
+      }
+    }
+    return null;
+  }
+
+  function futureBossLabel(text) {
+    const label = clean(text);
+    const match = /^(最終\s+)?BOSS\s*[・·]\s*(上級騎士[A-E])\s+Lv\.\s*(\d+)$/u.exec(label);
+    if (!match) return null;
+    const [, final, name, level] = match;
+    if (final) return name === '上級騎士E' && Number(level) === 170 ? { stage: 'finale' } : null;
+    const vault = futureVaults.find(site => site.guard === name && site.level === Number(level));
+    return vault ? { name: vault.name, stage: 'guard' } : null;
+  }
+
+  function futureVaultMarkers({ width, height, data }, projection, pixelRatio) {
+    const names = [];
+    const yellow = at => data[at + 3] >= 148 && data[at] >= 236 &&
+      data[at + 1] >= 206 && data[at + 1] <= 220 && data[at + 2] >= 42 && data[at + 2] <= 78;
+    for (const vault of futureVaults) {
+      const point = projection.toMinimap(vault.center);
+      const edge = 7.6 * pixelRatio;
+      const x = Math.max(edge, Math.min(width - edge, point.x * width));
+      const y = Math.max(edge, Math.min(height - edge, point.y * height));
+      const index = (px, py) => 4 * (Math.floor(py) * width + Math.floor(px));
+      const rim = ringAngles.filter(([dx, dy]) => [5.8, 6.45, 7.1].some(radius =>
+        yellow(index(x + dx * radius * pixelRatio, y + dy * radius * pixelRatio)))).length;
+      if (rim < 9) continue;
+      let glyph = 0;
+      let dark = 0;
+      for (let dy = -3; dy <= 3; dy += 1) for (let dx = -3; dx <= 3; dx += 1) {
+        const at = index(x + dx * pixelRatio, y + dy * pixelRatio);
+        // 八像素的中文字多為反鋸齒混色，外框仍要符合正式庫色。
+        const red = data[at], green = data[at + 1], blue = data[at + 2], alpha = data[at + 3];
+        if (alpha >= 165 && red >= 96 && green >= red * 0.78 && green <= red * 0.91 && blue < 80) glyph += 1;
+        if (alpha >= 165 && Math.max(red, green, blue) <= 70) dark += 1;
+      }
+      if (glyph >= 9 && dark >= 5) names.push(vault.name);
+    }
+    return names;
+  }
+
+  const futureRooms = [[250, 128, 60, 30], [275, 325, 62, 72], [490, 250, 37, 29],
+    ...futureVaults.map(({ center }) => [center.x, center.y, 23, 23])];
+  const futureEntry = [[246, 154], [224, 192], [200, 228], [190, 250], [228, 276]];
+  const futureEntryTurn = { x: 190, y: 250 };
+  const futureHall = [[312, 384], [352, 400], [397, 385], [424, 356], [443, 320], [460, 289], [480, 262]];
+  const futureChannels = [[20, futureEntry], [22, futureHall]].flatMap(([radius, points]) =>
+    points.slice(1).map(([x, y], index) => {
+      const [fromX, fromY] = points[index];
+      return { x: fromX, y: fromY, dx: x - fromX, dy: y - fromY, radius };
+    }));
+  const futureObstacles = [[232, 126, 86], [276, 116, 70], [273, 322, 150],
+    [273, 322 - 215 / 14, 105], [273, 322 + 220 / 14, 100],
+    ...futureHall.slice(1, -1).map(([x, y], index) => {
+      const dx = futureHall[index + 2][0] - futureHall[index][0];
+      const dy = futureHall[index + 2][1] - futureHall[index][1];
+      const offset = (index % 2 ? 1 : -1) * 130 / Math.hypot(dx, dy);
+      return [x + Math.round(-dy * offset) / 14, y + Math.round(dx * offset) / 14, 46];
+    })];
+  const futureWaypoints = [
+    [250, 143], ...futureEntry, [239, 296], [247, 315], [255, 341], [250, 365],
+    [275, 284], [299, 298], [301, 327], [297, 350], [280, 364],
+    [217, 337], [326, 333], [261, 393], [263, 371], [297, 374],
+    ...futureHall, [486, 257],
+  ].map(([x, y]) => ({ x, y }));
+  let futureLinks;
+  let futureRoute;
+
+  function futureWalkable({ x, y }, margin) {
+    if (futureObstacles.some(([cx, cy, radius]) => Math.hypot(x - cx, y - cy) < radius / 14 + margin)) return false;
+    return futureRooms.some(([cx, cy, rx, ry]) =>
+      ((x - cx) / (rx - margin)) ** 2 + ((y - cy) / (ry - margin)) ** 2 <= 1) ||
+      futureChannels.some(({ x: fromX, y: fromY, dx, dy, radius }) => {
+        const t = Math.max(0, Math.min(1, ((x - fromX) * dx + (y - fromY) * dy) / (dx * dx + dy * dy)));
+        return Math.hypot(x - fromX - t * dx, y - fromY - t * dy) <= radius - margin;
+      });
+  }
+
+  function futurePassage(from, to) {
+    const length = distance(from, to);
+    if (!futureWalkable(from, -2)) return false;
+    const steps = Math.max(1, Math.ceil(length / 1.5));
+    for (let step = 1; step <= steps; step += 1) {
+      const t = step / steps;
+      // 白點的取樣中心可落在邊緣，離開當前位置後再逐步恢復地形緩衝。
+      if (!futureWalkable({ x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t },
+        Math.min(1.6, length * t - 2))) return false;
+    }
+    return true;
+  }
+
+  function futureWaypoint(position, goal, previous = null) {
+    if (!futureWalkable(position, -2) || !futureWalkable(goal, 0)) return null;
+    // 在入口髮夾彎先通過外側轉點，方向鍵較快時也不會來回切彎。
+    if (goal.y >= 270 && position.y > 210 && position.y < 245 &&
+        futurePassage(position, futureEntryTurn)) return futureEntryTurn;
+    if (previous && distance(position, previous) > 4.5 && futurePassage(position, previous)) return previous;
+    if (futurePassage(position, goal)) return goal;
+    futureLinks ??= futureWaypoints.map((point, index) => futureWaypoints.flatMap((other, next) =>
+      next !== index && futurePassage(point, other) ? [{ next, length: distance(point, other) }] : []));
+    if (futureRoute?.goal.x !== goal.x || futureRoute?.goal.y !== goal.y) {
+      const remaining = futureWaypoints.map((point, index) => ({
+        point, index, length: futurePassage(point, goal) ? distance(point, goal) : Infinity,
+      }));
+      const routes = [];
+      while (remaining.length) {
+        remaining.sort((a, b) => a.length - b.length);
+        const current = remaining.shift();
+        if (!Number.isFinite(current.length)) break;
+        routes.push(current);
+        for (const route of remaining) {
+          const link = futureLinks[route.index].find(({ next }) => next === current.index);
+          if (link) route.length = Math.min(route.length, link.length + current.length);
+        }
+      }
+      futureRoute = { goal, routes };
+    }
+    let waypoint = null;
+    let best = Infinity;
+    for (const { point, length } of futureRoute.routes) {
+      const step = distance(position, point);
+      if (step <= 4.5 || step + length >= best || !futurePassage(position, point)) continue;
+      best = step + length;
+      waypoint = point;
+    }
+    return waypoint;
+  }
+
+  function minimapEnemyDistance({ width, height, data }, player, mapName, dpr, radius, allowUnknownMap = false) {
     // 小地圖等比例縮放整張地形，四邊留白與標記使用相同的繪圖比例。
-    const scale = minimapWorldScale(width, height, mapName, dpr);
+    // 無地名時只接受所有已知地圖比例中都會視為近身的怪點。
+    const scale = !mapName && allowUnknownMap
+      ? Math.min(...Object.keys(minimapWorldSpans).map(name => minimapWorldScale(width, height, name, dpr)))
+      : minimapWorldScale(width, height, mapName, dpr);
     if (scale <= 0) return Infinity;
     const px = player.x * width;
     const py = player.y * height;
@@ -685,10 +1156,11 @@
     return false;
   }
 
-  function isMinimapDropRing({ width, height, data }, point, ratio, kind) {
+  function isMinimapDropRing({ width, height, data }, point, ratio, kind, requireBackdrop = false) {
     const x = point.x * width;
     const y = point.y * height;
     const color = kind >= 7 ? 6 : kind;
+    const checkBackdrop = requireBackdrop || color === 6;
     const sample = (dx, dy, radius) => {
       const px = Math.floor(x + dx * radius * ratio);
       const py = Math.floor(y + dy * radius * ratio);
@@ -702,18 +1174,272 @@
           const at = sample(dx, dy, radius + offset);
           return pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === color;
         })) rim += 1;
-        if (color === 6) {
+        if (checkBackdrop) {
           const at = sample(dx, dy, radius * 0.72);
           if (data[at + 3] >= 125 && Math.max(data[at], data[at + 1], data[at + 2]) < 100) dark += 1;
         }
       }
       // 同色的呼吸外環可能連到本體。以固定半徑的內圈核對，紅圈另確認實心怪物沒有的深色底。
-      return rim >= 8 && (color !== 6 || dark >= 4);
+      return rim >= 8 && (!checkBackdrop || dark >= 4);
     });
   }
 
+  function minimapPotionRing({ width, height, data }, left, top, right, bottom, ratio) {
+    // 白環外緣可能落在畫布外。由仍可見的一側還原圓心，再核對白線與深色內底。
+    const axisCenter = (first, last, extent) => {
+      const inset = 4.35 * ratio;
+      if (first === 0) return Math.max(0.5, last + 0.5 - inset);
+      if (last === extent - 1) return Math.min(extent - 0.5, first + 0.5 + inset);
+      return (first + last + 1) / 2;
+    };
+    const x = axisCenter(left, right, width);
+    const y = axisCenter(top, bottom, height);
+    const sample = (dx, dy, radius) => {
+      const px = Math.floor(x + dx * radius * ratio);
+      const py = Math.floor(y + dy * radius * ratio);
+      return px >= 0 && px < width && py >= 0 && py < height ? 4 * (py * width + px) : data.length;
+    };
+    let white = 0;
+    let dark = 0;
+    for (const [dx, dy] of ringAngles) {
+      if ([3.45, 4, 4.55].some(radius => {
+        const at = sample(dx, dy, radius);
+        return pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === 1;
+      })) white += 1;
+      if ([2.55, 3.05].some(radius => {
+        const at = sample(dx, dy, radius);
+        return data[at + 3] >= 125 && Math.max(data[at], data[at + 1], data[at + 2]) < 100;
+      })) dark += 1;
+    }
+    if (white < 8 || dark < 4) return null;
+    // 原生藥瓶的紅、粉或紫色液體位在內圈。只有白線和暗底的空環不列為藥水。
+    const liquid = ringAngles.some(([dx, dy]) => [0, 1, 2.1, 2.8].some(radius => {
+      const at = sample(dx, dy, radius);
+      const r = data[at];
+      const g = data[at + 1];
+      return data[at + 3] >= 135 && r - g >= 25 && Math.max(r, data[at + 2]) - g >= 52;
+    }));
+    return liquid ? { x: x / width, y: y / height } : null;
+  }
+
+  function playerOutline({ width, height, data }, point, ratio, combat = false) {
+    const sample = (dx, dy, radius) => {
+      const x = Math.floor(point.x * width + dx * radius * ratio);
+      const y = Math.floor(point.y * height + dy * radius * ratio);
+      return x >= 0 && x < width && y >= 0 && y < height ? 4 * (y * width + x) : data.length;
+    };
+    const dark = at => data[at + 3] >= (combat ? 78 : 96) &&
+      Math.max(data[at], data[at + 1], data[at + 2]) <= (combat ? 137 : 95);
+    // 白點在半像素處可能只有 13 個純白像素。補看實心圓心與 3 CSS px 的黑色描邊。
+    const core = ringAngles.filter(([dx, dy]) => {
+      const at = sample(dx, dy, 1.15);
+      return pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === 1;
+    }).length >= (combat ? 9 : ringAngles.length);
+    const radii = combat ? [2.65, 3.1, 3.55, 4.05] : [2.65, 3.1, 3.55];
+    return core && ringAngles.filter(([dx, dy]) =>
+      radii.some(radius => dark(sample(dx, dy, radius))) && !dark(sample(dx, dy, combat ? 5.15 : 4.45)))
+      .length >= (combat ? 8 : 10);
+  }
+
+  const playerCoreAngles = Array.from({ length: 16 }, (_, index) => {
+    const angle = index * Math.PI / 8;
+    return [Math.cos(angle), Math.sin(angle)];
+  });
+  const playerOutlineRadii = [2.65, 3.1, 3.55, 4.05];
+
+  function nativePlayerCore({ width, height, data }, point, ratio, area) {
+    // 真正的白點即使壓在掉落圖示上，仍保留較大的白色實心和外圈暗色描邊。
+    if (area < (ratio < 1.2 ? 11 : 12.5) * ratio ** 2) return false;
+    const sample = (dx, dy, radius) => {
+      const x = Math.floor(point.x * width + dx * radius * ratio);
+      const y = Math.floor(point.y * height + dy * radius * ratio);
+      return x >= 0 && x < width && y >= 0 && y < height ? 4 * (y * width + x) : data.length;
+    };
+    let core = 0;
+    let outline = 0;
+    let neutralStroke = 0;
+    for (const [dx, dy] of playerCoreAngles) {
+      const at = sample(dx, dy, 2);
+      if (pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === 1) core += 1;
+      let dark = false;
+      let neutral = false;
+      for (const radius of playerOutlineRadii) {
+        const edge = sample(dx, dy, radius);
+        const alpha = data[edge + 3];
+        const high = Math.max(data[edge], data[edge + 1], data[edge + 2]);
+        if (alpha >= 96 && high <= 95) dark = true;
+        // 黑描邊覆蓋白線時會變灰，仍不同於掉落圖示一整片的藍黑內底。
+        if (alpha >= 24 && high <= 95 && high - Math.min(data[edge], data[edge + 1], data[edge + 2]) <= 7) neutral = true;
+        if (dark && neutral) break;
+      }
+      if (dark) outline += 1;
+      if (neutral) neutralStroke += 1;
+    }
+    // 疊在彩色掉落上時，黑描邊只剩少量中性色。以較大的實心與更完整的暗輪廓交叉確認。
+    const visibleStroke = neutralStroke >= 2 ||
+      (neutralStroke === 1 && area >= 13 * ratio ** 2 && core >= 10 && outline >= 12);
+    return core >= 7 && outline >= 8 && visibleStroke;
+  }
+
+  function smallEnemySupport({ width, height, data }, point) {
+    const px = Math.floor(point.x * width);
+    const py = Math.floor(point.y * height);
+    let samples = 0;
+    for (let y = Math.max(0, py - 1); y <= Math.min(height - 1, py + 1); y += 1) {
+      for (let x = Math.max(0, px - 1); x <= Math.min(width - 1, px + 1); x += 1) {
+        const at = 4 * (y * width + x);
+        if (data[at + 3] >= 78 && data[at] >= 246 && data[at + 1] >= 70 && data[at + 1] <= 140 &&
+            Math.abs(data[at + 1] - data[at + 2]) <= 2) samples += 1;
+      }
+    }
+    return samples >= 4;
+  }
+
+  function occludedElite({ width, height, data }, seed, scale) {
+    const px = seed % width;
+    const py = Math.floor(seed / width);
+    const reach = Math.ceil(6 * scale);
+    let ally = false;
+    let amber = 0;
+    let outer = 0;
+    let left = width;
+    let right = 0;
+    let top = height;
+    let bottom = 0;
+    let sumX = 0;
+    let sumY = 0;
+    for (let y = Math.max(0, py - reach); y <= Math.min(height - 1, py + reach); y += 1) {
+      for (let x = Math.max(0, px - reach); x <= Math.min(width - 1, px + reach); x += 1) {
+        const distance = Math.hypot(x - px, y - py) / scale;
+        if (distance > 6) continue;
+        const at = 4 * (y * width + x);
+        const r = data[at];
+        const g = data[at + 1];
+        const b = data[at + 2];
+        const a = data[at + 3];
+        if (teammatePixel(r, g, b, a)) ally = true;
+        if (a < 112 || r < 104 || r - b < 55 || (g - b) < 0.36 * (r - b) || (g - b) > 0.64 * (r - b)) continue;
+        if (distance > 3.1) {
+          outer += 1;
+          continue;
+        }
+        amber += 1;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+        sumX += x + 0.5;
+        sumY += y + 0.5;
+      }
+    }
+    // 只補認被隊友壓住的橙色實心殘部。細長、跨出原半徑的同色環形仍然排除。
+    const size = Math.max(2, Math.floor(2.2 * scale));
+    if (!ally || amber < Math.max(5, Math.floor(4 * scale ** 2)) || outer > 2 * scale ||
+        right - left + 1 < size || bottom - top + 1 < size) return null;
+    return { x: sumX / amber / width, y: sumY / amber / height };
+  }
+
+  function teammatePixel(r, g, b, a) {
+    return a >= 200 && ((r === 95 && g === 240 && b === 216) || (r === 154 && g === 164 && b === 174));
+  }
+
+  function commonShadow(r, g, b, a) {
+    return a >= 95 && r >= 140 && g >= 39 && g >= r * 0.26 && g <= r * 0.43 && Math.abs(g - b) <= 3;
+  }
+
+  function occludedCommon({ width, height, data }, seed, scale) {
+    const px = seed % width;
+    const py = Math.floor(seed / width);
+    const reach = Math.ceil(7 * scale);
+    let ally = false;
+    let count = 0;
+    let outer = 0;
+    let sumX = 0;
+    let sumY = 0;
+    let left = width;
+    let right = 0;
+    let top = height;
+    let bottom = 0;
+    for (let y = Math.max(0, py - reach); y <= Math.min(height - 1, py + reach); y += 1) {
+      for (let x = Math.max(0, px - reach); x <= Math.min(width - 1, px + reach); x += 1) {
+        const radius = Math.hypot(x - px, y - py) / scale;
+        if (radius > 7) continue;
+        const at = 4 * (y * width + x);
+        const r = data[at];
+        const g = data[at + 1];
+        const b = data[at + 2];
+        const a = data[at + 3];
+        if (radius <= 5.6 && teammatePixel(r, g, b, a)) ally = true;
+        if (radius > 2.6) {
+          if (a >= 80 && r >= 142 && g <= r * 0.47 && Math.abs(g - b) <= 4) outer += 1;
+          continue;
+        }
+        if (!commonShadow(r, g, b, a)) continue;
+        count += 1;
+        sumX += x + 0.5;
+        sumY += y + 0.5;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+    }
+    // 普通怪被隊友描邊蓋住時，仍須有多個方向的紅色實心殘部，且附近沒有較大的紅環。
+    if (!ally || count < Math.max(3, Math.floor(2.6 * scale ** 2)) || outer > Math.floor(scale) ||
+        left === right || top === bottom || Math.max(right - left, bottom - top) > 3.5 * scale) return null;
+    return { x: sumX / count / width, y: sumY / count / height };
+  }
+
+  function addCombatEnemy(enemies, marker, kind, width, height, scale, partial = false) {
+    const index = enemies.findIndex(enemy => enemy.kind === kind &&
+      Math.hypot((enemy.x - marker.x) * width, (enemy.y - marker.y) * height) <= 2.7 * scale);
+    if (index < 0) enemies.push({ ...marker, boss: kind === 7, kind });
+    else if (!partial) enemies[index] = { ...marker, boss: kind === 7, kind };
+  }
+
+  function coveredZakumBoss({ width, height, data }, projection, player, ratio, reference) {
+    const center = projection.toMinimap(reference);
+    const bx = center.x * width;
+    const by = center.y * height;
+    const px = player.x * width;
+    const py = player.y * height;
+    if (Math.hypot(px - bx, py - by) > 6.6 * ratio) return null;
+
+    const reach = Math.ceil(7 * ratio);
+    const cx = Math.floor(bx);
+    const cy = Math.floor(by);
+    const pureRed = at => data[at + 3] === 255 && data[at] === 255 && data[at + 1] === 59 && data[at + 2] === 59;
+    let core = 0;
+    let sumX = 0;
+    let sumY = 0;
+    let outside = 0;
+    let square = false;
+    for (let y = Math.max(0, cy - reach); y < Math.min(height, cy + reach + 1); y += 1) {
+      for (let x = Math.max(0, cx - reach); x < Math.min(width, cx + reach + 1); x += 1) {
+        const radius = Math.hypot(x + 0.5 - bx, y + 0.5 - by) / ratio;
+        const at = 4 * (y * width + x);
+        if (radius > 4.25 && radius <= 7 && data[at + 3] >= 138 && data[at] >= 215 &&
+            data[at + 1] < 100 && Math.abs(data[at + 1] - data[at + 2]) <= 2) outside += 1;
+        if (radius > 3.55 || !pureRed(at)) continue;
+        core += 1;
+        sumX += x + 0.5;
+        sumY += y + 0.5;
+        if (x + 1 < width && y + 1 < height && pureRed(at + 4) && pureRed(at + 4 * width) &&
+            pureRed(at + 4 * (width + 1))) square = true;
+      }
+    }
+    // 已核對首領位置的殘部須有成塊的紅色核心，外側只要仍像裝備環就不接近。
+    if (!square || core < Math.max(4, Math.floor(3 * ratio ** 2)) || outside >= Math.max(4, 3 * ratio ** 2)) return null;
+    const x = sumX / core;
+    const y = sumY / core;
+    const offset = Math.min(0.65 * ratio, Math.hypot(px - x, py - y) * 0.18);
+    const angle = Math.atan2(py - y, px - x);
+    return { x: (x + Math.cos(angle) * offset) / width, y: (y + Math.sin(angle) * offset) / height,
+      boss: true, kind: 7, obscured: true };
+  }
+
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
-    aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false) {
+    aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false, future = false, combat = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -722,11 +1448,13 @@
     }
     const { groups, stack } = work;
     const aquatic = aquaPhase !== undefined;
-    const scale = aquatic || gameMarkers ? pixelRatio : Math.min(width, height) / 132;
+    const scale = aquatic || gameMarkers || future || combat ? pixelRatio : Math.min(width, height) / 132;
     const playerMinSize = gameMarkers ? Math.max(2, Math.floor(3.5 * pixelRatio)) : 2;
     const playerMaxSize = strictPlayer ? Math.ceil(pixelRatio * 6 + 1) : scale * 8;
     const lootMaxSize = (gameMarkers ? 22 : 15) * scale;
     const bosses = [];
+    const enemies = [];
+    let signature = 2166136261;
     for (let i = 0; i < groups.length; i += 1) {
       const j = i * 4;
       const r = data[j];
@@ -734,16 +1462,33 @@
       const b = data[j + 2];
       const a = data[j + 3];
       let kind = 0;
-      if (aquatic && a >= 205 && r >= 246 && Math.abs(g - b) <= 2) {
+      if (combat) signature = Math.imul(signature ^ (r | g << 8 | b << 16 | a << 24), 16777619);
+      if (combat) {
+        if (a === 255 && r === 255) {
+          if (g === 59 && b === 59) kind = 7;
+          else if (g === 74 && b === 74) kind = 8;
+          else if (g === 154 && b === 46) kind = 9;
+        }
+      } else if ((aquatic || future) && a >= 205 && r >= 246 && Math.abs(g - b) <= 2) {
         if (g >= 57 && g <= 60) kind = 7;
-        else if (g >= 72 && g <= 75) kind = 8;
+        else if (aquatic && g >= 72 && g <= 75) kind = 8;
       }
-      groups[i] = kind || pixelGroup(r, g, b, a);
+      if (combat && !kind && commonShadow(r, g, b, a) && a >= 170) kind = 10;
+      groups[i] = kind || (combat ? Number(pixelGroup(r, g, b, a) === 1) : pixelGroup(r, g, b, a));
     }
 
     const players = [];
+    const nativePlayerCores = new Set();
     const whiteFragments = [];
     const loot = [];
+    const potions = [];
+    const pixelDistance = (a, b) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height);
+    const addMarker = (markers, point) => {
+      if (!gameMarkers || markers.every(marker => pixelDistance(point, marker) > 2 * scale)) markers.push(point);
+    };
+    const addDrop = (center, nestOrange) => {
+      if (!nestOrange || !isDragonNestRing(image, center, pixelRatio)) addMarker(loot, center);
+    };
     for (let i = 0; i < groups.length; i += 1) {
       const kind = groups[i];
       if (!kind) continue;
@@ -780,15 +1525,50 @@
       const point = { x: (left + right + 1) / (2 * width), y: (top + bottom + 1) / (2 * height) };
       const round = w / h >= 0.66 && w / h <= 1.55;
       const middle = 4 * (Math.floor(point.y * height) * width + Math.floor(point.x * width));
-      // 冰原的白點是 3 CSS px 半徑的實心白色；白色的藥水外框中心不是白點。
+      if (!combat && gameMarkers && kind === 1 && Math.min(w, h) >= 4 * scale && Math.max(w, h) <= 10 * scale + 1) {
+        const potion = minimapPotionRing(image, left, top, right, bottom, scale);
+        if (potion) {
+          addMarker(potions, potion);
+          continue;
+        }
+      }
+      // 先核對實心白點，掃描完成後再排除掉落圖示內的白色細節。
       if (kind === 1 && (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], data[middle + 3]) === 1)) {
-        if (round && density >= (strictPlayer ? 0.60 : 0.47) && w >= playerMinSize && h >= playerMinSize &&
-            w <= playerMaxSize && h <= playerMaxSize) {
+        const playerSize = round && w >= playerMinSize && h >= playerMinSize && w <= playerMaxSize && h <= playerMaxSize;
+        const accepted = combat ? density >= 0.50 && playerOutline(image, point, pixelRatio, true) :
+          density >= (strictPlayer ? 0.60 : 0.47) ||
+            (future && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
+        const solidNative = gameMarkers && !combat && playerSize && density >= 0.50 &&
+          nativePlayerCore(image, point, pixelRatio, length);
+        if (solidNative) nativePlayerCores.add(point);
+        if (playerSize && accepted) {
           players.push(point);
         } else if (gameMarkers && density >= 0.50 && Math.min(w, h) >= Math.max(2, Math.floor(1.75 * pixelRatio)) &&
             Math.max(w, h) >= playerMinSize && Math.max(w, h) <= playerMaxSize) {
           whiteFragments.push(point);
         }
+      }
+      if (combat) {
+        const red = data[middle + 1];
+        const blue = data[middle + 2];
+        const solidCenter = data[middle + 3] === 255 && data[middle] === 255;
+        // 普通怪只用實色像素定色塊，放寬中心取樣以涵蓋抗鋸齒落在中心格的情況。
+        const common = kind === 8 && data[middle + 3] >= 242 && data[middle] >= 247 &&
+          red >= 71 && red <= 78 && Math.abs(red - blue) <= 2 && Math.max(w, h) <= 5 * scale &&
+          ((round && density >= 0.48 && length >= 3) || smallEnemySupport(image, point));
+        const boss = kind === 7 && solidCenter && red === 59 && blue === 59 && round && density >= 0.49 &&
+          Math.min(w, h) >= Math.floor(3.5 * scale) && Math.max(w, h) <= 11 * scale;
+        const elite = kind === 9 && solidCenter && red === 154 && blue === 46 && round && density >= 0.49 &&
+          length >= 3 && Math.max(w, h) <= 7 * scale;
+        if (common || boss || elite) addCombatEnemy(enemies, point, kind, width, height, scale);
+        else if (kind === 9 && Math.max(w, h) <= 6 * scale) {
+          const partial = occludedElite(image, stack[0], scale);
+          if (partial) addCombatEnemy(enemies, partial, kind, width, height, scale, true);
+        } else if (kind === 10 && Math.max(w, h) <= 4 * scale) {
+          const partial = occludedCommon(image, stack[0], scale);
+          if (partial) addCombatEnemy(enemies, partial, 8, width, height, scale, true);
+        }
+        continue;
       }
       if (kind === 7 && round && density >= 0.68 && Math.min(w, h) >= 4 * scale &&
           Math.max(w, h) <= 10 * scale) {
@@ -813,26 +1593,44 @@
       const aquaticLootRing = kind >= 7 && Math.min(w, h) >= scale * 9.5 &&
         !(data[middle] >= 246 && data[middle + 1] >= 57 && data[middle + 1] <= 75 &&
           Math.abs(data[middle + 1] - data[middle + 2]) <= 2);
-      if (kind > 1 && (kind < 7 || aquaticLootRing) && round && density >= 0.14 && density <= 0.75 &&
-          w >= scale * 4 && h >= scale * 4 &&
-          w <= lootMaxSize && h <= lootMaxSize && length >= 9 && left > 0 && top > 0 && right < width - 1 && bottom < height - 1) {
-        if (gameMarkers && !isMinimapDropRing(image, point, scale, kind)) continue;
-        if (!nestOrange || !isDragonNestRing(image, point, pixelRatio)) {
-          loot.push(point);
+      if (kind <= 1 || (kind >= 7 && !aquaticLootRing) || density < 0.14 || density > 0.75 ||
+          w < scale * 4 || h < scale * 4 || length < 9 || left === 0 || top === 0 || right === width - 1 || bottom === height - 1) continue;
+      if (round && w <= lootMaxSize && h <= lootMaxSize && (!gameMarkers || isMinimapDropRing(image, point, scale, kind))) {
+        addDrop(point, nestOrange);
+      } else if (gameMarkers && Math.max(w, h) > 1.55 * Math.min(w, h) &&
+          Math.min(w, h) >= 8 * scale && Math.max(w, h) <= 32 * scale) {
+        // 兩個相鄰同色環可能合成一塊。兩側都能核對到內環、深色底才取分開的圓心。
+        const offset = Math.abs(w - h) / 2;
+        const dx = w > h ? offset / width : 0;
+        const dy = h > w ? offset / height : 0;
+        const centers = [{ x: point.x - dx, y: point.y - dy }, { x: point.x + dx, y: point.y + dy }];
+        if (centers.every(center => isMinimapDropRing(image, center, scale, kind, true))) {
+          for (const center of centers) addDrop(center, nestOrange);
         }
       }
     }
     const aqua = aquaPhase && aquaProjection(width, height, pixelRatio);
-    const boss = aqua && bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[aquaPhase]) <= 9);
-    const result = { loot, ...(aquatic ? { boss: boss ?? null } : {}) };
+    const aquaBossAt = phase => bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[phase]) <= 9) ?? null;
+    const result = { loot, potions, ...(aquatic ? { boss: aqua ? aquaBossAt(aquaPhase) : null } : {}),
+      ...(aquaPhase === 'prerequisite' ? { finalBoss: aquaBossAt('final') } : {}),
+      ...(future ? { bosses } : {}), ...(combat ? { enemies, signature } : {}) };
+    const nearMarker = (point, lootRadius, potionRadius) => loot.some(drop => pixelDistance(drop, point) <= lootRadius * scale) ||
+      potions.some(potion => pixelDistance(potion, point) <= potionRadius * scale);
+    // 同幀有可信的掉落環時，保留仍具實心和描邊的白點，含離掉落環較遠的半像素白點。
+    if (!future && (loot.length || potions.length)) for (const point of nativePlayerCores) {
+      if (!players.includes(point)) players.push(point);
+    }
+    const couldBePlayer = point => !gameMarkers || combat || nativePlayerCores.has(point) || !nearMarker(point, 4.4, 2.1);
+    const playerCandidates = players.filter(couldBePlayer);
+    if (!future && nativePlayerCores.size > 1) return { ...result, player: null };
     // 兩個實心白點接近時，後繪製的深色描邊可以遮掉其中一部分。
-    if (players.length === 1 && whiteFragments.some(point =>
-      Math.hypot((point.x - players[0].x) * width, (point.y - players[0].y) * height) <= 7 * pixelRatio)) {
+    if (playerCandidates.length === 1 && whiteFragments.some(point =>
+      point !== playerCandidates[0] && pixelDistance(point, playerCandidates[0]) <= 7 * pixelRatio && couldBePlayer(point))) {
       return { ...result, player: null };
     }
-    if (previous === null) return { ...result, player: players.length === 1 ? players[0] : null };
-    players.sort((a, b) => distance(a, previous) - distance(b, previous));
-    const player = players[0];
+    if (previous === null) return { ...result, player: playerCandidates.length === 1 ? playerCandidates[0] : null };
+    playerCandidates.sort((a, b) => distance(a, previous) - distance(b, previous));
+    const player = playerCandidates[0];
     return { ...result, player: player && distance(player, previous) <= 0.18 ? player : null };
   }
 
@@ -867,6 +1665,31 @@
       best = direction.keys;
     }
     return best;
+  }
+
+  function futureMovement(position, destination, blocked = '') {
+    if (!destination) return [];
+    const remaining = distance(position, destination);
+    const step = Math.min(6, Math.max(3, remaining));
+    let closest = remaining;
+    let keys = [];
+    let fallback = null;
+    let fallbackDistance = remaining;
+    for (const direction of compass) {
+      if (direction.keys.join(' ') === blocked) continue;
+      const to = { x: position.x + direction.x * step, y: position.y + direction.y * step };
+      const after = distance(to, destination);
+      if (!futurePassage(position, to)) continue;
+      if (after < fallbackDistance) {
+        fallbackDistance = after;
+        fallback = direction.keys;
+      }
+      if (after < closest && futurePassage(to, destination)) {
+        closest = after;
+        keys = direction.keys;
+      }
+    }
+    return keys.length ? keys : fallback ?? [];
   }
 
   function avoidWarning(unsafe, allowed, requested, previous = [], blocked = '', lookahead = 48) {
@@ -912,11 +1735,16 @@
     return best;
   }
 
-  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan, openingSkills, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
+  const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan,
+    openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
     dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
-    templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage });
+    templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage,
+    shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
+    coveredZakumBoss,
+    futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,
+    futurePassage, futureWaypoint, futureMovement });
   if (typeof module === 'object') module.exports = api;
   else globalThis.TuohuangRules = api;
 })();

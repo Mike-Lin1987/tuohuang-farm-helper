@@ -10,13 +10,24 @@ const panel = page => page.locator('#tuohuang-farm-controls');
 const status = page => panel(page).locator('[role=status]');
 const events = page => page.locator('#events');
 
-async function runTrial(browser, { scenario, cap, startDifficulty = '普通', rounds = 1, preopen = false, expected }) {
+async function runTrial(browser, { scenario, cap, map, startDifficulty = '普通', rounds = 1, preopen = false, expected }) {
   const page = await browser.newPage({ viewport: { width: 1120, height: 900 } });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
-    await page.addInitScript(difficulty => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ difficulty })), cap);
-    await page.goto(`${fixture}?new-difficulty=${scenario}&quick-rounds&start-difficulty=${startDifficulty}`);
+    await page.addInitScript(difficulty => {
+      const key = 'tuohuang-farm-settings';
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ difficulty }));
+    }, cap);
+    const query = new URLSearchParams({ 'new-difficulty': scenario, 'quick-rounds': '', 'start-difficulty': startDifficulty });
+    if (map) query.set('difficulty-map', map);
+    await page.goto(`${fixture}?${query}`);
+    if (map) {
+      await panel(page).getByText('職業、技能與關卡', { exact: true }).click();
+      await panel(page).locator('#farm-map').selectOption(map);
+      await page.reload();
+      assert.equal(await panel(page).locator('#farm-map').inputValue(), map, '重新載入仍保留關卡選擇');
+    }
     if (preopen) {
       await page.getByRole('button', { name: '出發拓荒', exact: true }).click();
       await page.getByRole('button', { name: '難度設定', exact: true }).click();
@@ -35,7 +46,53 @@ async function runTrial(browser, { scenario, cap, startDifficulty = '普通', ro
     assert.deepEqual(interactions, expected);
     assert.equal(await panel(page).locator('#farm-difficulty').inputValue(), cap);
     assert.deepEqual(errors, []);
-    console.log(`新版難度 ${scenario} 通過`);
+    console.log(`新版難度 ${map ?? '巨大的樹木'} ${scenario} 通過`);
+  } finally {
+    await page.close();
+  }
+}
+
+async function verifyFutureResume(browser, wrongMap = false) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1250 } });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const click = name => page.getByRole('button', { name, exact: true }).click();
+  const wait = (locator, hasText, timeout = 6000) => locator.filter({ hasText }).waitFor({ timeout });
+  try {
+    // 玩家與左側附近掉落都位於入口到中庭的可通行走廊。
+    const query = new URLSearchParams({ 'auto-resume-trial': 'hud', 'start-map': '未來之門',
+      'start-player-x': '0.25', 'native-mini': 'medium', 'result-ui': wrongMap ? 'wrong-map' : 'new' });
+    if (wrongMap) query.set('wrong-result-map', '時間神殿');
+    await page.goto(`${fixture}?${query}`);
+    const autoResume = panel(page).getByLabel('自動接續本場');
+    await autoResume.uncheck();
+    await click('出發拓荒');
+    await click('出發');
+    // 在副本已開始後重新載入，僅由戰鬥片頭辨識地圖。
+    await page.reload();
+    assert.equal(await panel(page).locator('#farm-map').inputValue(), '巨大的樹木');
+    await autoResume.check();
+    await wait(status(page), '在接續位置等待附近掉落');
+    const controls = page.locator('.fixture-battle-controls');
+    assert.equal(await controls.getAttribute('data-direction-presses'), '0');
+    await click('模擬升級卡');
+    await wait(events(page), '選擇 迴旋斬');
+    await click('模擬附近掉落');
+    await wait(events(page), '走到裝備');
+    await click('模擬結算');
+    await wait(status(page), wrongMap ? '無法核對本場結算地圖' : /已完成 1 場.*已返回獵人營地/u, 16000);
+    const trace = await events(page).textContent();
+    assert.equal(trace.split('\n').filter(line => line.startsWith('出發 ')).length, 1);
+    assert.doesNotMatch(trace, /失敗/u);
+    if (wrongMap) {
+      assert.equal(await page.locator('.u2-scr-result .ttl i').textContent(), '時間神殿');
+      assert.doesNotMatch(trace, /回營地/u);
+    } else assert.match(trace, /回營地/u);
+    assert.equal(await controls.getAttribute('data-directions'), '');
+    assert.deepEqual(errors, []);
+    console.log(`未來之門中途接續、選卡、拾取與${wrongMap ? '拒絕錯圖' : '結算回營'}通過`);
+  } catch (cause) {
+    throw new Error(`未來之門接續未完成：${await status(page).textContent()}\n${await events(page).textContent()}`, { cause });
   } finally {
     await page.close();
   }
@@ -59,6 +116,13 @@ async function runTrial(browser, { scenario, cap, startDifficulty = '普通', ro
     await runTrial(browser, { scenario: 'daily-preview', cap: '惡夢', expected: [
       '選擇關卡 巨大的樹木', '查看 巨大的樹木 的難度', '選擇難度 困難', '關閉 巨大的樹木 的難度', '出發 困難 巨大的樹木',
     ] });
+    await runTrial(browser, { scenario: 'progression', map: '未來之門', cap: '惡夢', rounds: 2, expected: [
+      '選擇關卡 未來之門', '查看 未來之門 的難度', '選擇難度 困難', '關閉 未來之門 的難度', '出發 困難 未來之門',
+      '查看 未來之門 的難度', '選擇難度 惡夢', '關閉 未來之門 的難度', '出發 惡夢 未來之門',
+    ] });
+    await runTrial(browser, { scenario: 'locked-map', map: '未來之門', cap: '煉獄', expected: [] });
+    await verifyFutureResume(browser);
+    await verifyFutureResume(browser, true);
   } finally {
     await browser.close();
   }
