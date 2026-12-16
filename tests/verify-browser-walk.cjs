@@ -85,14 +85,19 @@ async function verifyHeroCastCycle(browser, scenario) {
     if (scenario !== 'no-marker') {
       await waitForEvent(page, '第 1 次究極突刺進入冷卻（去程，站定', 9500);
       if (!noPickup) await waitForEvent(page, '冷卻期間恢復方向鍵', 3000);
-      const secondCast = noPickup ? '去程' : stationary ? '拾取處' : '回程';
+      const secondCast = noPickup ? '去程' : stationary ? '拾取處' : '當地巡走';
       await waitForEvent(page, `第 2 次究極突刺進入冷卻（${secondCast}，站定`, 11500);
     }
     if (stationary) {
       await waitForEvent(page, '拾取掉落裝備，進入拾取處', 10000);
       await status(page).filter({ hasText: '原地站樁，等待下一件掉落' }).waitFor({ timeout: 3000 });
       await page.waitForTimeout(1000);
-    } else if (!noPickup) await waitForEvent(page, '拾取後返回原來範圍', 10000);
+    } else if (!noPickup) {
+      await waitForEvent(page, '拾取後在當地小範圍走位', 10000);
+      await page.waitForFunction(() =>
+        (document.querySelector('#events').textContent.match(/^冷卻期間恢復方向鍵（\d+ ms）$/gmu)?.length ?? 0) >= 2,
+      null, { timeout: 3000 });
+    }
     const result = await events(page).textContent();
     if (scenario === 'no-marker') {
       // 看不到怪點時去程不應停步等施放。抵達後自然站定，模擬的近怪仍會觸發技能。
@@ -104,7 +109,7 @@ async function verifyHeroCastCycle(browser, scenario) {
       if (!noPickup) {
         assert.match(result, stationary
           ? /冷卻期間恢復方向鍵[\s\S]*拾取掉落裝備[\s\S]*技能冷卻結束（拾取處）[\s\S]*第 2 次究極突刺進入冷卻（拾取處/u
-          : /冷卻期間恢復方向鍵[\s\S]*拾取掉落裝備[\s\S]*技能冷卻結束（回程）[\s\S]*第 2 次究極突刺進入冷卻（回程/u);
+          : /冷卻期間恢復方向鍵[\s\S]*拾取掉落裝備[\s\S]*技能冷卻結束（當地巡走）[\s\S]*第 2 次究極突刺進入冷卻（當地巡走/u);
         const response = [...result.matchAll(/冷卻期間恢復方向鍵（(\d+) ms）/gu)].map(match => Number(match[1]));
         assert.ok(response.length >= (stationary ? 1 : 2) && response.every(ms => ms <= 260), result);
       }
@@ -327,7 +332,7 @@ async function verifyOpeningAssassination(browser) {
   }
 }
 
-async function verifyCenterReturn(browser, scenario) {
+async function verifyPickupCorridor(browser, scenario) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
   try {
     await context.addInitScript(() => {
@@ -335,7 +340,7 @@ async function verifyCenterReturn(browser, scenario) {
         difficulty: '煉獄', movement: 'patrol', autoResume: false, plans: { 英雄: { opening: '進階鬥氣', skills: ['反射之盾'] } } }));
     });
     const page = await context.newPage();
-    await page.goto(`${fixture}?job=${encodeURIComponent('英雄')}&center-return=${scenario}`);
+    await page.goto(`${fixture}?job=${encodeURIComponent('英雄')}&pickup-corridor=${scenario}`);
     await panel(page).getByLabel('場次').fill('3');
     await panel(page).getByRole('button', { name: '開始', exact: true }).click();
     if (scenario === 'blocked-pickup') {
@@ -347,11 +352,9 @@ async function verifyCenterReturn(browser, scenario) {
       await waitForEvent(page, '第 2 場撿到通道末端裝備', 30000);
     }
     if (scenario.startsWith('sealed')) {
-      await waitForEvent(page, '第 2 場回程遇到障礙');
+      await waitForEvent(page, '第 2 場附近拾取路線遇到障礙');
       await waitForEvent(page, '第 2 場封路期間完成升級選卡');
-      const released = /(?:回程受阻|走位沒有進展)/u;
-      await status(page).filter({ hasText: released }).waitFor({ timeout: 18000 });
-      assert.match(await status(page).textContent(), /1\/3 場 · 回程受阻/u);
+      await status(page).filter({ hasText: /1\/3 場 · 附近走位受阻/u }).waitFor({ timeout: 18000 });
       if (scenario === 'sealed') {
         await page.keyboard.press('F8');
         assert.match(await status(page).textContent(), /已按 F8 停止/u);
@@ -359,13 +362,15 @@ async function verifyCenterReturn(browser, scenario) {
       await page.getByRole('button', { name: '測試解除封路' }).click();
       if (scenario === 'sealed') {
         await page.waitForTimeout(800);
-        assert.doesNotMatch(await events(page).textContent(), /第 2 場沿通道回到原中央/u);
+        assert.doesNotMatch(await events(page).textContent(), /第 2 場解封後撿到通道末端的下一件裝備/u);
         await resume(page);
       }
+      await waitForEvent(page, '第 2 場解封後撿到通道末端的下一件裝備');
     }
-    if (scenario !== 'blocked-pickup') await waitForEvent(page, '第 2 場沿通道回到原中央');
+    if (scenario !== 'blocked-pickup') await waitForEvent(page, '第 2 場拾取後留在通道末端附近');
     await waitForEvent(page, '完成第 3 場', 30000);
     const result = await events(page).textContent();
+    assert.doesNotMatch(result, /失敗：第 2 場拾取後折返回原位/u);
     assert.equal(result.match(/^出發 煉獄 龍之谷$/gmu)?.length, 3, result);
     assert.deepEqual(result.match(/^完成第 \d+ 場$/gmu), ['完成第 1 場', '完成第 2 場', '完成第 3 場'], result);
   } finally {
@@ -386,7 +391,7 @@ async function verifyIgnoreNest(browser, stationary) {
     await panel(page).getByRole('button', { name: '開始', exact: true }).click();
     await waitForEvent(page, '只有龍蛋時保持原位', 12000);
     await waitForEvent(page, '龍蛋仍在，已撿到真正裝備', 12000);
-    await waitForEvent(page, stationary ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，已回到原中央', 12000);
+    await waitForEvent(page, stationary ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，拾取後留在當地附近', 12000);
     assert.doesNotMatch(await events(page).textContent(), /失敗/u);
   } finally {
     await context.close();
@@ -471,15 +476,15 @@ async function verify() {
     }
     if (!only || only === 'retry') await verifyCast(browser, '英雄', '究極突刺', 'retry');
     for (const scenario of ['no-frame', 'repeat', 'flicker', 'delayed', 'unknown-map', 'priority', 'no-marker', 'no-pickup',
-      'blocked-pickup', 'blocked-return']) {
+      'blocked-pickup', 'blocked-local']) {
       if (!only || only === 'hero-cycle' || only === `hero-${scenario}`) await verifyHeroCastCycle(browser, scenario);
     }
-    if (!only || only === 'center-return') await verifyCenterReturn(browser, 'open');
+    if (!only || ['pickup-corridor', 'center-return'].includes(only)) await verifyPickupCorridor(browser, 'open');
     if (!only || only === 'center-sealed') {
-      await verifyCenterReturn(browser, 'sealed');
-      await verifyCenterReturn(browser, 'sealed-auto');
+      await verifyPickupCorridor(browser, 'sealed');
+      await verifyPickupCorridor(browser, 'sealed-auto');
     }
-    if (!only || only === 'blocked-pickup') await verifyCenterReturn(browser, 'blocked-pickup');
+    if (!only || only === 'blocked-pickup') await verifyPickupCorridor(browser, 'blocked-pickup');
     if (!only || only === 'ignore-nest') {
       await verifyIgnoreNest(browser, false);
       await verifyIgnoreNest(browser, true);

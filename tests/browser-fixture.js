@@ -35,7 +35,6 @@
   const terraceTrial = fixtureOptions.has('terrace-trial');
   const iceNative = fixtureOptions.has('ice-native');
   let iceTerrainVisible = !fixtureOptions.has('ice-late-terrain');
-  let iceMovementBlocked = fixtureOptions.has('ice-blocked');
   const startPlayerX = Number(fixtureOptions.get('start-player-x') || 0.5);
   const startPlayerY = Number(fixtureOptions.get('start-player-y') || 0.5);
   const difficultyTrial = fixtureOptions.get('new-difficulty');
@@ -54,8 +53,8 @@
   const upgradeTrial = fixtureOptions.has('upgrade-trial');
   const standingTrial = fixtureOptions.has('standing-trial');
   const standingEdge = fixtureOptions.has('standing-edge');
-  const centerReturnTrial = fixtureOptions.get('center-return');
-  const sealedReturn = ['sealed', 'sealed-auto'].includes(centerReturnTrial);
+  const pickupCorridorTrial = fixtureOptions.get('pickup-corridor');
+  const sealedCorridor = ['sealed', 'sealed-auto'].includes(pickupCorridorTrial);
   const castTrial = fixtureOptions.get('cast-trial');
   const heroCastTrial = fixtureOptions.get('hero-cast-trial');
   const movingCastCards = fixtureOptions.get('moving-cast-cards');
@@ -64,6 +63,8 @@
   const nestTrial = fixtureOptions.get('nest-trial');
   const warningTrial = fixtureOptions.get('warning-trial');
   const templeTrial = fixtureOptions.get('temple-trial');
+  const templeBossTrial = templeTrial?.startsWith('boss-');
+  const templeBossResume = templeBossTrial && templeTrial !== 'boss-route';
   const templeZoom = fixtureOptions.has('temple-zoom') ? 1.4 : 1;
   const templeDpr = fixtureOptions.has('temple-dpr') ? 2 : 1;
   const noPickupTrial = fixtureOptions.has('no-pickup');
@@ -80,7 +81,7 @@
     band: stage.name === '水世界' ? '110～130' : '10～30' })),
   { name: '時間神殿', area: '時間神殿', band: '130～150' },
   { name: '未來之門', area: '未來之門', band: '150～170' }];
-  const templeResumed = ['late', 'resume-opening', 'resume-intro'].includes(templeTrial);
+  const templeResumed = templeBossResume || ['late', 'resume-opening', 'resume-intro'].includes(templeTrial);
   let map = fixtureMaps.find(stage => stage.name === (aquaResumed ? '水世界' : templeResumed ? '時間神殿' :
     fixtureOptions.get('start-map'))) ??
     fixtureMaps[0];
@@ -113,7 +114,7 @@
   let castPractice;
   let aqua;
   let temple;
-  let centerReturn;
+  let pickupCorridor;
   // 公開小地圖的房間及通道圖層。獨立於擴充功能的地圖辨識與路徑判斷。
   const templeRooms = [[0, 0, 420, 330], [1041, -1508, 430, 360], [1071, -2589, 430, 360], [1280, -3958, 430, 360],
     [2917, -928, 620, 480], [-999, -3382, 620, 480], [3399, -3283, 620, 480], [2344, -1019, 520, 365],
@@ -125,6 +126,12 @@
     [[162, 172], [128, 152], [140, 125], [176, 108]], [[176, 108], [230, 104], [285, 116], [335, 134], [385, 146], [430, 152], [480, 166], [538, 180]],
     [[538, 180], [548, 140], [532, 100], [516, 74]],
   ].map(points => points.map(([x, y]) => ({ x: Math.round((x - 250) * 12), y: Math.round((y - 372) * 17) })));
+  const templeEncounters = [
+    { name: '多多', level: 132, x: 2917, y: -928 },
+    { name: '利里諾斯', level: 138, x: -999, y: -3382 },
+    { name: '萊伊卡', level: 144, x: 3399, y: -3283 },
+    { name: '最終萊伊卡', level: 150, x: 3192, y: -5322 },
+  ];
   const aquaCanvas = aquaTrial === 'melee' ? { width: 168, height: 132 } : { width: 132, height: 104 };
   const aquaPixelRatio = aquaTrial === 'melee' || fixtureOptions.get('aqua-dpr') === '2' ? 2 : 1;
   const aquaMiniScale = (aquaCanvas.width - 12) / 9600 * 16.9;
@@ -1229,7 +1236,7 @@
     standingPickups = 0;
     lastStandingPickupAt = 0;
     standingStops = 0;
-    centerReturn = centerReturnTrial && round === 2 ? { stage: 'outbound' } : null;
+    pickupCorridor = pickupCorridorTrial && round === 2 ? { stage: 'outbound' } : null;
     keys.clear();
     if (jobCards) {
       cards('本局等級提升！Lv. 7', jobCards.map(name => [name, '強化・新技能', '', 0, 'Lv. 1']), () => {});
@@ -1597,7 +1604,7 @@
       return;
     }
     if (fixtureJob === '英雄') {
-      const opener = centerReturnTrial ? '進階鬥氣' : '迴旋斬';
+      const opener = pickupCorridorTrial ? '進階鬥氣' : '迴旋斬';
       cards('選一個起手技能', [[opener], ['究極突刺']], () => {
         cards('本局等級提升！Lv. 2', [[opener, '紅色強化'], ['反射之盾', '橙色強化', '', 500]],
           () => { openingQuietAt = performance.now(); });
@@ -1693,8 +1700,51 @@
   }
 
   function launchTemple() {
-    temple.world = templeTrial === 'late' ? { x: 1020, y: -1510 } : { x: 0, y: 0 };
+    temple.world = templeTrial === 'boss-throne' ? { x: 3200, y: -5090 }
+      : templeBossResume ? { x: 2200, y: -2070 }
+      : templeTrial === 'late' ? { x: 1020, y: -1510 } : { x: 0, y: 0 };
     temple.marker = { ...temple.world };
+    if (templeBossTrial) {
+      temple.presses = 0;
+      temple.wrongMap = templeTrial === 'boss-auto';
+      battle.addEventListener('temple-replay', ({ detail }) => {
+        if (detail === 'lose-player') temple.hidePlayer = true;
+        if (detail === 'wrong-map') {
+          temple.hidePlayer = false;
+          temple.wrongMap = true;
+        }
+        if (detail === 'restore-map') {
+          temple.hidePlayer = false;
+          temple.wrongMap = false;
+        }
+        if (detail === 'close-gate') showTempleGateNotice('封印門還關著：打倒守關王才過得去');
+        if (detail === 'open-gate') showTempleGateNotice('封印解除');
+        if (detail === 'final-announcement') {
+          temple.bar.hidden = true;
+          showTempleGateNotice('守護者再臨');
+        }
+        if (detail === 'upgrade') {
+          const presses = temple.presses;
+          cards('本局等級提升！Lv. 2', [['致命暗殺', '藍色強化'], ['迴旋斬', '紫色強化', '', 750, 'Lv. 1 → 2'],
+            ['瞬步連擊', '藍色強化']], name => {
+            if (temple.presses !== presses || [...keys].some(key => key.startsWith('Arrow'))) {
+              record('失敗：選卡時仍有方向鍵');
+            }
+            if (name !== '迴旋斬') record(`失敗：追王途中選到 ${name}`);
+            record('追王途中完成選卡');
+          });
+          const box = modal.querySelector('.ic-win');
+          Object.assign(box.style, { position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%, -50%)',
+            background: '#fff', padding: '16px' });
+          Object.assign(box.querySelector('.ic-row').style, { display: 'flex', gap: '12px' });
+          for (const card of box.querySelectorAll('.ic-card')) Object.assign(card.style, { width: '125px', minHeight: '90px' });
+        }
+        if (detail === 'warning') {
+          warning = { ...position, rx: 190, ry: 170 };
+          record('追王途中腳下出現紅區');
+        }
+      });
+    }
     const learn = name => {
       const skills = node('div', '', 'ih-skills');
       const skill = node('div', '', 'ih-slot');
@@ -1707,7 +1757,11 @@
       temple.openingConfirmed = true;
       record('起手已取得，選卡已關閉');
     };
-    if (templeTrial === 'late') {
+    if (templeBossResume) {
+      learn('迴旋斬');
+      temple.arrived = true;
+      startTempleEncounter(['boss-throne', 'boss-final-late'].includes(templeTrial) ? 3 : 1);
+    } else if (templeTrial === 'late') {
       learn('迴旋斬');
       record('直接接續轉彎後的戰鬥');
     } else if (templeTrial === 'early') {
@@ -1718,6 +1772,97 @@
       if (templeTrial === 'intro' || templeTrial === 'resume-intro') setTimeout(showOpening, 4700);
       else showOpening();
     }
+  }
+
+  function showTempleGateNotice(text) {
+    if (!temple.feed) {
+      temple.feed = node('div', '', 'ix-feed');
+      battle.append(temple.feed);
+    }
+    const row = node('div', '', `ix-row ${text.startsWith('封印門') ? 'warn' : 'good'}`);
+    row.append(node('span', text, 'tx'));
+    temple.feed.replaceChildren(row);
+  }
+
+  function startTempleEncounter(index) {
+    const boss = templeEncounters[index];
+    temple.bar?.remove();
+    temple.extras?.remove();
+    const extra = index === 1;
+    temple.bar = node('div', '', 'ih-boss');
+    temple.extras = node('div', '', 'ih-bossx');
+    const mainLabel = index === 3 ? `最終 BOSS・萊伊卡　Lv.${boss.level}` : `BOSS・${boss.name}　Lv.${boss.level}`;
+    temple.percent = node('div', '100%', extra ? 'ih-bx-p' : 'ih-boss-p');
+    temple.bar.append(node('div', extra ? 'BOSS・無關怪物　Lv.145' : mainLabel, 'ih-boss-n'),
+      extra ? node('div', '100%', 'ih-boss-p') : temple.percent);
+    if (extra) {
+      const side = node('div', '', 'ih-bx');
+      side.append(node('div', `利里諾斯　Lv.${boss.level}`, 'ih-bx-n'), temple.percent);
+      temple.extras.append(side);
+    }
+    if (index === 3) for (const guardian of templeEncounters.slice(0, 2)) {
+      const side = node('div', '', 'ih-bx');
+      side.append(node('div', `${guardian.name}　Lv.${guardian.level}`, 'ih-bx-n'), node('div', '100%', 'ih-bx-p'));
+      temple.extras.append(side);
+    }
+    battle.append(temple.bar, temple.extras);
+    Object.assign(temple, { encounter: index, attackAt: 0, defeatedAt: 0 });
+    if (index === 3) {
+      if (templeTrial === 'boss-final-late') temple.percent.textContent = '0%';
+      else {
+        showTempleGateNotice('守護者再臨');
+        temple.finalStop = { ...temple.world, presses: temple.presses, at: performance.now() };
+      }
+      gear = templeMapPoint({ x: 3180, y: -3130 });
+    }
+    record(`${boss.name}出現`);
+  }
+
+  function tickTempleFinal(now, dx, dy) {
+    if (!temple.finalStop) {
+      const { x, y } = temple.world;
+      const inPlaza = Math.hypot((x - 3399) / 620, (y + 3283) / 480) <= 1;
+      if (!inPlaza || dx || dy) return;
+      temple.finalStop = { x, y, presses: temple.presses, at: now };
+    }
+    const { x, y, presses, at } = temple.finalStop;
+    const moved = temple.world.x !== x || temple.world.y !== y || temple.presses !== presses;
+    if (moved && templeTrial === 'boss-final-late') {
+      temple.finalStop = null;
+      return;
+    }
+    if (now - at < (templeTrial === 'boss-throne' ? 3000 : 1150)) return;
+    if (moved) record('失敗：終王登場後送出方向鍵或離開停點');
+    record(`末段原地停鍵 (${x},${y})，新增 ${temple.presses - presses} 鍵`);
+    end();
+  }
+
+  function tickTempleEncounter(now, dx, dy) {
+    if (temple.encounter === undefined) return;
+    if (temple.encounter === 3) return tickTempleFinal(now, dx, dy);
+    const boss = templeEncounters[temple.encounter];
+    if (temple.defeatedAt) {
+      if (now - temple.defeatedAt < 920) return;
+      if (temple.world.x !== temple.stop.x || temple.world.y !== temple.stop.y || temple.presses !== temple.stop.presses) {
+        record(`失敗：${boss.name}倒下後移動或發出方向鍵`);
+      }
+      record(`${boss.name}倒下後原地等待`);
+      return startTempleEncounter(temple.encounter + 1);
+    }
+    if (dx || dy || Math.hypot(temple.world.x - boss.x, temple.world.y - boss.y) > 165) {
+      temple.attackAt = 0;
+      return;
+    }
+    temple.attackAt ||= now;
+    if (now - temple.attackAt < 500) {
+      temple.percent.textContent = `${100 - Math.floor((now - temple.attackAt) / 7)}%`;
+      return;
+    }
+    temple.percent.textContent = '0%';
+    if (temple.encounter === 1) temple.extras.remove();
+    temple.defeatedAt = now;
+    temple.stop = { ...temple.world, presses: temple.presses };
+    record(`${boss.name}停鍵擊倒 (${temple.world.x},${temple.world.y})`);
   }
 
   function end(reloading = false) {
@@ -2155,7 +2300,7 @@
       ctx.fill();
     };
     ctx.fillStyle = 'rgba(255,255,255,.10)';
-    if (templeTrial !== 'wrong-map') {
+    if (templeTrial !== 'wrong-map' && !temple.wrongMap) {
       for (const zone of templeRooms) ellipse(...zone);
       for (const [index, points] of templeHallways.entries()) {
         const radius = index % 2 ? 210 : 320;
@@ -2179,7 +2324,8 @@
     };
     if (chest) marker(chest, '#ffd04b', true);
     if (gear) marker(gear, '#55ffaa', true);
-    if (templeTrial !== 'missing') marker(templeMapPoint(temple.marker), '#fff');
+    if (potion) marker(potion, '#efeefe', true);
+    if (templeTrial !== 'missing' && !temple.hidePlayer) marker(templeMapPoint(temple.marker), '#fff');
   }
 
   function tickTemple(dx, dy) {
@@ -2190,13 +2336,14 @@
       temple.movedTooSoon = true;
     }
     const next = { x: world.x + dx * 16, y: world.y + dy * 16 };
-    const passable = templeHallways[0].slice(1).some((to, i) => {
-      const from = templeHallways[0][i];
+    const openHallways = (temple.encounter ?? 0) * 2 + 1;
+    const passable = templeHallways.slice(0, openHallways).some((points, hallway) => points.slice(1).some((to, i) => {
+      const from = points[i];
       const x = to.x - from.x;
       const y = to.y - from.y;
       const t = Math.max(0, Math.min(1, ((next.x - from.x) * x + (next.y - from.y) * y) / (x * x + y * y)));
-      return Math.hypot(next.x - (from.x + t * x), next.y - (from.y + t * y)) <= 320;
-    });
+      return Math.hypot(next.x - (from.x + t * x), next.y - (from.y + t * y)) <= (hallway % 2 ? 210 : 320);
+    })) || (temple.encounter === 3 && Math.hypot((next.x - 3192) / 760, (next.y + 5202) / 560) <= 1);
     if (passable && (templeTrial !== 'blocked' || world.y > -190)) temple.world = next;
     if (!temple.updateAt || now - temple.updateAt >= 200) {
       temple.marker = { ...temple.world };
@@ -2220,6 +2367,22 @@
     if (!temple.arrived && temple.settleAt && now - temple.settleAt >= 400) {
       temple.arrived = true;
       record(`轉彎停鍵 (${world.x},${world.y})`);
+      if (templeBossTrial) {
+        if (noPickupTrial) {
+          chest = templeMapPoint({ x: world.x + 360, y: world.y });
+          gear = templeMapPoint({ x: world.x + 200, y: world.y - 230 });
+          potion = templeMapPoint({ x: world.x + 140, y: world.y + 165 });
+          const stats = node('div', '', 'ih-st');
+          const row = node('div', '', 'gr');
+          row.append(node('div', '70%', 'num'));
+          stats.append(row);
+          battle.append(stats);
+          showPickupPrompt();
+        }
+        startTempleEncounter(0);
+        draw();
+        return;
+      }
       if (noPickupTrial) {
         chest = templeMapPoint({ x: world.x + 360, y: world.y });
         gear = templeMapPoint({ x: world.x + 200, y: world.y - 230 });
@@ -2232,6 +2395,11 @@
         record(`結算前位置 (${temple.world.x},${temple.world.y})`);
         end();
       }, noPickupTrial ? 2900 : 950);
+    }
+    if (templeBossTrial) {
+      Object.assign(battle.dataset, { templeX: temple.world.x, templeY: temple.world.y,
+        templeDirections: [...keys].filter(key => key.startsWith('Arrow')).join(' '), templePresses: temple.presses });
+      tickTempleEncounter(now, dx, dy);
     }
     draw();
   }
@@ -2550,6 +2718,7 @@
       record(`失敗：從結算送出 ${event.code}`);
     }
     keys.add(event.code);
+    if (templeBossTrial && temple && /^Arrow/u.test(event.code)) temple.presses += 1;
     if (temple && /^Arrow/u.test(event.code) && !temple.beganWalking) {
       temple.beganWalking = true;
       record(`時間神殿第一個方向鍵 ${event.code}`);
@@ -2621,7 +2790,7 @@
     const moving = dx || dy;
     const noPickup = heroCastTrial === 'no-pickup';
     const step = heroCastTrial === 'repeat' ? 0.00065 : 0.0013;
-    const blockDuring = heroCastTrial === 'blocked-pickup' ? '去程' : heroCastTrial === 'blocked-return' ? '回程' : null;
+    const blockDuring = heroCastTrial === 'blocked-pickup' ? '去程' : heroCastTrial === 'blocked-local' ? '當地巡走' : null;
     if (moving && cast.stage === blockDuring) cast.blockFrom ??= now + 270;
     const blocked = cast.stage === blockDuring && now >= cast.blockFrom && !cast.unblocked;
     if (blocked && !cast.blockLogged) {
@@ -2639,17 +2808,20 @@
     battle.dataset.castPosition = `${position.x.toFixed(4)},${position.y.toFixed(4)}`;
     battle.dataset.castKeys = [...keys].filter(key => key.startsWith('Arrow')).join(' ');
     if (moving && cast.stage === '去程') cast.firstWalkAt ||= now;
-    if (dx < 0 && cast.stage === '回程') cast.returnWalked = true;
+    if (moving && cast.stage === '當地巡走' && !cast.localWalked) {
+      cast.localWalked = true;
+      record('拾取後在當地小範圍走位');
+    }
     if (gear && Math.hypot(gear.x - position.x, gear.y - position.y) < 0.009) {
       gear = null;
-      cast.stage = fixtureOptions.has('hero-near') ? '拾取處' : '回程';
+      cast.stage = fixtureOptions.has('hero-near') ? '拾取處' : '當地巡走';
       cast.quietAt = 0;
       record(`拾取掉落裝備，進入${cast.stage}`);
     }
     const homeDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
-    if (cast.stage === '回程' && cast.returnWalked && homeDistance <= 0.048) {
-      cast.stage = '原點';
-      record('拾取後返回原來範圍');
+    if (cast.stage === '當地巡走' && homeDistance <= 0.048 && !cast.retraced) {
+      cast.retraced = true;
+      record('失敗：拾取後回原位');
     }
     if (cast.nextCast && moving && cast.heldAfterCast) {
       cast.heldAfterCast = false;
@@ -2663,7 +2835,7 @@
       record(`技能冷卻結束（${cast.stage}）`);
     }
     const contact = noPickup ? now - cast.startedAt >= 900 : cast.stage === '去程' ?
-      cast.firstWalkAt > 0 && now - cast.firstWalkAt >= 175 : cast.stage === '拾取處' || (cast.stage === '回程' && cast.returnWalked);
+      cast.firstWalkAt > 0 && now - cast.firstWalkAt >= 175 : cast.stage === '拾取處' || cast.localWalked;
     if (!contact || moving) {
       cast.quietAt = 0;
       cast.attempted = false;
@@ -2723,26 +2895,26 @@
     draw();
   }
 
-  function tickCenterReturn(dx, dy) {
-    const scenario = centerReturn;
+  function tickPickupCorridor(dx, dy) {
+    const scenario = pickupCorridor;
     const now = performance.now();
     const moving = dx || dy;
     const next = { x: position.x + 0.0021 * dx, y: position.y + 0.0021 * dy };
-    // 兩條通道呈直角，從第二件裝備直接返回中央會撞到內側牆面。
+    // 兩條通道呈直角，最後一小段封路時仍可選卡。
     const passable = next.y >= 0.476 && next.x >= 0.47 && next.x <= 0.633 &&
       (next.y <= 0.524 || (next.x >= 0.575 && next.y <= 0.657));
     if (passable && !scenario.locked) position = next;
     if (scenario.stage === 'outbound' && openingQuietAt && now - openingQuietAt >= 700) {
       scenario.stage = 'corner';
       gear = { x: 0.60, y: 0.50 };
-      if (centerReturnTrial === 'blocked-pickup') {
+      if (pickupCorridorTrial === 'blocked-pickup') {
         scenario.locked = true;
         record('第 2 場中央附近的裝備掉落後封路');
       }
     }
     if (gear && Math.hypot(gear.x - position.x, gear.y - position.y) < 0.013) {
       gear = null;
-      if (centerReturnTrial === 'blocked-pickup') {
+      if (pickupCorridorTrial === 'blocked-pickup') {
         record('第 2 場解封後撿到原裝備');
         end();
         return;
@@ -2751,16 +2923,23 @@
         scenario.stage = 'far-side';
         gear = { x: 0.60, y: 0.63 };
         record('經過轉角，第二件裝備出現在通道末端');
-      } else {
-        scenario.stage = 'returning';
-        if (sealedReturn) scenario.locked = true;
+      } else if (scenario.stage === 'far-side') {
+        scenario.pickedAt = now;
+        scenario.stage = 'nearby';
+        if (sealedCorridor) {
+          scenario.locked = true;
+          gear = { x: 0.628, y: 0.65 };
+        }
         record('第 2 場撿到通道末端裝備');
+      } else if (scenario.stage === 'nearby') {
+        scenario.pickedAt = now;
+        record('第 2 場解封後撿到通道末端的下一件裝備');
       }
     }
-    if (scenario.stage === 'returning') {
-      if (moving && (!passable || scenario.locked) && !scenario.blocked) {
+    if (scenario.stage === 'nearby') {
+      if (moving && scenario.locked && !scenario.blocked) {
         scenario.blocked = true;
-        record('第 2 場回程遇到障礙');
+        record('第 2 場附近拾取路線遇到障礙');
       }
       if (!moving && scenario.locked && scenario.blocked) scenario.releasedAt ||= now;
       else scenario.releasedAt = 0;
@@ -2769,7 +2948,10 @@
         cards('本局等級提升！Lv. 3', [['反射之盾']], () => record('第 2 場封路期間完成升級選卡'));
       }
       if (Math.hypot(position.x - 0.50, position.y - 0.50) <= 0.066) {
-        record('第 2 場沿通道回到原中央');
+        record('失敗：第 2 場拾取後折返回原位');
+        end();
+      } else if (!gear && now - scenario.pickedAt >= 1250) {
+        record('第 2 場拾取後留在通道末端附近');
         end();
       }
     }
@@ -2778,7 +2960,7 @@
 
   setInterval(() => {
     if (!battle?.isConnected || modal.childElementCount) return;
-    if (!centerReturn && !spawned && openingQuietAt && performance.now() - openingQuietAt >= 1400) {
+    if (!pickupCorridor && !spawned && openingQuietAt && performance.now() - openingQuietAt >= 1400) {
       spawned = true;
       if (nestTrial) {
         nest = { x: 0.60, y: 0.50 };
@@ -2807,12 +2989,10 @@
     if (castPractice) return tickCastPractice(dx, dy);
     if (temple) return tickTemple(dx, dy);
     if (aqua) return tickAqua(dx, dy);
-    if (centerReturn) return tickCenterReturn(dx, dy);
+    if (pickupCorridor) return tickPickupCorridor(dx, dy);
     const step = pickupRouteTrial ? 0.00075 : 0.0021;
-    if (!iceMovementBlocked) {
-      position.x += step * dx;
-      position.y += step * dy;
-    }
+    position.x += step * dx;
+    position.y += step * dy;
     if (autoResumeTrial) battle.dataset.playerX = String(position.x);
     if (pickupRouteTrial) {
       const now = performance.now();
@@ -2848,10 +3028,13 @@
         nestLootAt = now;
         record('龍蛋仍在，已撿到真正裝備');
       }
-      const atCenter = Math.hypot(position.x - 0.5, position.y - 0.5) <= 0.066;
       const atLoot = Math.hypot(position.x - 0.5, position.y - 0.548) <= 0.015;
-      if (nestLootAt && (nestTrial === 'stationary' ? atLoot && !dx && !dy && now - nestLootAt >= 1100 : atCenter)) {
-        record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，已回到原中央');
+      if (nestLootAt && position.y < 0.519) {
+        record('失敗：撿到裝備後返回原位');
+        end();
+      } else if (nestLootAt && now - nestLootAt >= 1100 &&
+          (nestTrial !== 'stationary' || (atLoot && !dx && !dy))) {
+        record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，拾取後留在當地附近');
         end();
       }
       draw();
@@ -2934,16 +3117,14 @@
         record('拾取完成後原地等待');
         end();
       }
-    } else if (!pickupRouteTrial && spawned && !chest && !gear && !magnet &&
-        !modal.childElementCount && (!distantLoot || centerDistance < 0.064)) {
-      if (distantLoot) record('拾取後回到中央');
+    } else if (!pickupRouteTrial && spawned && !chest && !gear && !magnet && !modal.childElementCount) {
       end();
     }
     draw();
   }, 24);
-  if (sealedReturn || centerReturnTrial === 'blocked-pickup') {
+  if (sealedCorridor || pickupCorridorTrial === 'blocked-pickup') {
     document.body.prepend(button('測試解除封路', () => {
-      if (centerReturn) centerReturn.locked = false;
+      if (pickupCorridor) pickupCorridor.locked = false;
     }));
   }
   if (autoResumeTrial) {
@@ -2956,13 +3137,12 @@
     if (terraceTrial) controls.append(
       button('露臺外圍掉落', () => { gear = { x: 0.663, y: 0.608 }; draw(); }),
       button('露臺中央掉落', () => { gear = { x: 0.548, y: 0.514 }; draw(); }));
+    if (terraceTrial || iceRegression) controls.append(button('模擬玩家進入安全拾取區', () => {
+      position = terraceTrial ? { x: 0.504, y: 0.514 } : { x: 0.50, y: 0.50 };
+      draw();
+    }));
     if (iceRegression) controls.append(
       button('顯示冰原地形', () => { iceTerrainVisible = true; draw(); }),
-      button('解開冰原回程', () => {
-        iceMovementBlocked = false;
-        position = { x: 0.62, y: 0.44 };
-        draw();
-      }),
       button('冰原近處裝備', () => { gear = { x: 0.545, y: 0.50 }; draw(); }),
       button('冰原邊緣裝備', () => { gear = { x: startPlayerX === 0.5 ? 0.69 : 0.90, y: 0.50 }; draw(); }),
       button('冰原延遲顯示升級', () => {
@@ -3056,6 +3236,7 @@
     function updateMovement() {
       controls.dataset.directions = [...keys].filter(key => /^Arrow/u.test(key)).join(' ');
     }
+    updateMovement();
     document.body.prepend(controls);
     if (fixtureSession) {
       events.textContent = fixtureSession.events;

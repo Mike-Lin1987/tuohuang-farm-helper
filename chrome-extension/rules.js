@@ -462,8 +462,8 @@
   }
 
   function templeMinimapMatches({ width, height, data }, projection) {
-    // 確認固定房間的灰白地形與室外的透明區，少量事件圖示可覆蓋取樣點。
-    const rooms = [[-1100, -3650], [1200, -3900], [3000, -3350], [3100, -5250]];
+    // 分開核對房間與室外，白點和掉落覆蓋部分取樣時仍有其他房間可確認。
+    const rooms = [[0, 0], [1041, -1508], [1071, -2589], [2917, -928], [-1100, -3650], [1200, -3900], [3000, -3350], [3100, -5250]];
     const gaps = [[2010, -4450], [0, -5030], [-700, -1920], [1550, -585]];
     const matches = ([x, y], visible) => {
       let count = 0;
@@ -475,7 +475,7 @@
       }
       return count >= 5;
     };
-    return rooms.filter(point => matches(point, true)).length >= 3 && gaps.filter(point => matches(point, false)).length >= 3;
+    return rooms.filter(point => matches(point, true)).length >= 5 && gaps.filter(point => matches(point, false)).length >= 3;
   }
 
   function templeOpeningMovement(position, segment) {
@@ -500,6 +500,132 @@
       const t = Math.max(0, Math.min(1, ((position.x - from.x) * dx + (position.y - from.y) * dy) / (dx ** 2 + dy ** 2)));
       return distance(position, { x: from.x + t * dx, y: from.y + t * dy }) <= 320 - margin;
     });
+  }
+
+  const templeBosses = [
+    { name: '多多', level: 132, x: 2917, y: -928 },
+    { name: '利里諾斯', level: 138, x: -999, y: -3382 },
+    { name: '萊伊卡', level: 144, x: 3399, y: -3283 },
+    { name: '最終萊伊卡', level: 150 },
+  ];
+  const templeLastGuard = 2;
+
+  function templeBossPhase(text, extra = false) {
+    const value = clean(text);
+    const match = (extra ? /^(多多|利里諾斯|萊伊卡) Lv\.\s*(\d+)$/u
+      : /^(最終 )?BOSS\s*[・·]\s*(多多|利里諾斯|萊伊卡) Lv\.\s*(\d+)$/u).exec(value);
+    if (!match) return -1;
+    const [name, level] = extra ? match.slice(1) : [match[1] ? `最終${match[2]}` : match[2], match[3]];
+    return templeBosses.findIndex(boss => boss.name === name && boss.level === Number(level));
+  }
+
+  // 回憶之路與三座封印門的中心線。第三門僅用來辨識已手動進入的玩家。
+  const templePaths = [
+    [[250, 372], [275, 322], [300, 284], [350, 283], [395, 292], [445, 312], [498, 318]],
+    [[498, 318], [528, 296], [516, 268]],
+    [[516, 268], [470, 258], [420, 247], [370, 232], [325, 214], [270, 196], [215, 184], [162, 172]],
+    [[162, 172], [128, 152], [140, 125], [176, 108]],
+    [[176, 108], [230, 104], [285, 116], [335, 134], [385, 146], [430, 152], [480, 166], [538, 180]],
+    [[538, 180], [548, 140], [532, 100], [516, 74]],
+  ].map(points => points.map(([x, y]) => [(x - 250) * 12, (y - 372) * 17]));
+
+  const templeThirdPlaza = [3399, -3283, 620, 480];
+  const templeRooms = [
+    [[0, 0, 420, 330], [1041, -1508, 430, 360], [2917, -928, 620, 480], [2344, -1019, 520, 365], [2581, -981, 540, 425]],
+    [],
+    [[1071, -2589, 430, 360], [-999, -3382, 620, 480], [-447, -3205, 520, 365], [-675, -3278, 540, 425]],
+    [],
+    [[1280, -3958, 430, 360], templeThirdPlaza, [2850, -3471, 520, 365], [3078, -3393, 540, 425]],
+    [],
+  ];
+  const templeSegments = [];
+  let templePathLength = 0;
+  for (const [section, points] of templePaths.entries()) {
+    for (let index = 1; index < points.length; index += 1) {
+      const [x, y] = points[index - 1];
+      const [toX, toY] = points[index];
+      const dx = toX - x;
+      const dy = toY - y;
+      const length = Math.hypot(dx, dy);
+      templeSegments.push({ section, x, y, dx, dy, length, start: templePathLength,
+        capsule: [x, y, toX, toY, section % 2 ? 210 : 320] });
+      templePathLength += length;
+    }
+  }
+
+  function nearestTemplePath(point) {
+    let closest = null;
+    for (const { section, x, y, dx, dy, length, start } of templeSegments) {
+      const t = Math.max(0, Math.min(1, ((point.x - x) * dx + (point.y - y) * dy) / (length * length)));
+      const offset = Math.hypot(point.x - x - t * dx, point.y - y - t * dy);
+      if (!closest || offset < closest.offset) closest = { section, offset, progress: start + t * length };
+    }
+    return closest;
+  }
+
+  function templePathPoint(progress) {
+    const segment = templeSegments.find(path => progress <= path.start + path.length) ?? templeSegments.at(-1);
+    const t = (progress - segment.start) / segment.length;
+    return { x: segment.x + t * segment.dx, y: segment.y + t * segment.dy };
+  }
+
+  function templePassage(from, to, first, last, local = false) {
+    const length = distance(from, to);
+    const steps = Math.max(1, Math.ceil(length / 45));
+    for (let step = 0; step <= steps; step += 1) {
+      const t = step / steps;
+      const point = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+      const margin = Math.min(36, length * t - 65);
+      if (local && nearestTemplePath(point).section !== first) return false;
+      if (templeSegments.some(path => path.section >= first && path.section <= last && capsuleContains(path.capsule, point, margin))) continue;
+      if (!templeRooms.slice(first, last + 1).some(rooms => rooms.some(([x, y, rx, ry]) =>
+        ((point.x - x) / (rx - margin)) ** 2 + ((point.y - y) / (ry - margin)) ** 2 <= 1))) return false;
+    }
+    return true;
+  }
+
+  function templePickupArea(position) {
+    const { section } = nearestTemplePath(position);
+    const reachable = point => section % 2 === 0 && templePassage(position, point, section, section, true);
+    return { reachable, allows: (keys, step) => {
+      const direction = compass.find(item => item.keys.length === keys.length && item.keys.every(key => keys.includes(key)));
+      return !direction || reachable({ x: position.x + step * direction.x, y: position.y + step * direction.y });
+    } };
+  }
+
+  function templeFinalStop(position, margin = 0) {
+    const [x, y, rx, ry] = templeThirdPlaza;
+    return nearestTemplePath(position).section > templeLastGuard * 2 ||
+      ((position.x - x) / (rx - margin)) ** 2 + ((position.y - y) / (ry - margin)) ** 2 <= 1;
+  }
+
+  const templeBossProgress = templeBosses.slice(0, templeLastGuard + 1).map(boss => nearestTemplePath(boss).progress);
+
+  function templeBossRoute(position, phase, openedPhase, attackRadius) {
+    if (phase > templeLastGuard) return null;
+    const boss = templeBosses[phase];
+    const current = nearestTemplePath(position);
+    const last = Math.min(openedPhase, templeLastGuard) * 2;
+    if (current.section > last) return null;
+    const remaining = templeBossProgress[phase] - current.progress;
+    if (distance(position, boss) <= attackRadius && templePassage(position, boss, 0, last)) {
+      return { arrived: true, keys: [] };
+    }
+    // 只預看中心線前方一小段，通過封印門時也沿折線順序走。
+    const spot = step => templePathPoint(current.progress + Math.sign(remaining) * Math.min(step, Math.abs(remaining)));
+    const waypoint = [240, 120, 0].map(spot).find(point => templePassage(position, point, 0, last));
+    if (!waypoint) return null;
+    const step = Math.min(120, Math.max(55, distance(position, waypoint)));
+    let keys = [];
+    let closest = distance(position, waypoint);
+    for (const direction of compass) {
+      const next = { x: position.x + direction.x * step, y: position.y + direction.y * step };
+      const after = distance(next, waypoint);
+      if (after >= closest || !templePassage(position, next, 0, last)) continue;
+      closest = after;
+      keys = direction.keys;
+    }
+    return { arrived: false, keys, remaining: Math.abs(remaining) + current.offset };
   }
 
   // 公開小地圖的橢圓區域與膠囊形水道。座標每格約等於 16.9 遊戲世界單位。
@@ -1741,6 +1867,7 @@
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage,
+    templeBosses, templeBossPhase, templeBossRoute, templePickupArea, templeLastGuard, templeFinalStop,
     shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
     coveredZakumBoss,
     futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,

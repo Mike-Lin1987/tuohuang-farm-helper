@@ -18,7 +18,11 @@ const scenarios = {
   'opposed-potions': { hp: 67, minimapSize: [168, 132], keepPotionDirection: true,
     drops: [potion(0.633, 0.5), potion(0.33, 0.53, '左側藥水')], expected: ['藥水'] },
   shield: { hp: 69, shield: true, dpr: 1.25, zoom: 2.4, drops: [potion(0.666, 0.51)], expected: ['藥水'] },
-  return: { hp: 70, push: true, drops: [potion(0.708, 0.562)], expected: ['藥水'] },
+  'pushed-near-potion': { hp: 70, push: true, drops: [potion(0.708, 0.562)], expected: ['藥水'] },
+  'stay-after-pickup': { hp: 100, drops: [loot('equip', 0.645, 0.5, '裝備')], expected: ['裝備'], stayNearby: true },
+  'stationary-local-next': { hp: 100, movement: 'stationary-pickup', drops: [loot('equip', 0.548, 0.5, '第一件裝備')],
+    nextDrops: [loot('equip', 0.591, 0.5, '下一件裝備'), loot('equip', 0.714, 0.5, '遠處裝備')],
+    expected: ['第一件裝備', '下一件裝備'], stayStill: true },
   'near-right': { hp: 85, native: false, x: 0.66575, step: 0.00065, radius: 0.009, firstKey: 'ArrowRight',
     drops: [loot('equip', 0.675, 0.5, '近距離裝備')], expected: ['近距離裝備'] },
   'near-left': { hp: 85, native: false, x: 0.33425, step: 0.00065, radius: 0.009, firstKey: 'ArrowLeft',
@@ -38,7 +42,7 @@ const scenarios = {
   'no-pickup': { hp: 55, movement: 'stationary-no-pickup', drops: [potion(0.635, 0.5), magnet], expected: [] },
 };
 
-function configure({ hp, shield, drops, push, zoom = 1, native = true, x = 0.5, y = 0.5, otherPlayer, minimapSize, lootFlicker,
+function configure({ hp, shield, drops, nextDrops = [], push, zoom = 1, native = true, x = 0.5, y = 0.5, otherPlayer, minimapSize, lootFlicker,
   step = 0.00165, radius = 0.010 }) {
   const mini = document.querySelector('.ix-mini');
   const canvas = mini.querySelector('canvas');
@@ -68,7 +72,8 @@ function configure({ hp, shield, drops, push, zoom = 1, native = true, x = 0.5, 
   const statesAfterFirstPickup = [];
   let pressesAtFirstPickup;
   let lootHiddenAt = null;
-  let retreatDelay = null;
+  let loss = null;
+  let lastPickup = null;
   let items = push ? [] : drops;
   const health = document.querySelector('.ih-st .num');
   const fill = document.querySelector('.ih-st .f');
@@ -82,7 +87,6 @@ function configure({ hp, shield, drops, push, zoom = 1, native = true, x = 0.5, 
     if (type === 'keydown') {
       held.add(event.code);
       presses.push(event.code);
-      if (lootHiddenAt !== null && event.code === 'ArrowLeft') retreatDelay ??= performance.now() - lootHiddenAt;
     } else held.delete(event.code);
   });
 
@@ -141,19 +145,23 @@ function configure({ hp, shield, drops, push, zoom = 1, native = true, x = 0.5, 
     pos.y += step * (Number(held.has('ArrowDown')) - Number(held.has('ArrowUp')));
     if (lootFlicker && lootHiddenAt === null && pos.x >= 0.574) {
       lootHiddenAt = performance.now();
+      loss = { ...pos, presses: presses.length };
       if (lootFlicker === 'gone') items = [];
     }
+    const previousCount = collected.length;
     items = items.filter(item => {
       if (Math.hypot(item.x - pos.x, item.y - pos.y) >= radius) return true;
       pressesAtFirstPickup ??= presses.length;
       collected.push(item.name);
+      lastPickup = { ...pos, presses: presses.length };
       if (item.type === 'potion') setHealth(88);
       return false;
     });
+    if (collected.length > previousCount && nextDrops[previousCount]) items.push(nextDrops[previousCount]);
     draw();
   }, 16);
   window.pickupFixture = {
-    startReturn() {
+    pushPlayer() {
       pos.x = 0.735;
       items = drops;
       setHealth(hp);
@@ -161,7 +169,7 @@ function configure({ hp, shield, drops, push, zoom = 1, native = true, x = 0.5, 
     },
     read() {
       return { collected, presses, pressesAtFirstPickup, statesBeforeFirstPickup, statesAfterFirstPickup,
-        position: pos, held: [...held], hp: health.textContent, lootHiddenAt, retreatDelay };
+        position: pos, held: [...held], hp: health.textContent, lootHiddenAt, loss, lastPickup };
     },
     setHealth,
     player() {
@@ -209,7 +217,7 @@ async function verify(browser, name, scenario) {
     await panel.getByRole('button', { name: '接續本場', exact: true }).click({ timeout: 4000 });
     if (scenario.push) {
       await status.filter({ hasText: '在接續位置等待附近掉落' }).waitFor({ timeout: 4000 });
-      await page.evaluate(() => pickupFixture.startReturn());
+      await page.evaluate(() => pickupFixture.pushPlayer());
     }
     if (scenario.cancel) {
       await status.filter({ hasText: '優先走向補血藥水' }).waitFor({ timeout: 4000 });
@@ -220,14 +228,24 @@ async function verify(browser, name, scenario) {
       await page.waitForFunction(count => pickupFixture.read().collected.length >= count, scenario.expected.length,
         { timeout: 5100 }).catch(() => {});
     } else if (scenario.lootFlicker === 'gone') {
-      await page.waitForFunction(() => pickupFixture.read().retreatDelay !== null, undefined, { timeout: 5500 });
+      await page.waitForFunction(() => pickupFixture.read().loss !== null, undefined, { timeout: 5500 });
+      await page.waitForTimeout(1200);
     } else await page.waitForTimeout(1650);
     if (scenario.keepPotionDirection) await page.waitForTimeout(1600);
+    if (scenario.stayNearby || scenario.stayStill) await page.waitForTimeout(1300);
 
-    await page.keyboard.press('F8');
     const state = await page.evaluate(() => pickupFixture.read());
     const detail = `${name} ${JSON.stringify(state)} ${await status.textContent()}`;
+    await page.keyboard.press('F8');
     assert.deepEqual(state.collected, scenario.expected, detail);
+    if (scenario.stayNearby) {
+      assert.ok(state.position.x >= state.lastPickup.x - 0.035, detail);
+      assert.notEqual(state.presses[state.lastPickup.presses], 'ArrowLeft', detail);
+    }
+    if (scenario.stayStill) {
+      assert.ok(Math.hypot(state.position.x - state.lastPickup.x, state.position.y - state.lastPickup.y) <= 0.012, detail);
+      assert.deepEqual(state.held, [], detail);
+    }
     if (!scenario.expected.length && !scenario.cancel && !scenario.lootFlicker) assert.deepEqual(state.presses, [], detail);
     if (scenario.firstKey) {
       assert.equal(state.presses[0], scenario.firstKey, detail);
@@ -240,7 +258,8 @@ async function verify(browser, name, scenario) {
     }
     if (scenario.lootFlicker === 'brief') assert.notEqual(state.lootHiddenAt, null, detail);
     if (scenario.lootFlicker === 'gone') {
-      assert.ok(state.retreatDelay >= 260 && state.retreatDelay <= 1000, detail);
+      assert.ok(state.position.x >= state.loss.x - 0.030, detail);
+      assert.notEqual(state.presses[state.loss.presses], 'ArrowLeft', detail);
     }
     if (scenario.keepPotionDirection) {
       const healingState = state.statesAfterFirstPickup.findIndex(message => !/藥水|F8/u.test(message));
@@ -249,7 +268,7 @@ async function verify(browser, name, scenario) {
       assert.ok(afterHealing.every(message => !message.includes('藥水')), detail);
     }
     if (scenario.expected.includes('藥水')) assert.match(state.hp, /^\[880\/1000\]/u, detail);
-    assert.deepEqual(state.held, [], detail);
+    assert.deepEqual(await page.evaluate(() => pickupFixture.read().held), [], detail);
     assert.deepEqual(errors, [], detail);
     console.log(`${name} 通過`);
   } finally {

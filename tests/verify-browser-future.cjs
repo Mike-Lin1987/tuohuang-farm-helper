@@ -103,7 +103,7 @@ async function verifyResume(browser) {
     await start(page).click();
     assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('tuohuang-battle-v1')).progress.battleMap), '未來之門');
   });
-  await withReplay(browser, { guarded: true, query: { 'two-vaults': 1, x: 275, y: 353 },
+  await withReplay(browser, { guarded: true, query: { x: 275, y: 353 },
     settings: { autoResume: true, map: '巨大的樹木', movement: 'stationary-no-pickup' } }, async page => {
     await status(page).filter({ hasText: '站樁不拾取' }).waitFor({ timeout: 4000 });
     const record = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tuohuang-battle-v1')));
@@ -180,6 +180,42 @@ async function verifyEastVault(browser) {
   console.log('一般走位優先到已開放的武器庫，超過 12 秒仍等待遊戲確認。');
 }
 
+async function verifyVaultModes(browser) {
+  for (const movement of ['stationary-no-pickup', 'patrol', 'stationary-pickup']) {
+    const noPickup = movement === 'stationary-no-pickup';
+    await withReplay(browser, { query: { x: 275, y: 353, speed: 48 }, settings: { movement } }, async page => {
+      await start(page).click();
+      await page.evaluate(() => window.futureReplay.guard(1));
+      await status(page).filter({ hasText: '武器庫守衛' }).waitFor({ timeout: 3800 });
+      await waitForPosition(page, 321, 332, 12, 7500);
+      await page.evaluate(noPickup => {
+        window.futureReplay.ready(1);
+        if (noPickup) window.futureReplay.startBoss('bar');
+      }, noPickup);
+      await waitForPosition(page, 345, 334, 10, 7500);
+      await status(page).filter({ hasText: '等待遊戲確認開庫' }).waitFor({ timeout: 4000 });
+      const snapshot = () => page.evaluate(() => {
+        const { x, y, presses, directions } = window.futureReplay;
+        return { x, y, presses, directions };
+      });
+      const atVault = await snapshot();
+      await page.waitForTimeout(600);
+      assert.deepEqual(await snapshot(), atVault, '應持續停在藍圈等待遊戲確認');
+      await page.evaluate(noPickup => {
+        window.futureReplay.open(1);
+        if (noPickup) window.futureReplay.loot = { x: 331, y: 348 };
+      }, noPickup);
+      await status(page).filter({ hasNotText: '等待遊戲確認開庫' }).waitFor({ timeout: 4000 });
+      if (noPickup) await status(page).filter({ hasText: '站樁不拾取' }).waitFor({ timeout: 3000 });
+      await page.waitForTimeout(1000);
+      assert.deepEqual(await snapshot(), atVault, `${movement} 開庫後留在當地`);
+      await page.keyboard.press('F8');
+      assert.deepEqual((await snapshot()).directions, []);
+    });
+    console.log(`${movement} 抵達守衛、藍圈及開庫後在當地停鍵`);
+  }
+}
+
 async function verifyFinale(browser) {
   await withReplay(browser, { query: { x: 260, y: 405, speed: 42 }, dpr: 1.25,
     settings: { movement: 'patrol' } }, async page => {
@@ -236,10 +272,7 @@ async function verifyGuards(browser) {
   await withReplay(browser, { query: { intro: '未來之門' },
     settings: { movement: 'stationary-no-pickup' } }, async page => {
     await start(page).click();
-    await page.evaluate(() => {
-      window.futureReplay.ready(1);
-      window.futureReplay.startBoss();
-    });
+    await page.evaluate(() => window.futureReplay.startBoss());
     await page.waitForTimeout(1100);
     assert.equal(await page.evaluate(() => window.futureReplay.presses), 0);
     assert.match(await status(page).textContent(), /站樁不拾取/u);
@@ -323,6 +356,7 @@ async function verify() {
     if (!selected || selected === 'resume') await verifyResume(browser);
     if (!selected || selected === 'west') await verifyWestVault(browser);
     if (!selected || selected === 'east') await verifyEastVault(browser);
+    if (!selected || selected === 'vault-modes') await verifyVaultModes(browser);
     if (!selected || selected === 'finale') await verifyFinale(browser);
     if (!selected || selected === 'guards') await verifyGuards(browser);
     if (!selected || selected === 'guards' || selected === 'crew') await verifyDelayedCrew(browser);

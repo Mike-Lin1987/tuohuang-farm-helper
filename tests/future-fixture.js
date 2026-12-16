@@ -94,6 +94,11 @@
       marker(345, 334, 6.6, '#ffd23c', '#0c1018');
       marker(258, 413, 6.6, '#ffc83c', '#0c1018');
     }
+    if (fixture.loot) {
+      const { x, y } = fixture.loot;
+      marker(x, y, 5, '#55ffaa', 'rgba(12,16,24,.85)');
+      paint(mx(x), my(y), 2.2, 2.2, '#55ffaa');
+    }
     if (fixture.boss) {
       marker(490, 250, 4.5, '#1f1720', '#ff3b3b', 1);
       marker(468, 262, 3.4, '#1f1720', '#ff3b3b', 1);

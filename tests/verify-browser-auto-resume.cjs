@@ -227,22 +227,24 @@ async function verifyIceField(browser) {
     await wait(center.page, '[role=status]', /接續位置|冰原中央/u);
     await click(center.page, '冰原延遲顯示升級');
     const cards = wait(center.page, '#events', /底欄顯示 迴旋斬[\s\S]*選擇 迴旋斬/u);
-    const walk = edge.page.waitForFunction(() => document.querySelector('.fixture-battle-controls')?.dataset.directions === 'ArrowLeft',
-      null, { timeout: 5000 });
-    const result = await Promise.allSettled([cards, walk]);
+    const outside = wait(edge.page, '[role=status]', /冰原安全拾取區外/u);
+    const result = await Promise.allSettled([cards, outside]);
     for (const check of result) if (check.status === 'rejected') console.error(check.reason.message);
-    assert.ok(result.every(check => check.status === 'fulfilled'), '先等指定升級卡，接續時往固定的冰原中央走');
+    assert.ok(result.every(check => check.status === 'fulfilled'), '先等指定升級卡，接續在冰原外圍時停鍵');
     assert.doesNotMatch(await text(events(center.page)), /選擇 落葉斬|尚未顯示就選卡/u);
+    await expectStandingHere(edge.page, 0.79);
+    assert.equal(await directionPresses(edge.page), 0);
+    await click(edge.page, '模擬玩家進入安全拾取區');
     await wait(edge.page, '[role=status]', /在冰原中央等待掉落/u);
     await click(edge.page, '冰原邊緣裝備');
     const before = await directionPresses(edge.page);
     await edge.page.waitForTimeout(1000);
-    assert.equal(await directionPresses(edge.page), before, '回中央後不要追邊緣掉落');
+    assert.equal(await directionPresses(edge.page), before, '安全區內不追外圍掉落');
     await click(edge.page, '冰原近處裝備');
     await wait(edge.page, '#events', /走到裝備/u);
     await wait(edge.page, '[role=status]', /在冰原中央等待掉落/u);
     assert.deepEqual([...edge.errors, ...center.errors], []);
-    console.log('冰原回歸通過：從邊緣接續後回到中央、略過遠物、拾取近物，並等待指定牌的等級欄。');
+    console.log('冰原接續在外圍時停步，進入安全區後可撿近物，並等待指定牌的等級欄。');
   } finally {
     await edge.context.close();
     await center.context.close();
@@ -254,24 +256,28 @@ async function verifyIceField(browser) {
     await panel(standing.page).getByLabel('走位模式').selectOption('stationary-pickup');
     await panel(standing.page).getByText('職業、技能與關卡', { exact: true }).click();
     await launchManually(standing.page);
+    await wait(standing.page, '[role=status]', /冰原安全拾取區外/u);
+    await expectStandingHere(standing.page, 0.79);
+    assert.equal(await directionPresses(standing.page), 0);
+    await click(standing.page, '模擬玩家進入安全拾取區');
     await wait(standing.page, '[role=status]', /在冰原中央等待掉落/u);
     await click(standing.page, '冰原近處裝備');
     await wait(standing.page, '#events', /走到裝備/u);
     await wait(standing.page, '[role=status]', /在冰原中央等待掉落/u);
     await expectStandingHere(standing.page, 0.545);
     assert.deepEqual(standing.errors, []);
-    console.log('冰原站樁拾取回歸通過，從邊緣回到安全區後撿取裝備，留在拾取處。');
+    console.log('冰原站樁拾取在外圍停步，進入安全區可拾取並留在當地。');
   } finally {
     await standing.context.close();
   }
 }
 
-async function verifyIceReturn(browser) {
+async function verifyIceTerrainLimit(browser) {
   const scenario = 'auto-resume-trial=hud&start-map=結冰的平原II&ice-regression';
   const late = await open(browser, `${scenario}&ice-late-terrain&start-player-x=0.21&start-player-y=0.60`);
-  const blocked = await open(browser, `${scenario}&ice-native&ice-blocked&start-player-x=0.65&start-player-y=0.42`);
+  const native = await open(browser, `${scenario}&ice-native&start-player-x=0.65&start-player-y=0.42`);
   try {
-    for (const sample of [late, blocked]) {
+    for (const sample of [late, native]) {
       await panel(sample.page).getByText('職業、技能與關卡', { exact: true }).click();
       await panel(sample.page).getByLabel('走位模式').selectOption('stationary-pickup');
       await panel(sample.page).getByText('職業、技能與關卡', { exact: true }).click();
@@ -282,30 +288,27 @@ async function verifyIceReturn(browser) {
     }
     await wait(late.page, '[role=status]', /等待下一件掉落|等待確認冰原小地圖/u);
     await click(late.page, '顯示冰原地形');
-    const first = late.page.waitForFunction(() =>
-      document.querySelector('.fixture-battle-controls')?.dataset.directions?.includes('ArrowRight'), null, { timeout: 5000 });
-    const stalled = wait(blocked.page, '[role=status]', /冰原回程沒有進展/u);
-    const results = await Promise.allSettled([first, stalled]);
-    for (const result of results) if (result.status === 'rejected') console.error(result.reason.message);
-    assert.ok(results.every(result => result.status === 'fulfilled'), '地圖晚確認時回真正中央，回程受阻時放鍵');
-
-    await wait(late.page, '[role=status]', /在冰原中央等待掉落/u);
-    assert.ok(await directionPresses(blocked.page) > 0, '必須曾嘗試回程');
-    const presses = await directionPresses(blocked.page);
-    await blocked.page.waitForTimeout(3300);
-    assert.equal(await directionPresses(blocked.page), presses, '卡住不能再反覆補送往左下的方向鍵');
-    assert.equal(await battleControls(blocked.page).getAttribute('data-directions'), '');
-    await click(blocked.page, '模擬升級卡');
-    await wait(blocked.page, '#events', /選擇 迴旋斬/u);
-    await wait(blocked.page, '[role=status]', /冰原回程沒有進展/u);
-    assert.equal(await directionPresses(blocked.page), presses, '選完卡後也不能重發卡住的方向鍵');
-    await click(blocked.page, '解開冰原回程');
-    await wait(blocked.page, '[role=status]', /在冰原中央等待掉落/u);
-    assert.deepEqual([...late.errors, ...blocked.errors], []);
-    console.log('冰原回樁回歸通過：地形晚識別、125% 縮放與藥水白框、卡住放鍵、玩家位置更新後回中央。');
+    await Promise.all([
+      wait(late.page, '[role=status]', /冰原安全拾取區外/u),
+      wait(native.page, '[role=status]', /冰原安全拾取區外/u),
+    ]);
+    await Promise.all([expectStandingHere(late.page, 0.21), expectStandingHere(native.page, 0.65)]);
+    assert.equal(await directionPresses(late.page), 0);
+    assert.equal(await directionPresses(native.page), 0);
+    await click(native.page, '模擬升級卡');
+    await wait(native.page, '#events', /選擇 迴旋斬/u);
+    await wait(native.page, '[role=status]', /冰原安全拾取區外/u);
+    assert.equal(await directionPresses(native.page), 0, '選完卡後仍在外圍停鍵');
+    await click(native.page, '模擬玩家進入安全拾取區');
+    await wait(native.page, '[role=status]', /在冰原中央等待掉落/u);
+    await click(native.page, '冰原近處裝備');
+    await wait(native.page, '#events', /走到裝備/u);
+    await expectStandingHere(native.page, 0.545);
+    assert.deepEqual([...late.errors, ...native.errors], []);
+    console.log('冰原晚辨識地形與 125% 縮放時，外圍保持放鍵，選卡後仍可撿取區內掉落。');
   } finally {
     await late.context.close();
-    await blocked.context.close();
+    await native.context.close();
   }
 }
 
@@ -330,16 +333,19 @@ async function verifyTerrace(browser) {
     await click(center.page, '露臺中央掉落');
     await wait(center.page, '#events', /走到裝備/u);
     await wait(center.page, '[role=status]', /在露臺中央島等待/u);
+    await wait(bridge.page, '[role=status]', /露臺安全拾取區外/u);
+    await expectStandingHere(bridge.page, 0.704);
+    assert.equal(await directionPresses(bridge.page), 0, '從中央橋上接手保持放鍵');
+    await click(bridge.page, '模擬玩家進入安全拾取區');
     await wait(bridge.page, '[role=status]', /在露臺中央島等待/u);
-    assert.ok(await directionPresses(bridge.page) > 0, '從中央橋上接手需要實際走回中央');
     await click(bridge.page, '露臺中央掉落');
     await wait(bridge.page, '#events', /走到裝備/u);
     await wait(bridge.page, '[role=status]', /在露臺中央島等待/u);
     await expectStandingHere(bridge.page, 0.548);
-    await wait(outer.page, '[role=status]', /露臺回程沒有進展/u);
-    assert.equal(await directionPresses(outer.page), 0, '外圍沒有確認可走的回程時維持停步');
+    await wait(outer.page, '[role=status]', /露臺安全拾取區外/u);
+    assert.equal(await directionPresses(outer.page), 0, '外圍維持停步');
     assert.deepEqual([...center.errors, ...bridge.errors, ...outer.errors], []);
-    console.log('露臺回歸通過：特大小地圖中途接手、略過斜對面掉落、撿中央裝備、站樁沿橋返回，以及沒有可確認回程時停步。');
+    console.log('露臺特大小地圖中途接手，安全區外停步，區內略過斜對面掉落並拾取近處裝備。');
   } finally {
     await center.context.close();
     await bridge.context.close();
@@ -409,7 +415,7 @@ async function verify() {
   });
   try {
     if (process.env.TUOHUANG_TERRACE_ONLY === '1') return await verifyTerrace(browser);
-    if (process.env.TUOHUANG_ICE_RETURN_ONLY === '1') return await verifyIceReturn(browser);
+    if (process.env.TUOHUANG_ICE_RETURN_ONLY === '1') return await verifyIceTerrainLimit(browser);
     if (process.env.TUOHUANG_ICE_ONLY === '1') return await verifyIceField(browser);
     if (process.env.TUOHUANG_TIMING_ONLY === '1') return await verifyTimedSession(browser);
     await verifyCardExposureOnNarrowResume(browser);
@@ -562,9 +568,8 @@ async function verify() {
     await click(optOut.page, '顯示兩個白點');
     await expectStoppedMovement(optOut.page, '0/3', 800);
     await click(optOut.page, '顯示玩家白點');
-    // 遠點在原中央右側，必須朝原中央走，而非以恢復後的座標建立新中央。
-    await optOut.page.waitForFunction(() => /ArrowLeft/u.test(document.querySelector('.fixture-battle-controls').dataset.directions));
-    await wait(optOut.page, '[role=status]', /0\/3 場 · 正在返回中央/u);
+    await wait(optOut.page, '[role=status]', /0\/3 場 · 在冰原安全拾取區外/u);
+    await expectStandingHere(optOut.page, 0.79);
     await click(optOut.page, '移除玩家白點');
     await wait(optOut.page, '[role=status]', missingPosition);
     await click(optOut.page, '模擬結算');
