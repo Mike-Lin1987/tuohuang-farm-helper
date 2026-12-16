@@ -4,6 +4,10 @@
 
 **使用前請留意帳號風險。** [遊戲正式用戶端的使用提示](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。助手會在遊戲頁面載入腳本，建議僅在獲准的環境中測試。
 
+**v0.2.53** 時間神殿定位後，「一般走位」和「原地站樁拾取」會繼續撿附近的裝備。血量降到 70% 或以下時，優先撿可到達的藥水。
+
+**v0.2.52** 新增「時間神殿自動追王」，預設勾選。取消後仍會在開場定位，三種走位模式都不會主動前往守關王的位置。
+
 **v0.2.51** 修正掉落面板右下角「出發」的辨識，支援戰鬥道具旁的新位置、展開「全部」和窄視窗。若開著「換戰鬥道具」，關閉後助手才會繼續選關。
 
 **v0.2.50** 支援卡片移除的第二次確認。所有地圖撿完不再自動折返。三種模式都能前往未來之門寶物庫，時間神殿則只追前三隻守關王，最後停在第三廣場，不進王座。
@@ -14,7 +18,7 @@
 
 ## 開始使用
 
-手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-v0.2.51.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-windows-v0.2.51.zip)。[v0.2.51 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.51) · [繁體中文安裝指南](INSTALL-zh-TW.md)
+手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-v0.2.53.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-windows-v0.2.53.zip)。[v0.2.53 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.53) · [繁體中文安裝指南](INSTALL-zh-TW.md)
 
 1. 等目前這一局結束並回到營地。
 2. 解壓手動安裝 ZIP。在 Chrome 開啟 `chrome://extensions`，啟用「開發人員模式」，用「載入未封裝項目」選取包含 `manifest.json` 的資料夾。使用專案原始碼時，請選 `chrome-extension` 資料夾。
@@ -80,13 +84,18 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 - **一般走位**會追蹤可達的掉落，撿完後以當地為基準。沒有目標時不會沿原路回到出發點。接近物品仍有小段距離時會短按補步。看不到唯一玩家白點時放開方向鍵，位置恢復後繼續同一場。等候期間仍可選卡和結算。
 - **原地站樁拾取**在撿到一件或追蹤目標消失後就地停步，再找附近能到達的物品。血量剩 70% 或更低時優先找藥水，其餘時間先撿磁鐵，再撿寶箱或裝備。仍會限制追物距離，避免一直走到地圖邊緣。
-- **站樁不拾取**略過一般掉落、磁鐵、藥水和普通寶箱。時間神殿開場定位、神殿首領和未來之門寶物庫是移動例外。打完王或開庫後留在當地。水世界海怒斯、未來之門尾王單獨出現時不觸發此模式走位。遊戲仍可能拾起腳下的物品。選卡、委託與出售設定照常運作。
+- **站樁不拾取**略過一般掉落、磁鐵、藥水和普通寶箱。時間神殿開場定位和未來之門寶物庫是移動例外。勾選「時間神殿自動追王」時，也會前往前三隻守關王所在的廣場。打完王或開庫後留在當地。水世界海怒斯、未來之門尾王單獨出現時不觸發此模式走位。遊戲仍可能拾起腳下的物品。選卡、委託與出售設定照常運作。
 
 **結冰的平原 II** 在中央安全區只追可直接到達的掉落。若接手時已在外圍，助手會停步，等角色進入可確認的範圍。需要移動時可按 F8 接手，再按「接續本場」。
 
 **雲彩露臺＜4＞** 只在中央島的安全範圍內追物，略過跳台旁及對岸的掉落。到了橋上或外圍時不會自動走回島中央。
 
-**時間神殿** 開場選好起手技能後先到第一個轉彎。三種模式在守關王出現時，會沿走廊依序前往回憶之路的多多、悔恨之路的利里諾斯和忘卻之路的萊伊卡。靠近後停下讓遊戲攻擊。最後停在第三廣場，不穿過第三道封印門，也不追往王座。若已由玩家走過第三道門，助手不會把角色拉回。
+**時間神殿** 開場選好起手技能後，三種走位模式都會先前往第一個轉彎。展開「職業、技能與關卡」，在「走位模式」下方設定「時間神殿自動追王」。助手會記住你的選擇。要在戰鬥中改設定，先按 **F8**，改好後按「接續本場」。
+
+- **勾選（預設）**　守關王出現時，依序前往多多、利里諾斯和萊伊卡所在的廣場。最後留在第三廣場，不進王座。若你已走過第三道門，助手不會把角色拉回。
+- **取消勾選**　保留開場定位，不追守關王，也不因終王公告前往第三廣場。
+
+追王開關不影響定位後的拾取。抵達第一個轉彎或守關廣場後，「一般走位」和「原地站樁拾取」各自沿用原本的拾取範圍。角色存活且血量不超過 **70%** 時，會先找主畫面或小地圖上可到達的藥水，補血後再撿裝備。不會為了撿東西穿過封印門。「站樁不拾取」仍只依設定定位和追王，不主動撿藥水或裝備。
 
 一般走位和原地站樁拾取也會依關卡處理下列狀況。
 
@@ -174,7 +183,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 - 可選 14 種職業，包含龍魔導與影武者。切換職業會載入各自的下拉選項和儲存的配法。龍魔導與影武者的起手技能預設未設定。技能清單會累積已看過的卡片。也可以在遊戲打開同職業的「天賦」頁，按助手的「讀取遊戲天賦」，或在「補充技能清單」加入其他卡名。
 - 一般刷圖可選冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界、時間神殿及未來之門。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。[官方遊戲入口](https://tuohuang.app/game/)
 - **未來之門**建議 Lv.150～170，支援[寶物庫與尾王導航](#未來之門寶物庫與尾王導航)。若關卡未開放或尚未解鎖，助手會停下。[遊戲關卡說明](https://tuohuang.app/game/gdd2a7d9/c-77E54HXT.js)
-- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.51/docs/project/map-analysis-v025.md)
+- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.53/docs/project/map-analysis-v025.md)
 - **起手優先技能 1～4** 分兩列，各自使用下拉選單。可以留空，清空第 3 格也不會挪動第 4 格。切換職業時會載入該職業的順序。已列入起手或優先技能的招式會受移除保護。
 - 舊配法有儲存「備選技能」時，助手會把它列為第 3 起手，與前面重複就略過。舊版儲存的預設值也可能帶入，例如暗影神偷的「瞬步連擊」。不需要時將第 3 格改為「未設定」。第 4 格預設留空。
 - **開場只移除「自動移除優先」清單中可點的技能。** 同手出現多張時照清單順序，一次處理一張。若沒有列名技能就不花移除次數，若已進入移除模式就先取消。 新版會要求再點一次。助手會等候移除模式生效，檢查遊戲提示與唯一被選中的牌，只有同一張仍符合設定時才再點一次。若你改點別張或畫面已換牌，助手不會對新牌補點。看到手動處理提示時，請自己完成或取消移除並選完這手牌。
@@ -241,11 +250,11 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 在 PowerShell 將 `$env:TUOHUANG_WALK_CASE` 設為 `aqua`，再執行 `node tests/verify-browser-walk.cjs`，可從面板「開始」回放水世界追王。設為 `aqua-priority` 可單獨測試東側追擊、兩條血條先後順序與洞窟標記。手動查看可使用測試頁的 `?aqua-trial=direct&aqua-dpr=2&start-map=水世界`。`aqua-trial` 也可指定 `blocked`、`warning`、`potion`、`obscured`，分別測前置首領、紅圈、優先補血及首領標記被遮住。`?aqua-trial=resume` 會從東淺灘直接進入戰鬥，按「接續本場」即可測試接手。選「時間神殿」搭配 `?quick-rounds=1` 可測選關、出發與結算。
 
+執行 `node tests/verify-browser-temple.cjs` 可回放開場定位、追王開關、暫停接續、各模式的拾取與補血、封印門限制和第三廣場停步。
+
 測試頁選「時間神殿」與「站樁不拾取」，加上 `?temple-trial=intro&no-pickup=1` 可驗證開場動畫期間等待、選好起手才往上走、抵達右轉處後原地選卡直到結算。`?temple-trial=resume-intro` 可在起手前按「接續本場」，`?temple-trial=late` 則從已過轉彎的位置接續。
 
 `node tests/verify-browser-removal.cjs` 會核對新版移除確認、舊版單擊相容、按 F8、換牌和人工接手。
-
-`node tests/verify-browser-temple.cjs` 回放各模式靠近三位守關王、留在第三廣場、核對封印門和中途接續。
 
 測試自動接續可在測試頁加上 `?auto-resume-trial=opening`，從遊戲的「出發拓荒」進場，並用「模擬結算」檢查場次。已安裝 Playwright 和 Chromium 的環境可執行 `node tests/verify-browser-auto-resume.cjs`，回放失焦、停用、重載與連刷。若使用其他安裝位置，可用 `TUOHUANG_PLAYWRIGHT` 指定 Playwright 模組、`TUOHUANG_CHROMIUM` 指定瀏覽器執行檔。
 

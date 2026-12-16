@@ -29,6 +29,7 @@
     const sale = field('farm-sale-ceiling');
     const checkCommission = field('farm-check-commission');
     const movement = field('farm-movement');
+    const templeChase = field('farm-temple-chase');
     const autoResume = field('farm-auto-resume');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
@@ -248,6 +249,7 @@
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
     movement.value = Object.hasOwn(movementModes, initial.movement) ? initial.movement :
       (initial.stationary === true ? 'stationary-pickup' : 'patrol');
+    templeChase.checked = initial.templeChase !== false;
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
     syncAutoResume();
     const savedDifficulty = typeof initial.difficulty === 'string' ? clean(initial.difficulty) : profile.difficulty;
@@ -270,6 +272,7 @@
     sale.addEventListener('change', saveRunOptions);
     checkCommission.addEventListener('change', saveRunOptions);
     movement.addEventListener('change', saveRunOptions);
+    templeChase.addEventListener('change', () => save({ templeChase: templeChase.checked }));
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
     autoResume.addEventListener('change', () => {
       if (preset.autoResume) savePreset({ autoResume: false });
@@ -335,6 +338,7 @@
         return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
           difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value),
           stationary: movement.value !== 'patrol', noPickup: movement.value === 'stationary-no-pickup',
+          templeChase: templeChase.checked,
           continueWhenUnfocused: continueWhenUnfocused.checked, checkCommission: checkCommission.checked,
           plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
       },

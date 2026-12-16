@@ -1,15 +1,15 @@
-# 安裝拓荒之地刷圖助手 v0.2.51
+# 安裝拓荒之地刷圖助手 v0.2.53
 
 [遊戲用戶端](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。此助手會在遊戲頁面載入腳本，請只在獲准的環境測試。
 
-請在 [v0.2.51 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.51) 的 Assets 下載所需檔案。
+請在 [v0.2.53 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.53) 的 Assets 下載所需檔案。
 
-- Windows 安裝包為 [tuohuang-farm-helper-windows-v0.2.51.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-windows-v0.2.51.zip)，內含擴充功能及 Windows 更新器。
-- 手動安裝或更新請使用 [tuohuang-farm-helper-v0.2.51.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-v0.2.51.zip)。
+- Windows 安裝包為 [tuohuang-farm-helper-windows-v0.2.53.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-windows-v0.2.53.zip)，內含擴充功能及 Windows 更新器。
+- 手動安裝或更新請使用 [tuohuang-farm-helper-v0.2.53.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-v0.2.53.zip)。
 
 ## Windows 10／11 電腦已啟用自動更新
 
-更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。如要立刻檢查，可在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行下列第一行。關閉 Chrome 後，用第二行確認版本已變成 0.2.51，再重開 Chrome。
+更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。如要立刻檢查，可在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行下列第一行。關閉 Chrome 後，用第二行確認版本已變成 0.2.53，再重開 Chrome。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-Tuohuang.ps1 -Action Check
@@ -32,13 +32,22 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 ## 更新後先核對設定
 
-1. 在 `chrome://extensions` 確認版本為 **0.2.51**。若仍顯示舊版，請核對載入的資料夾。左下角的面板可以縮小，按「接續本場」可在副本內接手。
+1. 在 `chrome://extensions` 確認版本為 **0.2.53**。若仍顯示舊版，請核對載入的資料夾。左下角的面板可以縮小，按「接續本場」可在副本內接手。
 2. 確認目前職業與起手技能。現在可設定四格起手，之後依紅色、橙色、啟用 Lv.、紫色、冷卻減少、優先技能清單選卡。
 3. 使用「一鍵掛網設定」後，走位模式會變成「原地站樁拾取」。要用「一般走位」請手動選回。保持遊戲分頁可見。助手不再閃避地面紅圈或紅帶，角色可能承受傷害。
 4. 先鎖好要保留的裝備，核對「檢查拓荒委託」和「出售品階上限」，再以 1 場試跑。取消檢查委託仍會依設定鎖戒和賣裝，可交委託的物品也可能被賣掉。
 5. 需要手動接手請按 **F8** 或「停止」。焦點在助手按鈕時，方向鍵或 WASD 可能無法停止走位。
 
-## v0.2.51 出發按鈕
+## v0.2.53 時間神殿
+
+展開「職業、技能與關卡」，在「走位模式」下方找到「時間神殿自動追王」。開場選好起手技能後，助手會先走到第一個轉彎。若要在同一場調整設定，請按 **F8**，改好後按「接續本場」。
+
+- **勾選（預設）**　依序前往多多、利里諾斯與萊伊卡的廣場，最後留在第三廣場，不進王座。
+- **取消勾選**　保留開場定位，不追守關王，也不因終王公告前往第三廣場。
+
+兩種設定都沿用你選的走位模式。「一般走位」與「原地站樁拾取」到定點後會撿附近可到達的裝備，角色存活且血量剩 **70% 或以下** 時先撿藥水。請確認小地圖的裝備與藥水圖示已開啟。「站樁不拾取」維持原設定，不會為撿物或補血而移動。
+
+## 出發按鈕
 
 選好關卡和難度後，助手會在掉落面板右下角辨識戰鬥道具旁的「出發」。展開「全部」或縮窄視窗後也能出發。若助手顯示「等待關閉換戰鬥道具視窗」，請先完成道具選擇並關閉該視窗，助手就會繼續。
 
@@ -46,7 +55,6 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 - **移除卡片**　沿用「自動移除優先」清單。看到遊戲要求再次點擊時，助手會核對牌面、提示和高亮，只確認自己剛選定的同一張卡。若你已改選或牌面無法核對，請依提示手動處理。
 - **撿取後不回原位**　所有地圖都取消自動折返。「一般走位」可以在拾取處附近小幅巡邏。「原地站樁拾取」會留在當地等下一件。若在冰原或露臺安全區外停住，按 F8 手動走進安全區，再按「接續本場」。
-- **時間神殿**　三種模式都會前往前三位守關王的廣場，最後停在第三廣場，不進王座。如需繼續前往王座，請按 F8 接手。
 - **未來之門**　三種模式都會前往寶物庫守衛和藍圈。確認開庫後留在當地。「站樁不拾取」依舊略過普通寶箱、裝備、藥水和磁鐵。
 
 ## 水世界

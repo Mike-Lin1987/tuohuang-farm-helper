@@ -183,6 +183,8 @@
               <label class="toggle" data-farm-only><input type="checkbox" id="farm-check-commission" aria-describedby="farm-commission-help">檢查拓荒委託</label>
               <small id="farm-commission-help" data-farm-only>取消勾選後仍會依原設定鎖 Reboot 戒指及賣裝，符合出售品階的委託裝也可能售出。</small>
               <label data-farm-only>走位模式<select id="farm-movement"></select></label>
+              <label class="toggle" data-farm-only><input type="checkbox" id="farm-temple-chase" aria-describedby="farm-temple-chase-help">時間神殿自動追王</label>
+              <small id="farm-temple-chase-help" data-farm-only>取消勾選後，開場仍會前往第一個轉彎定位。</small>
               <label class="toggle"><input type="checkbox" id="farm-unfocused">遊戲畫面可見時，失焦仍繼續</label>
               <div class="paired">
                 <label>掛機職業<select id="farm-job"></select></label>
@@ -559,7 +561,7 @@
             reboot: config.reboot === true,
             saleCeiling: merchant.saleCeiling(config.saleCeiling), stationary: config.stationary === true,
             noPickup: config.noPickup === true, continueWhenUnfocused: config.continueWhenUnfocused !== false,
-            checkCommission: config.checkCommission !== false,
+            checkCommission: config.checkCommission !== false, templeChase: config.templeChase !== false,
           } } };
           limit.value = progress.limit;
           restoreTiming({ deadline, durationMinutes: minutes });
@@ -2491,15 +2493,15 @@
     }
     const previous = requireUniquePlayer || field || native || future || run.playerRecovery || (temple && !run.templeOpening) ? null
       : run.templeOpening ? run.position ?? null : run.position;
+    const templeProjection = temple && rules.templeProjection(width, height, pixelRatio);
+    const confirmedTemple = Boolean(templeProjection && rules.templeMinimapMatches(image, templeProjection));
     const marks = rules.analyzeMinimap(image, previous, pixelRatio, !run.battleMap || run.battleMap.name === '龍之谷',
-      mapName === '水世界' ? aquaPhase : undefined, run.minimapWork, Boolean(field) || native || future, native || future, future);
+      mapName === '水世界' ? aquaPhase : undefined, run.minimapWork, Boolean(field) || native || future,
+      native || future || confirmedTemple, future);
     if (includeImage) marks.image = image;
     marks.field = field;
     marks.geometry = geometry;
-    if (temple) {
-      const projection = rules.templeProjection(canvas.width, canvas.height, pixelRatio);
-      if (projection && rules.templeMinimapMatches(image, projection)) marks.templeProjection = projection;
-    }
+    if (confirmedTemple) marks.templeProjection = templeProjection;
     return marks;
   }
 
@@ -2529,6 +2531,7 @@
   const pickupApproachMs = 270;
   const pickupApproachPulseMs = 72;
   const lootTrackingGraceMs = 520;
+  const templeOpeningPickupMaxMs = 4500;
 
   function sceneTarget(scene, position, now, kind, worldWidth, worldHeight) {
     if (!scene) return null;
@@ -2768,6 +2771,7 @@
         hold([]);
         run.anchor = minimapPosition;
         run.templeOpening = null;
+        if (!run.config.noPickup) run.templeOpeningReachedAt = now;
         report('已抵達時間神殿第一個轉彎。');
         return;
       }
@@ -2840,7 +2844,7 @@
     return closed;
   }
 
-  function walkToTempleBoss(phase, percent, state, position, now) {
+  function walkToTempleBoss(phase, percent, state, position, now, path) {
     const target = rules.templeBosses[phase];
     const destination = state.finalSeen ? '第三廣場' : target.name;
     if (state.gateClosed) {
@@ -2848,7 +2852,6 @@
       return report('時間神殿封印門仍關著，原地等待開門。');
     }
     const motion = state.motion;
-    let path = rules.templeBossRoute(position, phase, state.openedPhase, motion.attackRadius);
     if (path?.arrived) {
       if (state.finalSeen) {
         state.finalStopped = true;
@@ -2882,6 +2885,14 @@
     return report(`沿時間神殿走廊前往${destination}。`);
   }
 
+  function resetTemplePickup(minimapPosition) {
+    clearPickup();
+    Object.assign(run, { anchor: minimapPosition, patrolOrigin: null, stationaryOrigin: null, pickupHeading: [],
+      lastLoot: [], lastPotions: [], blocks: 0, clearPosition: null, walkReadyAt: 0, startedWalking: false,
+      prioritySeenAt: -Infinity, standUntil: 0, patrolWaitUntil: 0 });
+    hold([]);
+  }
+
   function walkTempleBattle(position, minimapPosition, now) {
     const state = run.templeState ??= { motion: null, openedPhase: 0, finalSeen: false, gateClosed: false, notices: new WeakMap() };
     const closed = observeTempleGate(state);
@@ -2896,31 +2907,73 @@
       state.gateClosed = closed;
       resetTempleMovement();
     }
-    const plazaMargin = state.motion?.toPlaza ? 55 : 0;
-    if ((!boss || state.finalSeen) && (state.finalStopped || rules.templeFinalStop(position, plazaMargin))) {
+    const { templeChase: chase, noPickup } = run.config;
+    const beyondThirdGate = rules.templeBeyondFinalGate(position);
+    const plazaMargin = chase && state.motion?.toPlaza ? 55 : 0;
+    const reachedPlaza = (!boss || state.finalSeen) && (state.finalStopped || rules.templeFinalStop(position, plazaMargin));
+    if (beyondThirdGate || reachedPlaza) {
       state.finalStopped ||= state.finalSeen;
+      const canPickUp = !beyondThirdGate && !noPickup && (!chase || !state.gateClosed);
+      if (canPickUp && state.motion && !state.motion.arrived) resetTemplePickup(minimapPosition);
       state.motion = null;
+      if (canPickUp) return false;
       clearPickup();
       hold([]);
       report('時間神殿末段，留在當地等待。');
       return true;
     }
-    if (phase !== undefined) {
+    if (!noPickup && run.templeOpeningReachedAt !== null && now - run.templeOpeningReachedAt < templeOpeningPickupMaxMs &&
+        !state.gateClosed) return false;
+    if (chase && phase !== undefined) {
+      run.templeOpeningReachedAt = null;
       if (state.motion?.phase !== phase || state.motion.toPlaza !== state.finalSeen) {
         clearPickup();
         state.motion = { phase, toPlaza: state.finalSeen, attackRadius: 158, progressAt: null, standingAt: null };
       }
-      walkToTempleBoss(phase, boss?.percent, state, position, now);
+      const motion = state.motion;
+      const reachedBoss = !noPickup && motion.arrived;
+      const path = state.gateClosed || reachedBoss ? null : rules.templeBossRoute(position, phase, state.openedPhase, motion.attackRadius);
+      if (!noPickup && !state.gateClosed && (reachedBoss || path?.arrived)) {
+        if (!reachedBoss) {
+          motion.arrived = true;
+          motion.standingAt = null;
+          state.finalStopped ||= phase === rules.templeLastGuard;
+          resetTemplePickup(minimapPosition);
+        }
+        if (boss?.percent < motion.percent) {
+          motion.standingAt = now;
+          motion.attackRadius = 158;
+        }
+        motion.percent = boss?.percent;
+        return false;
+      }
+      walkToTempleBoss(phase, boss?.percent, state, position, now, path);
       return true;
     }
     if (!state.motion) return false;
+    if (!state.motion.arrived || noPickup) resetTemplePickup(minimapPosition);
     state.motion = null;
-    clearPickup();
-    Object.assign(run, { anchor: minimapPosition, patrolOrigin: null, stationaryOrigin: null, pickupHeading: [],
-      lastLoot: [], lastPotions: [], blocks: 0, clearPosition: null, walkReadyAt: 0, startedWalking: false });
-    hold([]);
+    if (!chase || !noPickup) return false;
     report('時間神殿首領已離場，留在當地等待。');
     return true;
+  }
+
+  function checkTempleAttack(position, collecting, now) {
+    const state = run.templeState;
+    const motion = state?.motion;
+    if (!motion?.arrived || motion.toPlaza || motion.attackRadius === 90) return;
+    if (collecting) {
+      motion.standingAt = null;
+      return;
+    }
+    motion.standingAt ??= now;
+    if (now - motion.standingAt < 2100) return;
+    motion.standingAt = now;
+    const closer = rules.templeBossRoute(position, motion.phase, state.openedPhase, 90);
+    if (!closer?.keys.length) return;
+    // 拾取期間及首領血量仍在下降時留在當地。攻擊停滯才給短射程一次補近的機會。
+    Object.assign(motion, { arrived: false, attackRadius: 90, progressAt: null });
+    clearPickup();
   }
 
   function resetFutureMovement() {
@@ -3148,7 +3201,7 @@
         if (holdForStandingCast(observeStandingCasts(marks.image, position, pixelRatio, now), position, now)) return true;
       }
       if (heroCast) heroCast.until = 0;
-      const movementPulse = field || stationaryPickup ? Math.min(pulseMs || stationaryMovePulseMs, stationaryMovePulseMs) : pulseMs;
+      const movementPulse = field || templePickup || stationaryPickup ? Math.min(pulseMs || stationaryMovePulseMs, stationaryMovePulseMs) : pulseMs;
       hold(keys, movementPulse);
       return false;
     };
@@ -3192,9 +3245,12 @@
     const closerFirst = (a, b) => distance(a, position) - distance(b, position);
     candidates.sort(closerFirst);
     // 鏡頭移動時圖示可能短暫漏判，保留剛定位的拾取目的地。
-    const follow = (kind, withinRange = canPickUp) => !stationaryPickup && run.targetKind === kind && withinRange(run.target) &&
-      (!stationary || distance(position, run.target) > 0.018) &&
-      now - run.prioritySeenAt <= sceneTrackingGraceMs ? run.target : null;
+    const follow = (kind, withinRange = canPickUp) => {
+      const templePotion = temple && kind === 'potion';
+      return (templePotion || !stationaryPickup) && run.targetKind === kind && withinRange(run.target) &&
+        (templePotion || !stationary || distance(position, run.target) > 0.018) &&
+        now - run.prioritySeenAt <= sceneTrackingGraceMs ? run.target : null;
+    };
     const lowHealth = needsHealing();
     const scene = lowHealth || (!boss && !outsidePickupArea) ? prepareMagnetView() : null;
     const scale = scene && (templeProjection?.scale || ((native || future) && rules.minimapWorldScale(width, height, run.battleMap?.name, pixelRatio)));
@@ -3203,11 +3259,11 @@
     const trackedPotion = lowHealth ? follow('potion', canHeal) : null;
     const samePotion = (a, b) => distance(a, b) < 0.018;
     // 白點靠近時會短暫蓋住藥環。保留選中的藥水，只有再次看到同一位置才延長追蹤。
-    const matchesPotion = point => stationary || boss || !trackedPotion || samePotion(point, trackedPotion);
+    const matchesPotion = point => (stationary && !temple) || boss || !trackedPotion || samePotion(point, trackedPotion);
     const potionPoint = lowHealth ? sceneTarget(scene, position, now, 'potion', worldWidth, worldHeight) : null;
     const scenePotion = potionPoint && matchesPotion(potionPoint) && canHeal(potionPoint) &&
       (!stationary || run.targetKind !== 'potion' || distance(potionPoint, run.target) <= 0.030) ? potionPoint : null;
-    const minimapPotion = !stationary && !boss && lowHealth ? marks.potions.filter(point =>
+    const minimapPotion = (!stationary || temple) && !boss && lowHealth ? marks.potions.filter(point =>
       matchesPotion(point) && canHeal(point) && run.lastPotions.some(previous => distance(point, previous) < 0.015) &&
       !run.ignored.some(ignored => ignored.kind === 'potion' && distance(point, ignored) < 0.015)).sort(closerFirst)[0] : null;
     run.lastPotions = marks.potions;
@@ -3232,6 +3288,13 @@
     // 呼吸外圈可能讓已確認的裝備短暫漏判。只追到可拾取的近距離，逾時就恢復原走位。
     const keepLoot = recentLoot && !run.detour && !run.pickupAt &&
       !atPickupApproach(run.target) && canTrackLoot(run.target);
+    if (temple) {
+      const collecting = Boolean(priority || tracked || candidates.length || keepLoot || now < run.standUntil);
+      if (!collecting && run.templeOpeningReachedAt !== null && now - run.templeOpeningReachedAt >= 650) {
+        run.templeOpeningReachedAt = null;
+      }
+      checkTempleAttack(templeWorld, collecting, now);
+    }
     if (stationary) {
       if (stationaryPickup) {
         // 失去目標或撿完一件後，從當地停點確認下一件近物，外圈仍限制連續追逐。
@@ -3370,7 +3433,7 @@
     Object.assign(run, { anchor: null, anchorMap: null, position: undefined, minimap: null, copy: null, context: null, minimapWork: null, minimapGeometry: null,
       missingAt: 0, playerRecovery: null, cardExitAt: undefined, target: null,
       targetKind: null, scene: null, magnetView: null, sceneProjections: null, prioritySeenAt: -Infinity, aquaBoss: null,
-      futureMotion: null, templeState: null,
+      futureMotion: null, templeState: null, templeOpeningReachedAt: null,
       standingCasts: {},
       lastLoot: [], lastPotions: [], lootSeenAt: -Infinity, ignored: [], waypoint: 0, pickupAt: 0, pickupDirection: null,
       patrolOrigin: null, stationaryOrigin: null, pickupHeading: [], patrolWaitUntil: 0,
@@ -3854,6 +3917,7 @@
       if (current[key] !== before.config[key]) config[key] = current[key];
     }
     if (current.checkCommission !== (before.config.checkCommission !== false)) config.checkCommission = current.checkCommission;
+    if (current.templeChase !== (before.config.templeChase !== false)) config.templeChase = current.templeChase;
     if (current.map.name !== before.config.map?.name) config.map = current.map;
     if (current.job !== before.config.job) {
       config.job = current.job;

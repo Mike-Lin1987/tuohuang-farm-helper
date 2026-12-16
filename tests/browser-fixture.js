@@ -65,7 +65,8 @@
   const warningTrial = fixtureOptions.get('warning-trial');
   const templeTrial = fixtureOptions.get('temple-trial');
   const templeBossTrial = templeTrial?.startsWith('boss-');
-  const templeBossResume = templeBossTrial && templeTrial !== 'boss-route';
+  const templeBossResume = templeBossTrial && !['boss-route', 'boss-pickup-opening'].includes(templeTrial);
+  const templePickupTrial = templeTrial?.startsWith('boss-pickup');
   const templeZoom = fixtureOptions.has('temple-zoom') ? 1.4 : 1;
   const templeDpr = fixtureOptions.has('temple-dpr') ? 2 : 1;
   const noPickupTrial = fixtureOptions.has('no-pickup');
@@ -1745,7 +1746,9 @@
   }
 
   function launchTemple() {
-    temple.world = templeTrial === 'boss-throne' ? { x: 3200, y: -5090 }
+    temple.world = ['boss-throne', 'boss-pickup-throne'].includes(templeTrial) ? { x: 3200, y: -5090 }
+      : templeTrial === 'boss-pickup-plaza' ? { x: 3399, y: -3283 }
+      : templeTrial === 'boss-pickup' ? { x: 2906, y: -928 }
       : templeBossResume ? { x: 2200, y: -2070 }
       : templeTrial === 'late' ? { x: 1020, y: -1510 } : { x: 0, y: 0 };
     temple.marker = { ...temple.world };
@@ -1764,10 +1767,20 @@
         }
         if (detail === 'close-gate') showTempleGateNotice('封印門還關著：打倒守關王才過得去');
         if (detail === 'open-gate') showTempleGateNotice('封印解除');
+        if (detail === 'next-encounter' && temple.encounter < templeEncounters.length - 1) {
+          startTempleEncounter(temple.encounter + 1);
+        }
         if (detail === 'final-announcement') {
           temple.bar.hidden = true;
           showTempleGateNotice('守護者再臨');
         }
+        if (detail === 'nearby-drop') {
+          temple.replayDrop = { x: temple.world.x + (templePickupTrial ? -265 : 265), y: temple.world.y };
+          gear = templeMapPoint(temple.replayDrop);
+        }
+        if (detail?.type === 'pickup-items') showTemplePickups(detail);
+        if (detail === 'resume-attack') temple.resumeAttack = true;
+        if (detail === 'boss-hit') temple.percent.textContent = `${Number.parseInt(temple.percent.textContent, 10) - 1}%`;
         if (detail === 'upgrade') {
           const presses = temple.presses;
           cards('本局等級提升！Lv. 2', [['致命暗殺', '藍色強化'], ['迴旋斬', '紫色強化', '', 750, 'Lv. 1 → 2'],
@@ -1805,7 +1818,8 @@
     if (templeBossResume) {
       learn('迴旋斬');
       temple.arrived = true;
-      startTempleEncounter(['boss-throne', 'boss-final-late'].includes(templeTrial) ? 3 : 1);
+      const finalTrial = ['boss-throne', 'boss-final-late', 'boss-pickup-throne'].includes(templeTrial);
+      startTempleEncounter(finalTrial ? 3 : templeTrial === 'boss-pickup-plaza' ? 2 : templePickupTrial ? 0 : 1);
     } else if (templeTrial === 'late') {
       learn('迴旋斬');
       record('直接接續轉彎後的戰鬥');
@@ -1817,6 +1831,24 @@
       if (templeTrial === 'intro' || templeTrial === 'resume-intro') setTimeout(showOpening, 4700);
       else showOpening();
     }
+  }
+
+  function showTemplePickups({ equipment, heal, health = 70, source = 'minimap' }) {
+    const at = ([dx, dy]) => ({ x: temple.world.x + dx, y: temple.world.y + dy });
+    temple.replayDrop = equipment ? at(equipment) : null;
+    gear = temple.replayDrop ? templeMapPoint(temple.replayDrop) : null;
+    temple.replayPotion = heal ? { ...at(heal), source } : null;
+    potion = temple.replayPotion ? templeMapPoint(temple.replayPotion) : null;
+    if (!heal) return;
+    if (!temple.health) {
+      const stats = node('div', '', 'ih-st');
+      const row = node('div', '', 'gr');
+      temple.health = node('div', '', 'num');
+      row.append(temple.health);
+      stats.append(row);
+      battle.append(stats);
+    }
+    temple.health.textContent = `[${health}/100]`;
   }
 
   function showTempleGateNotice(text) {
@@ -1851,14 +1883,15 @@
       temple.extras.append(side);
     }
     battle.append(temple.bar, temple.extras);
-    Object.assign(temple, { encounter: index, attackAt: 0, defeatedAt: 0 });
+    Object.assign(temple, { encounter: index, attackAt: 0, defeatedAt: 0, resumeAttack: false });
     if (index === 3) {
       if (templeTrial === 'boss-final-late') temple.percent.textContent = '0%';
       else {
         showTempleGateNotice('守護者再臨');
         temple.finalStop = { ...temple.world, presses: temple.presses, at: performance.now() };
       }
-      gear = templeMapPoint({ x: 3180, y: -3130 });
+      temple.replayDrop = null;
+      gear = templePickupTrial ? null : templeMapPoint({ x: 3180, y: -3130 });
     }
     record(`${boss.name}出現`);
   }
@@ -1872,7 +1905,7 @@
     }
     const { x, y, presses, at } = temple.finalStop;
     const moved = temple.world.x !== x || temple.world.y !== y || temple.presses !== presses;
-    if (moved && templeTrial === 'boss-final-late') {
+    if (moved && (templeTrial === 'boss-final-late' || (templeTrial === 'boss-route' && !noPickupTrial))) {
       temple.finalStop = null;
       return;
     }
@@ -1884,6 +1917,7 @@
 
   function tickTempleEncounter(now, dx, dy) {
     if (temple.encounter === undefined) return;
+    if (templePickupTrial && !temple.resumeAttack) return;
     if (temple.encounter === 3) return tickTempleFinal(now, dx, dy);
     const boss = templeEncounters[temple.encounter];
     if (temple.defeatedAt) {
@@ -2356,20 +2390,32 @@
         }
       }
     }
-    const marker = (point, color, ring = false) => {
+    const marker = (point, color, ringRadius = 0, strokeWidth = ringRadius ? 2.3 : 1.2) => {
       ctx.beginPath();
-      ctx.arc(point.x * width, point.y * height, (ring ? 5 : 3) * templeDpr * templeZoom, 0, Math.PI * 2);
-      ctx.strokeStyle = ring ? color : 'rgba(0,0,0,.85)';
-      ctx.lineWidth = (ring ? 2.3 : 1.2) * templeDpr * templeZoom;
-      if (!ring) {
+      ctx.arc(point.x * width, point.y * height, (ringRadius || 3) * templeDpr * templeZoom, 0, Math.PI * 2);
+      ctx.strokeStyle = ringRadius ? color : 'rgba(0,0,0,.85)';
+      ctx.lineWidth = strokeWidth * templeDpr * templeZoom;
+      if (!ringRadius) {
         ctx.fillStyle = color;
         ctx.fill();
       }
       ctx.stroke();
     };
-    if (chest) marker(chest, '#ffd04b', true);
-    if (gear) marker(gear, '#55ffaa', true);
-    if (potion) marker(potion, '#efeefe', true);
+    if (chest) marker(chest, '#ffd04b', 5);
+    // 拾取回放將一般畫布的裝備環按神殿畫布高度縮小。
+    if (gear) marker(gear, '#55ffaa', temple.replayDrop && !templePickupTrial ? 5 * 104 / 132 : 5);
+    if (potion && !temple.replayPotion) marker(potion, '#efeefe', 5);
+    if (potion && temple.replayPotion && temple.replayPotion.source !== 'scene') {
+      const fill = (radius, color) => {
+        ctx.beginPath();
+        ctx.arc(potion.x * width, potion.y * height, radius * templeDpr * templeZoom, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+      };
+      fill(4, 'rgba(12,16,24,.82)');
+      marker(potion, '#fff', 4, 1.4);
+      if (temple.replayPotion.source !== 'empty') fill(2, '#ff5a6e');
+    }
     if (templeTrial !== 'missing' && !temple.hidePlayer) marker(templeMapPoint(temple.marker), '#fff');
   }
 
@@ -2390,6 +2436,18 @@
       return Math.hypot(next.x - (from.x + t * x), next.y - (from.y + t * y)) <= (hallway % 2 ? 210 : 320);
     })) || (temple.encounter === 3 && Math.hypot((next.x - 3192) / 760, (next.y + 5202) / 560) <= 1);
     if (passable && (templeTrial !== 'blocked' || world.y > -190)) temple.world = next;
+    if (temple.replayDrop && Math.hypot(temple.world.x - temple.replayDrop.x, temple.world.y - temple.replayDrop.y) <= 62) {
+      temple.replayDrop = null;
+      gear = null;
+      record('拾取神殿附近裝備');
+    }
+    const healing = temple.replayPotion;
+    if (healing && healing.source !== 'empty' && Math.hypot(temple.world.x - healing.x, temple.world.y - healing.y) <= 85) {
+      temple.health.textContent = '[85/100]';
+      temple.replayPotion = null;
+      potion = null;
+      record(healing.source === 'scene' ? '拾取神殿場景藥水' : '拾取神殿小地圖藥水');
+    }
     if (!temple.updateAt || now - temple.updateAt >= 200) {
       temple.marker = { ...temple.world };
       temple.updateAt = now;
@@ -2425,6 +2483,7 @@
           showPickupPrompt();
         }
         startTempleEncounter(0);
+        if (templeTrial === 'boss-pickup-opening') showTemplePickups({ equipment: [340, 0] });
         draw();
         return;
       }
@@ -2473,9 +2532,12 @@
       } else ctx.ellipse(x, y, warning.rx * 0.55, warning.ry * 0.55, 0, 0, 2 * Math.PI);
       ctx.fill();
     }
-    if (potion) {
-      const x = scene.width * 0.5 + (potion.x - position.x) * 6000 - 13;
-      const y = scene.height * 0.49 + (potion.y - position.y) * 4500 - 21;
+    const practiceBottle = temple?.replayPotion;
+    if (potion && (!practiceBottle || practiceBottle.source === 'scene')) {
+      const offsetX = practiceBottle ? (practiceBottle.x - temple.world.x) * scene.width / scene.clientWidth : (potion.x - position.x) * 6000;
+      const offsetY = practiceBottle ? (practiceBottle.y - temple.world.y) * scene.height / scene.clientHeight : (potion.y - position.y) * 4500;
+      const x = scene.width * 0.5 + offsetX - 13;
+      const y = scene.height * 0.49 + offsetY - 21;
       for (const [dx, dy, w, h, color] of [[-2, -2, 5, 5, '#887744'], [4, 0, 5, 5, '#99aabb'],
         [7, 3, 9, 5, '#fff'], [6, 9, 15, 7, '#b00000'], [11, 16, 8, 4, '#700000']]) {
         ctx.fillStyle = color;

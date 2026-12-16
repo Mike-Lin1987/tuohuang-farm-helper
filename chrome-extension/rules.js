@@ -593,9 +593,13 @@
     } };
   }
 
+  function templeBeyondFinalGate(position) {
+    return nearestTemplePath(position).section > templeLastGuard * 2;
+  }
+
   function templeFinalStop(position, margin = 0) {
     const [x, y, rx, ry] = templeThirdPlaza;
-    return nearestTemplePath(position).section > templeLastGuard * 2 ||
+    return templeBeyondFinalGate(position) ||
       ((position.x - x) / (rx - margin)) ** 2 + ((position.y - y) / (ry - margin)) ** 2 <= 1;
   }
 
@@ -1867,7 +1871,7 @@
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage,
-    templeBosses, templeBossPhase, templeBossRoute, templePickupArea, templeLastGuard, templeFinalStop,
+    templeBosses, templeBossPhase, templeBossRoute, templePickupArea, templeLastGuard, templeFinalStop, templeBeyondFinalGate,
     shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
     coveredZakumBoss,
     futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,
