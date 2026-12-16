@@ -4,6 +4,8 @@
 
 **使用前請留意帳號風險。** [遊戲正式用戶端的使用提示](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。助手會在遊戲頁面載入腳本，建議僅在獲准的環境中測試。
 
+**v0.2.51** 修正掉落面板右下角「出發」的辨識，支援戰鬥道具旁的新位置、展開「全部」和窄視窗。若開著「換戰鬥道具」，關閉後助手才會繼續選關。
+
 **v0.2.50** 支援卡片移除的第二次確認。所有地圖撿完不再自動折返。三種模式都能前往未來之門寶物庫，時間神殿則只追前三隻守關王，最後停在第三廣場，不進王座。
 
 從舊版更新後，請先檢查四格起手技能、委託與賣裝設定。面板[縮小後](#縮小與還原)也可接續本場。手動進場的[少林寺與炎魔](#少林寺與炎魔自動戰鬥)可自動選卡和走位，領獎與結算仍由你操作。
@@ -12,7 +14,7 @@
 
 ## 開始使用
 
-手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.50/tuohuang-farm-helper-v0.2.50.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.50/tuohuang-farm-helper-windows-v0.2.50.zip)。[v0.2.50 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.50) · [繁體中文安裝指南](INSTALL-zh-TW.md)
+手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-v0.2.51.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.51/tuohuang-farm-helper-windows-v0.2.51.zip)。[v0.2.51 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.51) · [繁體中文安裝指南](INSTALL-zh-TW.md)
 
 1. 等目前這一局結束並回到營地。
 2. 解壓手動安裝 ZIP。在 Chrome 開啟 `chrome://extensions`，啟用「開發人員模式」，用「載入未封裝項目」選取包含 `manifest.json` 的資料夾。使用專案原始碼時，請選 `chrome-extension` 資料夾。
@@ -172,7 +174,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 - 可選 14 種職業，包含龍魔導與影武者。切換職業會載入各自的下拉選項和儲存的配法。龍魔導與影武者的起手技能預設未設定。技能清單會累積已看過的卡片。也可以在遊戲打開同職業的「天賦」頁，按助手的「讀取遊戲天賦」，或在「補充技能清單」加入其他卡名。
 - 一般刷圖可選冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界、時間神殿及未來之門。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。[官方遊戲入口](https://tuohuang.app/game/)
 - **未來之門**建議 Lv.150～170，支援[寶物庫與尾王導航](#未來之門寶物庫與尾王導航)。若關卡未開放或尚未解鎖，助手會停下。[遊戲關卡說明](https://tuohuang.app/game/gdd2a7d9/c-77E54HXT.js)
-- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.50/docs/project/map-analysis-v025.md)
+- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.51/docs/project/map-analysis-v025.md)
 - **起手優先技能 1～4** 分兩列，各自使用下拉選單。可以留空，清空第 3 格也不會挪動第 4 格。切換職業時會載入該職業的順序。已列入起手或優先技能的招式會受移除保護。
 - 舊配法有儲存「備選技能」時，助手會把它列為第 3 起手，與前面重複就略過。舊版儲存的預設值也可能帶入，例如暗影神偷的「瞬步連擊」。不需要時將第 3 格改為「未設定」。第 4 格預設留空。
 - **開場只移除「自動移除優先」清單中可點的技能。** 同手出現多張時照清單順序，一次處理一張。若沒有列名技能就不花移除次數，若已進入移除模式就先取消。 新版會要求再點一次。助手會等候移除模式生效，檢查遊戲提示與唯一被選中的牌，只有同一張仍符合設定時才再點一次。若你改點別張或畫面已換牌，助手不會對新牌補點。看到手動處理提示時，請自己完成或取消移除並選完這手牌。
@@ -224,6 +226,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 `node tests/verify-browser-zakum.cjs` 回放副本辨識、手動接續、本人職業、觀戰、通關寶箱、結算與舊版設定遷移。
 
 `node tests/verify-browser-difficulty.cjs` 回放先選關再核對難度、逐場解鎖及關卡鎖定。
+
+`node --test tests/verify-browser-departure.cjs` 回放新版出發按鈕、戰鬥道具視窗和手動出發後的結算核對。
 
 `node tests/verify-browser-future.cjs` 回放未來之門的中途接續、守衛、藍圈與尾王路線。
 

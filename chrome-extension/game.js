@@ -1777,6 +1777,9 @@
     if (pending.takeButton) pending.takeAccepted = button.classList.contains('chosen');
   }
 
+  const desktopDepartureSelector = '.u2d-cb > .u2d-gorow > button.u2-go[data-act="go"], .u2d-cb > button.u2-go[data-act="go"]';
+  const expeditionDepartureSelector = `${desktopDepartureSelector}, .u2x-gobar > button.u2-go:is(:not([data-act]), [data-act="go"])`;
+
   function readMapScreen(config) {
     const expeditions = [...document.querySelectorAll('#app .u2-exp[role="dialog"]')].filter(visible);
     if (expeditions.length > 1) return null;
@@ -1786,11 +1789,12 @@
       one(/^難度設定/u, scope);
     if (!expedition && !difficulty) return null;
     const departures = matching(/^出發$/u, scope, button => enabled(button) && (!expedition ||
-      button.matches('.u2d-cb > button.u2-go[data-act="go"], .u2x-gobar > button.u2-go')));
+      button.matches(expeditionDepartureSelector)));
     if (!expedition && departures.length !== 1) return null;
     let depart = departures.length === 1 ? departures[0] : null;
     if (expedition && departures.length === 2) {
-      const primary = departures.filter(button => button.matches('.u2d-cb > button[data-act="go"]'));
+      // 窄版會轉發至桌面按鈕。兩者同時顯示時，只按唯一的桌面按鈕。
+      const primary = departures.filter(button => button.matches(desktopDepartureSelector));
       if (primary.length === 1) [depart] = primary;
     }
     const maps = matching(/./u, scope, button => visible(button) && (!expedition || button.matches('button.u2-map')))
@@ -1802,6 +1806,9 @@
       rules.isSelectedMap(document.getElementById('app')?.innerText ?? '', config.map)));
     const displayedDifficulty = clean(expedition ? difficulty?.querySelector('.tx b')?.firstChild?.textContent ?? '' :
       difficulty.innerText.replace(/^難度設定\s*[:：]?\s*/u, '').replace(/\s*[×x]\s*[\d.]+\s*$/u, ''));
+    const battleItemsOpen = Boolean(expedition && [...expedition.querySelectorAll(
+      ':scope > .u2x-diff > aside.u2x-btc[role=dialog][aria-label="換戰鬥道具"]',
+    )].some(displayed));
     const dialogs = [...scope.querySelectorAll('[role=dialog][aria-label="難度設定"]')].filter(visible);
     const [dialog] = dialogs;
     const options = dialogs.length === 1 ? matching(/./u, dialog, button => enabled(button) && !button.classList.contains('lk') &&
@@ -1816,11 +1823,15 @@
     const confirmDifficulty = dialogs.length === 1 ? one(/^確定$/u, dialog,
       button => enabled(button) && (!expedition || button.matches('button[data-ok]'))) : null;
     const key = `map:${mapAvailable}:${scenarioSelected}:${displayedDifficulty}:${dialogs.length}:${targetDifficulty}:${difficultyPreviewed}`;
-    return { type: 'map', key, expedition, difficulty, map, mapAvailable, scenarioSelected, depart, departures,
+    return { type: 'map', key, expedition, difficulty, map, mapAvailable, scenarioSelected, depart, departures, battleItemsOpen,
       displayedDifficulty, difficultyOpen: dialogs.length > 0, targetDifficulty, difficultyOption, difficultyPreviewed, confirmDifficulty };
   }
 
   function handleMapSelection(screen, now) {
+    if (screen.battleItemsOpen) {
+      run.mapReadyAt = null;
+      return report('等待關閉換戰鬥道具視窗。');
+    }
     const desired = run.config.difficulty;
     const mapName = run.config.map.name;
     if (!screen.map) return halt(`關卡「${mapName}」目前無法選擇。`);
@@ -4103,7 +4114,7 @@
     if (run || battleMinimap()) return;
     if (label(button) !== '出發') return;
     const screen = readScreen(settings.getConfig(gameJob()));
-    if (screen.type === 'map' && !screen.difficultyOpen && screen.departures.includes(button)) {
+    if (screen.type === 'map' && !screen.difficultyOpen && !screen.battleItemsOpen && screen.departures.includes(button)) {
       const chosen = screen.expedition?.querySelector('button.u2-map.on:not(.off)');
       if (chosen && /^少林寺\s*[・‧·]\s*百僧陣(?:$|\n|\s)/u.test(chosen.innerText.trim())) {
         takeChallengeEntry(shaolinName, { job: gameJob() }, performance.now());

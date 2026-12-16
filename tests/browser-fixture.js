@@ -39,6 +39,7 @@
   const startPlayerY = Number(fixtureOptions.get('start-player-y') || 0.5);
   const difficultyTrial = fixtureOptions.get('new-difficulty');
   const difficultyMap = fixtureOptions.get('difficulty-map') || '巨大的樹木';
+  const departureLayout = fixtureOptions.get('departure-layout');
   const modernCards = fixtureOptions.get('modern-cards');
   const nativeMini = fixtureOptions.get('native-mini');
   let nativeZoom = nativeMini === 'max' ? 3.3 : 1;
@@ -829,17 +830,61 @@
       dialog.append(options, ok);
       view.append(dialog);
     }
-    const desktop = node('div', '', 'u2d-cb');
+    const desktop = node('div', '', 'u2-cb u2d-cb');
     const mobile = node('div', '', 'u2x-gobar');
-    const go = button('出發', () => launch(), 'u2-go');
+    const narrow = ['narrow', 'narrow-challenge'].includes(departureLayout);
+    const challenge = ['challenge', 'narrow-challenge'].includes(departureLayout);
+    const caption = challenge ? '挑戰' : '出發';
+    const go = button(caption, () => launch(), 'u2-go');
     if (difficultyTrial === 'daily-preview' && map === fixtureMaps[0]) go.disabled = true;
     go.dataset.act = 'go';
-    desktop.append(go);
-    const mobileGo = button('出發', () => go.click(), 'u2-go');
+    const mobileGo = button(caption, () => {
+      if (departureLayout) record('按下窄版出發');
+      go.click();
+    }, 'u2-go');
     mobileGo.disabled = go.disabled;
+    if (departureLayout === 'full') {
+      desktop.classList.add('full');
+      go.classList.add('u2d-gosm');
+    }
+    if (departureLayout && departureLayout !== 'full') {
+      const row = node('div', '', 'u2d-gorow');
+      row.append(departureBoosts(view), go);
+      desktop.append(row);
+      mobile.append(departureBoosts(view));
+      if (departureLayout === 'ambiguous' || challenge) {
+        const decoy = button('出發', () => record('誤點其他出發'), 'u2-go');
+        decoy.dataset.act = departureLayout === 'ambiguous' ? 'go' : 'preview';
+        const container = narrow ? mobile : row;
+        container.append(decoy);
+      }
+    } else desktop.append(go);
+    if (departureLayout === 'disabled') go.setAttribute('aria-disabled', 'true');
+    desktop.hidden = narrow || departureLayout === 'hidden';
+    mobile.hidden = Boolean(departureLayout && !narrow && departureLayout !== 'both');
     mobile.append(mobileGo);
     view.append(desktop, mobile);
     windows.replaceChildren(view);
+  }
+
+  function departureBoosts(expedition) {
+    const boosts = node('div', '', 'u2x-bt');
+    const open = () => {
+      const layer = node('div', '', 'u2x-diff');
+      const dialog = node('aside', '', 'u2-card u2x-btc');
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-label', '換戰鬥道具');
+      dialog.append(button('關閉', () => layer.remove()));
+      layer.append(dialog);
+      expedition.append(layer);
+    };
+    for (const [index, name] of ['巴洛古 ×4', '母艦 ×3'].entries()) {
+      const select = button(name, open);
+      select.type = 'button';
+      select.dataset.bt = index;
+      boosts.append(select);
+    }
+    return boosts;
   }
 
   function cards(title, options, onTake, removals = 0, rerolls = 0, removing = false, onReroll) {
