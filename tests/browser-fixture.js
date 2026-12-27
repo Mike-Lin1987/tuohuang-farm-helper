@@ -9,6 +9,8 @@
   const jobCards = fixtureOptions.has('job-cards') && {
     龍魔導: ['火輪舞', '閃電球'],
     影武者: ['狂刃風暴', '翔空落葉斬'],
+    機甲戰神: ['加格林射擊', '火箭衝擊'],
+    精靈遊俠: ['昇龍刺擊', '落葉旋風射擊'],
   }[fixtureJob];
   const missingOpening = fixtureOptions.get('opening-missing');
   const openingOrder = fixtureOptions.get('opening-order');
@@ -42,9 +44,11 @@
   const departureLayout = fixtureOptions.get('departure-layout');
   const modernCards = fixtureOptions.get('modern-cards');
   const nativeMini = fixtureOptions.get('native-mini');
-  let nativeZoom = nativeMini === 'max' ? 3.3 : 1;
+  let nativeZoom = nativeMini === 'max' ? 3.3 : nativeMini === 'dusk' ? 1.6 : 1;
   let nativeEnemies = false;
-  const nativeDpr = () => Math.min(window.devicePixelRatio, 2) * nativeZoom ** 0.4;
+  const gameDpr = () => Math.min(window.devicePixelRatio, 2);
+  const currentMinimapRatio = zoom => gameDpr() * Math.min(zoom, 1.3 * zoom ** 0.4);
+  const nativeDpr = () => nativeMini === 'dusk' ? currentMinimapRatio(nativeZoom) : gameDpr() * nativeZoom ** 0.4;
   const fixtureSessionKey = `fixture-auto-resume:${autoResumeTrial}`;
   const fixtureSession = autoResumeTrial && JSON.parse(sessionStorage.getItem(fixtureSessionKey));
   const repeatedCards = fixtureOptions.get('same-cards');
@@ -67,6 +71,7 @@
   const templeBossTrial = templeTrial?.startsWith('boss-');
   const templeBossResume = templeBossTrial && !['boss-route', 'boss-pickup-opening'].includes(templeTrial);
   const templePickupTrial = templeTrial?.startsWith('boss-pickup');
+  const templeNative = fixtureOptions.has('temple-native');
   const templeZoom = fixtureOptions.has('temple-zoom') ? 1.4 : 1;
   const templeDpr = fixtureOptions.has('temple-dpr') ? 2 : 1;
   const noPickupTrial = fixtureOptions.has('no-pickup');
@@ -78,11 +83,15 @@
   const distantMarker = { x: 0.84, y: 0.56 };
   const { maps, difficulties } = globalThis.TuohuangRules;
   let difficulty = fixtureOptions.get('start-difficulty') || '普通';
-  // 時間神殿與未來之門使用獨立的遊戲選關資料。
-  const fixtureMaps = [...maps.filter(stage => !['時間神殿', '未來之門'].includes(stage.name)).map(stage => ({ ...stage,
+  // 後段關卡使用獨立的遊戲選關資料。
+  const lateMaps = [
+    { name: '時間神殿', area: '時間神殿', band: '130～150' },
+    { name: '未來之門', area: '未來之門', band: '150～170' },
+    { name: '黃昏的勇士之村', area: '黃昏的勇士之村', band: '170～190' },
+  ];
+  const fixtureMaps = [...maps.filter(stage => !lateMaps.some(lateMap => lateMap.name === stage.name)).map(stage => ({ ...stage,
     band: stage.name === '水世界' ? '110～130' : '10～30' })),
-  { name: '時間神殿', area: '時間神殿', band: '130～150' },
-  { name: '未來之門', area: '未來之門', band: '150～170' }];
+  ...lateMaps];
   const templeResumed = templeBossResume || ['late', 'resume-opening', 'resume-intro'].includes(templeTrial);
   let map = fixtureMaps.find(stage => stage.name === (aquaResumed ? '水世界' : templeResumed ? '時間神殿' :
     fixtureOptions.get('start-map'))) ??
@@ -1196,7 +1205,11 @@
     }
     aqua = !autoResumeTrial && aquaTrial && map.name === '水世界' ? {} : null;
     temple = !autoResumeTrial && map.name === '時間神殿' ? {} : null;
-    if (temple) {
+    if (templeNative && temple) {
+      temple.zoom = 1;
+      sizeNativeMinimap(canvas, mini, temple.zoom, false);
+      battle.append(node('div', '', 'ix-minibar'));
+    } else if (temple) {
       const width = Math.round(132 * templeZoom);
       const height = Math.round(104 * templeZoom);
       canvas.width = width * templeDpr;
@@ -1739,9 +1752,17 @@
     });
   }
 
+  function templeMapScale(width, height, ratio) {
+    return Math.min((width - 12 * ratio) / 5693, (height - 12 * ratio) / 6092);
+  }
+
+  function templePaintRatio() {
+    return templeNative ? currentMinimapRatio(temple.zoom) : templeDpr;
+  }
+
   function templeMapPoint({ x, y }) {
     const { width, height } = battle.querySelector('.ix-mini canvas');
-    const scale = Math.min((width - 12 * templeDpr) / 5693, (height - 12 * templeDpr) / 6092);
+    const scale = templeMapScale(width, height, templePaintRatio());
     return { x: 0.5 + (x - 1172.5) * scale / width, y: 0.5 + (y + 2716) * scale / height };
   }
 
@@ -1764,6 +1785,17 @@
         if (detail === 'restore-map') {
           temple.hidePlayer = false;
           temple.wrongMap = false;
+        }
+        if (detail?.type === 'native-frame' && templeNative) {
+          const mini = battle.querySelector('.ix-mini');
+          if (detail.zoom) {
+            temple.zoom = detail.zoom;
+            const canvas = document.createElement('canvas');
+            sizeNativeMinimap(canvas, mini, temple.zoom, false);
+            mini.replaceChildren(canvas);
+          }
+          temple.markerMode = detail.marker;
+          draw();
         }
         if (detail === 'close-gate') showTempleGateNotice('封印門還關著：打倒守關王才過得去');
         if (detail === 'open-gate') showTempleGateNotice('封印解除');
@@ -2295,17 +2327,16 @@
     drawScene(battle.querySelector('#gl, #cv'));
   }
 
-  function sizeNativeMinimap(canvas, mini) {
-    const large = nativeMini !== 'medium';
+  function sizeNativeMinimap(canvas, mini, zoom = nativeZoom, large = nativeMini !== 'medium') {
     const width = large ? 238 : 132;
     const height = large ? 187 : 104;
-    const backing = Math.min(window.devicePixelRatio, 2) * nativeZoom;
+    const backing = gameDpr() * zoom;
     canvas.style.width = width + 'px';
     canvas.style.height = height + 'px';
     canvas.width = Math.round(width * backing);
     canvas.height = Math.round(height * backing);
-    mini.classList.toggle('big', nativeZoom > 1);
-    mini.style.transform = nativeZoom > 1 ? `scale(${nativeZoom})` : '';
+    mini.classList.toggle('big', zoom > 1);
+    mini.style.transform = zoom > 1 ? `scale(${zoom})` : '';
   }
 
   function drawNativeMinimap(ctx) {
@@ -2371,7 +2402,9 @@
   function drawTemple(ctx) {
     const { width, height } = ctx.canvas;
     ctx.clearRect(0, 0, width, height);
-    const scale = Math.min((width - 12 * templeDpr) / 5693, (height - 12 * templeDpr) / 6092);
+    const ratio = templePaintRatio();
+    const markerRatio = templeNative ? ratio : templeDpr * templeZoom;
+    const scale = templeMapScale(width, height, ratio);
     const ellipse = (x, y, rx, ry) => {
       const p = templeMapPoint({ x, y });
       ctx.beginPath();
@@ -2392,9 +2425,9 @@
     }
     const marker = (point, color, ringRadius = 0, strokeWidth = ringRadius ? 2.3 : 1.2) => {
       ctx.beginPath();
-      ctx.arc(point.x * width, point.y * height, (ringRadius || 3) * templeDpr * templeZoom, 0, Math.PI * 2);
-      ctx.strokeStyle = ringRadius ? color : 'rgba(0,0,0,.85)';
-      ctx.lineWidth = strokeWidth * templeDpr * templeZoom;
+      ctx.arc(point.x * width, point.y * height, (ringRadius || 3) * markerRatio, 0, Math.PI * 2);
+      ctx.strokeStyle = ringRadius ? color : templeNative ? 'rgba(0,0,0,.8)' : 'rgba(0,0,0,.85)';
+      ctx.lineWidth = strokeWidth * markerRatio;
       if (!ringRadius) {
         ctx.fillStyle = color;
         ctx.fill();
@@ -2408,7 +2441,7 @@
     if (potion && temple.replayPotion && temple.replayPotion.source !== 'scene') {
       const fill = (radius, color) => {
         ctx.beginPath();
-        ctx.arc(potion.x * width, potion.y * height, radius * templeDpr * templeZoom, 0, Math.PI * 2);
+        ctx.arc(potion.x * width, potion.y * height, radius * markerRatio, 0, Math.PI * 2);
         ctx.fillStyle = color;
         ctx.fill();
       };
@@ -2416,7 +2449,15 @@
       marker(potion, '#fff', 4, 1.4);
       if (temple.replayPotion.source !== 'empty') fill(2, '#ff5a6e');
     }
-    if (templeTrial !== 'missing' && !temple.hidePlayer) marker(templeMapPoint(temple.marker), '#fff');
+    if (templeTrial === 'missing' || temple.hidePlayer) return;
+    const player = templeMapPoint(temple.marker);
+    if (temple.markerMode === 'half') {
+      player.x = (Math.floor(player.x * width) + 0.5) / width;
+      player.y = (Math.floor(player.y * height) + 0.5) / height;
+    }
+    if (temple.markerMode === 'jump') player.x += Math.floor(performance.now() / 175) % 2 ? 0.13 : -0.13;
+    marker(player, '#fff');
+    if (temple.markerMode === 'double') marker({ x: player.x + 9 * markerRatio / width, y: player.y }, '#fff');
   }
 
   function tickTemple(dx, dy) {

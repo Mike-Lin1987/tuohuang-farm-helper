@@ -12,7 +12,7 @@
 
   const clean = (text = '') => text.normalize('NFKC').replace(/[\s\u200b-\u200d]+/gu, ' ').trim();
   const jobs = Object.freeze(['英雄', '聖騎士', '黑騎士', '火毒', '冰雷', '主教', '箭神', '神射手',
-    '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者']);
+    '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者', '機甲戰神', '精靈遊俠']);
   const difficulties = Object.freeze(['普通', '困難', '惡夢', '地獄', '煉獄']);
   const maps = Object.freeze([
     { name: '冒險者修練場3', area: '楓之島' },
@@ -23,6 +23,7 @@
     { name: '水世界', area: '水世界' },
     { name: '時間神殿', area: '時間神殿' },
     { name: '未來之門', area: '未來之門' },
+    { name: '黃昏的勇士之村', area: '黃昏的勇士之村' },
   ]);
   const skillSuggestions = Object.freeze({
     英雄: ['究極突刺', '反射之盾'], 聖騎士: ['騎士衝擊波'], 黑騎士: ['龍咆哮'],
@@ -32,6 +33,8 @@
     拳霸: ['魔龍降臨', '衝擊拳', '閃．連殺'], 槍神: ['瞬‧迅雷', '海盜魚雷'],
     龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
     影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
+    機甲戰神: ['加格林射擊', '火箭衝擊', '磁場', '巨人錘', '追蹤飛彈'],
+    精靈遊俠: ['昇龍刺擊', '落葉旋風射擊', '獨角獸射擊', '光速雙擊', '閃電之鋒'],
   });
   function skillName(value) {
     if (typeof value !== 'string') return '';
@@ -748,7 +751,7 @@
   const minimapWorldSpans = Object.freeze({
     冒險者修練場3: [3900, 2950], 巨大的樹木: [4780, 3740], 結冰的平原II: [5520, 3820],
     '雲彩露臺＜4＞': [7893, 7260], 龍之谷: [6808, 6606], 水世界: [9600, 6523], 時間神殿: [5693, 6092],
-    未來之門: [4998, 4732],
+    未來之門: [4998, 4732], 黃昏的勇士之村: [11140, 8720],
   });
 
   function minimapWorldScale(width, height, mapName, pixelRatio) {
@@ -1569,7 +1572,8 @@
   }
 
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
-    aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false, future = false, combat = false) {
+    aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false, future = false, combat = false,
+    confirmedTemple = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -1662,12 +1666,14 @@
           continue;
         }
       }
-      // 先核對實心白點，掃描完成後再排除掉落圖示內的白色細節。
-      if (kind === 1 && (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], data[middle + 3]) === 1)) {
+      // 神殿的相機框疊上淺色地形會形成白色亮塊，仍低於玩家點的實心圓心不透明度。
+      const centerAlpha = data[middle + 3];
+      if (kind === 1 && (!confirmedTemple || centerAlpha >= 205) &&
+          (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], centerAlpha) === 1)) {
         const playerSize = round && w >= playerMinSize && h >= playerMinSize && w <= playerMaxSize && h <= playerMaxSize;
         const accepted = combat ? density >= 0.50 && playerOutline(image, point, pixelRatio, true) :
           density >= (strictPlayer ? 0.60 : 0.47) ||
-            (future && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
+            ((future || confirmedTemple) && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
         const solidNative = gameMarkers && !combat && playerSize && density >= 0.50 &&
           nativePlayerCore(image, point, pixelRatio, length);
         if (solidNative) nativePlayerCores.add(point);
@@ -1747,12 +1753,12 @@
     const nearMarker = (point, lootRadius, potionRadius) => loot.some(drop => pixelDistance(drop, point) <= lootRadius * scale) ||
       potions.some(potion => pixelDistance(potion, point) <= potionRadius * scale);
     // 同幀有可信的掉落環時，保留仍具實心和描邊的白點，含離掉落環較遠的半像素白點。
-    if (!future && (loot.length || potions.length)) for (const point of nativePlayerCores) {
+    if (loot.length || potions.length) for (const point of nativePlayerCores) {
       if (!players.includes(point)) players.push(point);
     }
     const couldBePlayer = point => !gameMarkers || combat || nativePlayerCores.has(point) || !nearMarker(point, 4.4, 2.1);
     const playerCandidates = players.filter(couldBePlayer);
-    if (!future && nativePlayerCores.size > 1) return { ...result, player: null };
+    if (nativePlayerCores.size > 1) return { ...result, player: null };
     // 兩個實心白點接近時，後繪製的深色描邊可以遮掉其中一部分。
     if (playerCandidates.length === 1 && whiteFragments.some(point =>
       point !== playerCandidates[0] && pixelDistance(point, playerCandidates[0]) <= 7 * pixelRatio && couldBePlayer(point))) {

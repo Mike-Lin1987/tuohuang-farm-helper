@@ -2,7 +2,9 @@
 
 這是《拓荒之地》網頁版的 Chrome 擴充功能。左下角可選職業、技能、關卡與難度。可按場次或時間執行，最長 12 小時。
 
-**使用前請留意帳號風險。** [遊戲正式用戶端的使用提示](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。助手會在遊戲頁面載入腳本，建議僅在獲准的環境中測試。
+**使用前請留意帳號風險。** 開發者在 [2026 年 12 月 20 日的官方公告](https://discord.com/channels/1558863007164010648/1574271757592952924/1583878234007666749) 表明輔助掛機會遭封號。請只在獲准的環境中測試。
+
+**v0.2.54** 新增「黃昏的勇士之村」、機甲戰神和精靈遊俠。修正時間神殿、未來之門在小地圖放大、白點邊緣模糊或與裝備圖示重疊時可能停步的問題。
 
 **v0.2.53** 時間神殿定位後，「一般走位」和「原地站樁拾取」會繼續撿附近的裝備。血量降到 70% 或以下時，優先撿可到達的藥水。
 
@@ -18,7 +20,7 @@
 
 ## 開始使用
 
-手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-v0.2.53.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-windows-v0.2.53.zip)。[v0.2.53 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.53) · [繁體中文安裝指南](INSTALL-zh-TW.md)
+手動安裝或更新請下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.54/tuohuang-farm-helper-v0.2.54.zip)。要在 Windows 啟用自動更新，請下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.54/tuohuang-farm-helper-windows-v0.2.54.zip)。[v0.2.54 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.54) · [繁體中文安裝指南](INSTALL-zh-TW.md)
 
 1. 等目前這一局結束並回到營地。
 2. 解壓手動安裝 ZIP。在 Chrome 開啟 `chrome://extensions`，啟用「開發人員模式」，用「載入未封裝項目」選取包含 `manifest.json` 的資料夾。使用專案原始碼時，請選 `chrome-extension` 資料夾。
@@ -77,6 +79,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 4. 先選能穩定通關的難度上限、1 場及「原地站樁拾取」。確認完成結算並回營後，再考慮增加場次或時間。長時間執行前先鎖好想留下的裝備，確認「出售品階上限」。
 
 遇到「等待選定的卡片可以點擊」時，先放大遊戲視窗、收合遮擋卡片的面板，讓目標卡片進入可點範圍。遇到「等待辨識小地圖位置」時，先避免反覆縮放。助手在縮放時會鬆開方向鍵，待玩家白點位置連續三次一致後繼續。若兩個點完全重疊為同一個圖形，單憑畫面無法可靠區分。
+
+小地圖的「特大」是顯示尺寸，場內「＋」「－」調的是放大倍率。若訊息是「等待核對時間神殿的小地圖地形」，要等地圖和本人白點能同時辨識。若訊息是「已進入藍圈」或「等待遊戲確認開庫」，這時正在守圈。血量吃緊時可按 **F8** 手動接管。這次保留原本的補血門檻和走位設定。
 
 ## 站樁與失焦續刷
 
@@ -180,10 +184,18 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 ## 職業與關卡
 
-- 可選 14 種職業，包含龍魔導與影武者。切換職業會載入各自的下拉選項和儲存的配法。龍魔導與影武者的起手技能預設未設定。技能清單會累積已看過的卡片。也可以在遊戲打開同職業的「天賦」頁，按助手的「讀取遊戲天賦」，或在「補充技能清單」加入其他卡名。
-- 一般刷圖可選冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界、時間神殿及未來之門。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。[官方遊戲入口](https://tuohuang.app/game/)
+- 可選 16 種職業。機甲戰神與精靈遊俠需在遊戲內取得對應的轉職卡並自行轉職。助手只切換儲存的配法，不使用轉職卡。這兩職的起手欄位預設留空。切換後，四格起手、優先技能和自動移除清單各自儲存。
+- 每個職業的技能清單會累積已看過的卡片。也可在同職業的「天賦」頁按「讀取遊戲天賦」，或在「補充技能清單」手動加入卡名。
+- 一般刷圖可選 9 張地圖，依序是冒險者修練場3、巨大的樹木、結冰的平原II、雲彩露臺＜4＞、龍之谷、水世界、時間神殿、未來之門及黃昏的勇士之村。可在難度下拉選單指定難度，或選「使用遊戲目前難度」。[官方遊戲入口](https://tuohuang.app/game/)
+- 「黃昏的勇士之村」（Lv.170～190）沿用一般走位和兩種站樁規則。支援關卡鎖定提示、已解鎖難度檢查、接續及結算地圖核對。沒有新增自動傳送或專用追王路線。
+
+| 新職業 | 預先提供的技能名稱 |
+| --- | --- |
+| 機甲戰神 | 加格林射擊、火箭衝擊、磁場、巨人錘、追蹤飛彈 |
+| 精靈遊俠 | 昇龍刺擊、落葉旋風射擊、獨角獸射擊、光速雙擊、閃電之鋒 |
+
 - **未來之門**建議 Lv.150～170，支援[寶物庫與尾王導航](#未來之門寶物庫與尾王導航)。若關卡未開放或尚未解鎖，助手會停下。[遊戲關卡說明](https://tuohuang.app/game/gdd2a7d9/c-77E54HXT.js)
-- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.53/docs/project/map-analysis-v025.md)
+- 七張地圖分析記錄了 v0.2.25 的地形、走位回放和路線比較。[七張地圖分析](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.2.54/docs/project/map-analysis-v025.md)
 - **起手優先技能 1～4** 分兩列，各自使用下拉選單。可以留空，清空第 3 格也不會挪動第 4 格。切換職業時會載入該職業的順序。已列入起手或優先技能的招式會受移除保護。
 - 舊配法有儲存「備選技能」時，助手會把它列為第 3 起手，與前面重複就略過。舊版儲存的預設值也可能帶入，例如暗影神偷的「瞬步連擊」。不需要時將第 3 格改為「未設定」。第 4 格預設留空。
 - **開場只移除「自動移除優先」清單中可點的技能。** 同手出現多張時照清單順序，一次處理一張。若沒有列名技能就不花移除次數，若已進入移除模式就先取消。 新版會要求再點一次。助手會等候移除模式生效，檢查遊戲提示與唯一被選中的牌，只有同一張仍符合設定時才再點一次。若你改點別張或畫面已換牌，助手不會對新牌補點。看到手動處理提示時，請自己完成或取消移除並選完這手牌。
@@ -238,7 +250,7 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 `node --test tests/verify-browser-departure.cjs` 回放新版出發按鈕、戰鬥道具視窗和手動出發後的結算核對。
 
-`node tests/verify-browser-future.cjs` 回放未來之門的中途接續、守衛、藍圈與尾王路線。
+`node tests/verify-browser-future.cjs` 回放未來之門的中途接續、白點重疊、縮放後重新定位、守衛、藍圈與尾王路線。單獨執行 `node tests/verify-browser-temple.cjs native` 可核對時間神殿的半像素白點、位置跳變、雙點及錯圖停步與復歸。
 
 執行 `node tests/verify-browser-pickup.cjs` 可重播血量門檻、裝備補步、亮色圖示、撿取後不折返及站樁不拾取保護。
 

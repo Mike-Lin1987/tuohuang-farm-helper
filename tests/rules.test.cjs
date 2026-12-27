@@ -467,27 +467,35 @@ test('天賦等級尾碼與瞬步別字會還原成可在局內比對的技能�
     remainingRemovals: 0, remainingRerolls: 0 })).card?.name, '迴旋斬');
 });
 
-test('龍魔導與影武者列出各自的正式卡名，配法預設為空白', () => {
-  const newJobs = {
+test('新增職業列出各自的正式卡名，起手、優先與移除依職業設定', () => {
+  const jobsWithSuggestions = {
     龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
     影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
+    機甲戰神: ['加格林射擊', '火箭衝擊', '磁場', '巨人錘', '追蹤飛彈'],
+    精靈遊俠: ['昇龍刺擊', '落葉旋風射擊', '獨角獸射擊', '光速雙擊', '閃電之鋒'],
   };
-  assert.equal(rules.jobs.length, 14);
-  for (const [job, skills] of Object.entries(newJobs)) {
+  assert.equal(rules.jobs.length, 16);
+  for (const [job, skills] of Object.entries(jobsWithSuggestions)) {
     assert.ok(rules.jobs.includes(job));
     assert.deepEqual(rules.skillSuggestions[job], skills);
     assert.deepEqual(rules.skillPlan(job), {
       opening: '', secondOpening: '', thirdOpening: '', fourthOpening: '', skills: [], removeSkills: [],
     });
-    const plan = rules.skillPlan(job, { opening: skills[1], skills: [skills[2]] });
+    const plan = rules.skillPlan(job, { opening: skills[1], skills: [skills[2]], removeSkills: [skills[3]] });
     assert.equal(rules.chooseCard([card(skills[0]), card(skills[1])], true, false, false, plan)?.name, skills[1]);
     assert.equal(rules.chooseCard([card(skills[0]), card(skills[2])], false, false, false, plan)?.name, skills[2]);
+    const removable = card(skills[3]);
+    const opening = state({ job, plan, opening: true });
+    const cards = [card(skills[0]), removable];
+    assert.deepEqual(rules.cardAction(cards, opening), { type: 'open-removal' });
+    assert.deepEqual(rules.cardAction(cards, { ...opening, removing: true }), { type: 'remove-card', card: removable });
   }
 });
 
 test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字', () => {
   assert.deepEqual(rules.maps.map(stage => stage.name), [
     '冒險者修練場3', '巨大的樹木', '結冰的平原II', '雲彩露臺＜4＞', '龍之谷', '水世界', '時間神殿', '未來之門',
+    '黃昏的勇士之村',
   ]);
   for (const stage of rules.maps) {
     assert.equal(rules.isMapButton(`${stage.name} ${stage.area} Lv.1～10`, stage), true);
@@ -497,6 +505,20 @@ test('關卡以名稱與區域核對選關，辨識全形標記與羅馬數字',
   assert.equal(rules.isMapButton('結冰的平原Ⅱ 冰原雪域  Lv.30～70', rules.maps[2]), true);
   assert.equal(rules.isResultMap('拓荒成功\n雲彩露台<4>', rules.maps[3]), true);
   assert.equal(rules.isMapButton('冒險者修練場30 楓之島', rules.maps[0]), false);
+});
+
+test('黃昏的勇士之村核對同名區域、鎖定選單與各自的結算', () => {
+  const name = '黃昏的勇士之村';
+  const dusk = rules.maps.find(stage => stage.name === name);
+  assert.ok(dusk);
+  assert.equal(dusk.area, name);
+  const menu = `${name}\n${name}\n🔒 通關解鎖`;
+  assert.equal(rules.isMapButton(menu, dusk), true);
+  assert.equal(rules.isSelectedMap(menu, dusk), false);
+  assert.equal(rules.isSelectedMap(`${name} ${name} 建議 Lv.170～190`, dusk), true);
+  assert.equal(rules.isResultMap(`拓荒成功\n${name}`, dusk), true);
+  assert.equal(rules.isResultMap('拓荒成功\n未來之門', dusk), false);
+  assert.equal(rules.minimapWorldScale(132, 104, name, 1), Math.min(120 / 11140, 92 / 8720));
 });
 
 test('龍之谷、水世界與時間神殿只認目前選定的預覽及自己的結算', () => {

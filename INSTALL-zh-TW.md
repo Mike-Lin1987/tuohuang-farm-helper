@@ -1,15 +1,15 @@
-# 安裝拓荒之地刷圖助手 v0.2.53
+# 安裝拓荒之地刷圖助手 v0.2.54
 
-[遊戲用戶端](https://tuohuang.app/game/gd88e6a0/e-FAXM4J66.js)明列注入腳本違反使用條款。此助手會在遊戲頁面載入腳本，請只在獲准的環境測試。
+**使用前請留意帳號風險。** 開發者在 [2026 年 12 月 20 日的官方公告](https://discord.com/channels/1558863007164010648/1574271757592952924/1583878234007666749) 表明輔助掛機會遭封號。請只在獲准的環境中測試。
 
-請在 [v0.2.53 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.53) 的 Assets 下載所需檔案。
+請在 [v0.2.54 正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.2.54) 的 Assets 下載所需檔案。
 
-- Windows 安裝包為 [tuohuang-farm-helper-windows-v0.2.53.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-windows-v0.2.53.zip)，內含擴充功能及 Windows 更新器。
-- 手動安裝或更新請使用 [tuohuang-farm-helper-v0.2.53.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.53/tuohuang-farm-helper-v0.2.53.zip)。
+- Windows 安裝包為 [tuohuang-farm-helper-windows-v0.2.54.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.54/tuohuang-farm-helper-windows-v0.2.54.zip)，內含擴充功能及 Windows 更新器。
+- 手動安裝或更新請使用 [tuohuang-farm-helper-v0.2.54.zip](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.2.54/tuohuang-farm-helper-v0.2.54.zip)。
 
 ## Windows 10／11 電腦已啟用自動更新
 
-更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。如要立刻檢查，可在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行下列第一行。關閉 Chrome 後，用第二行確認版本已變成 0.2.53，再重開 Chrome。
+更新器每 3 小時檢查 GitHub 正式版，下載後會核對 SHA-256。等本場結束，關閉所有 Chrome 視窗及背景程序。排程每分鐘檢查一次能否套用已下載的版本。如要立刻檢查，可在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行下列第一行。關閉 Chrome 後，用第二行確認版本已變成 0.2.54，再重開 Chrome。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-Tuohuang.ps1 -Action Check
@@ -32,13 +32,19 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 
 ## 更新後先核對設定
 
-1. 在 `chrome://extensions` 確認版本為 **0.2.53**。若仍顯示舊版，請核對載入的資料夾。左下角的面板可以縮小，按「接續本場」可在副本內接手。
+1. 在 `chrome://extensions` 確認版本為 **0.2.54**。若仍顯示舊版，請核對載入的資料夾。左下角的面板可以縮小，按「接續本場」可在副本內接手。
 2. 確認目前職業與起手技能。現在可設定四格起手，之後依紅色、橙色、啟用 Lv.、紫色、冷卻減少、優先技能清單選卡。
 3. 使用「一鍵掛網設定」後，走位模式會變成「原地站樁拾取」。要用「一般走位」請手動選回。保持遊戲分頁可見。助手不再閃避地面紅圈或紅帶，角色可能承受傷害。
 4. 先鎖好要保留的裝備，核對「檢查拓荒委託」和「出售品階上限」，再以 1 場試跑。取消檢查委託仍會依設定鎖戒和賣裝，可交委託的物品也可能被賣掉。
 5. 需要手動接手請按 **F8** 或「停止」。焦點在助手按鈕時，方向鍵或 WASD 可能無法停止走位。
 
-## v0.2.53 時間神殿
+## v0.2.54 新關卡、職業與小地圖
+
+- **黃昏的勇士之村（Lv.170～190）**　在「職業、技能與關卡」選擇新關卡。助手會檢查解鎖狀態與難度，也能接續本場及核對結算地圖。三種走位模式沿用原有規則。滑索、特殊機關與專屬追王路線需手動操作。
+- **機甲戰神、精靈遊俠**　請先在遊戲內取得對應的轉職卡並自行轉職。助手不會使用轉職卡。兩職各有 5 個預列技能，四格起手預設留空。選好職業後，可分別設定起手、優先技能與自動移除清單。
+- **未來之門、時間神殿**　修正小地圖放大、玩家白點與裝備圖示或視野框重疊時可能停步的問題。若仍顯示「等待辨識小地圖位置」，請保持小地圖可見，暫停縮放。位置不明時助手會放開方向鍵，連續三次確認位置穩定後才繼續移動。
+
+## 時間神殿
 
 展開「職業、技能與關卡」，在「走位模式」下方找到「時間神殿自動追王」。開場選好起手技能後，助手會先走到第一個轉彎。若要在同一場調整設定，請按 **F8**，改好後按「接續本場」。
 

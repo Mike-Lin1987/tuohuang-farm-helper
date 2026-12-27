@@ -9,6 +9,8 @@ async function verifyNewJobs(browser, fixture) {
   const cases = [
     { job: '龍魔導', otherJob: '影武者', alternate: '火輪舞', opening: '閃電球' },
     { job: '影武者', otherJob: '龍魔導', alternate: '狂刃風暴', opening: '翔空落葉斬' },
+    { job: '機甲戰神', otherJob: '精靈遊俠', alternate: '加格林射擊', opening: '火箭衝擊', removal: '磁場' },
+    { job: '精靈遊俠', otherJob: '機甲戰神', alternate: '昇龍刺擊', opening: '落葉旋風射擊', removal: '獨角獸射擊' },
   ];
   const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
   try {
@@ -26,10 +28,11 @@ async function verifyNewJobs(browser, fixture) {
 
     await page.goto(fixtureFor(cases[0].job, 'camp'));
     await showSettings();
-    assert.equal(await selectJob.locator('option').count(), 14);
-    for (const { job, alternate, opening } of cases) {
+    assert.equal(await selectJob.locator('option').count(), 16);
+    for (const { job, alternate, opening, removal } of cases) {
       assert.equal(await selectJob.locator(`option[value="${job}"]`).textContent(), job);
       await selectJob.selectOption(job);
+      assert.equal(await panel.getByText('此職業需轉職卡解鎖。', { exact: true }).isVisible(), Boolean(removal));
       assert.equal(await selectOpening.inputValue(), '');
       assert.equal(await panel.locator('#farm-opening-second').inputValue(), '');
       assert.equal(await panel.locator('#farm-opening-third').inputValue(), '');
@@ -39,9 +42,17 @@ async function verifyNewJobs(browser, fixture) {
       assert.ok(options.includes(alternate) && options.includes(opening));
       assert.ok(!options.includes('迴旋斬'));
       await selectOpening.selectOption(opening);
+      if (removal) {
+        const priority = panel.locator('#farm-priority-add');
+        const remove = panel.locator('#farm-removal-add');
+        if (!await priority.isVisible()) await panel.locator('#farm-priority-summary').click();
+        if (!await remove.isVisible()) await panel.locator('#farm-removal-summary').click();
+        await priority.selectOption(alternate);
+        await remove.selectOption(removal);
+      }
     }
 
-    for (const { job, otherJob, alternate, opening } of cases) {
+    for (const { job, otherJob, alternate, opening, removal } of cases) {
       await page.goto(fixtureFor(job, 'camp'));
       await showSettings();
       await selectJob.selectOption(otherJob);
@@ -49,6 +60,10 @@ async function verifyNewJobs(browser, fixture) {
       await matchStatus(`請先在遊戲切換至「${otherJob}」。`);
       await selectJob.selectOption(job);
       assert.equal(await selectOpening.inputValue(), opening);
+      if (removal) {
+        assert.equal(await panel.locator('#farm-priority select').inputValue(), alternate);
+        assert.equal(await panel.locator('#farm-removal select').inputValue(), removal);
+      }
       const game = page.locator('#app');
       await game.getByRole('button', { name: '天賦', exact: true }).click();
       await panel.getByText('補充技能清單', { exact: true }).click();
@@ -78,7 +93,7 @@ async function verifyNewJobs(browser, fixture) {
       }
     }
     assert.deepEqual(errors, []);
-    console.log('Chromium fixture 通過：龍魔導與影武者的職業下拉、各自儲存技能、核對營地和天賦，以及依本局職業自動選卡。');
+    console.log('Chromium fixture 通過：職業下拉、四職業各自儲存技能、核對營地和天賦，以及依本局職業自動選卡。');
   } finally {
     await context.close();
   }

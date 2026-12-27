@@ -7,6 +7,7 @@
   const feed = $('.ix-feed');
   const announcement = $('.ix-ann');
   const modal = $('#modal');
+  const [mapWidth, mapHeight] = options.has('compact') ? [132, 104] : [311, 247];
   const fixture = {
     x: Number(options.get('x') || 250), y: Number(options.get('y') || 128),
     speed: Number(options.get('speed') || 39), directions: [], trace: [], collisions: 0, presses: 0, cards: 0,
@@ -41,18 +42,20 @@
   function sizeMap(replacement = false) {
     if (replacement) mini.replaceChildren(document.createElement('canvas'));
     canvas = mini.querySelector('canvas');
+    canvas.style.width = mini.style.width = `${mapWidth}px`;
+    canvas.style.height = mini.style.height = `${mapHeight}px`;
     mini.classList.toggle('big', fixture.zoom > 1);
     mini.style.transform = fixture.zoom > 1 ? `scale(${fixture.zoom})` : '';
     const device = Math.min(devicePixelRatio, 2);
-    canvas.width = Math.round(311 * device * fixture.zoom);
-    canvas.height = Math.round(247 * device * fixture.zoom);
+    canvas.width = Math.round(mapWidth * device * fixture.zoom);
+    canvas.height = Math.round(mapHeight * device * fixture.zoom);
     ctx = canvas.getContext('2d', { willReadFrequently: true });
     draw();
   }
 
   function draw() {
     if (!canvas.isConnected) return;
-    const pixelRatio = Math.min(devicePixelRatio, 2) * fixture.zoom ** 0.4;
+    const pixelRatio = Math.min(devicePixelRatio, 2) * Math.min(fixture.zoom, 1.3 * fixture.zoom ** 0.4);
     const w = canvas.width / pixelRatio;
     const h = canvas.height / pixelRatio;
     const scale = Math.min((w - 12) / 357, (h - 12) / 338);
@@ -103,7 +106,19 @@
       marker(490, 250, 4.5, '#1f1720', '#ff3b3b', 1);
       marker(468, 262, 3.4, '#1f1720', '#ff3b3b', 1);
     }
-    if (fixture.position !== 'missing') marker(fixture.x, fixture.y, 3, '#181820', '#fff', 1.2);
+    if (fixture.position === 'overlap') {
+      const halfPixel = value => (Math.floor(value * pixelRatio) + 0.5) / pixelRatio;
+      const x = halfPixel(mx(fixture.x));
+      const y = halfPixel(my(fixture.y));
+      paint(x - 4, y, 5, 5, 'rgba(12,16,24,.82)');
+      ctx.strokeStyle = '#55ffaa';
+      ctx.lineWidth = 2.3;
+      ctx.stroke();
+      paint(x, y, 3, 3, '#fff');
+      ctx.strokeStyle = 'rgba(0,0,0,.8)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    } else if (fixture.position !== 'missing') marker(fixture.x, fixture.y, 3, '#181820', '#fff', 1.2);
     if (fixture.position === 'double') marker(fixture.x + 19, fixture.y - 21, 3, '#181820', '#fff', 1.2);
     $('#pointers').replaceChildren(...fixture.vaults.filter(vault => vault.pointer &&
       vault.stage === 'ready' && Math.hypot(vault.x - fixture.x, vault.y - fixture.y) > 52).map(vault => {

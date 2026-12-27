@@ -52,16 +52,16 @@ async function runTrial(browser, { scenario, cap, map, startDifficulty = '普通
   }
 }
 
-async function verifyFutureResume(browser, wrongMap = false) {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 1250 } });
+async function verifyMapResume(browser, map, wrongMap = false) {
+  const dusk = map === '黃昏的勇士之村';
+  const page = await browser.newPage({ viewport: { width: 1100, height: 1250 }, deviceScaleFactor: dusk ? 1.25 : 1 });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const click = name => page.getByRole('button', { name, exact: true }).click();
   const wait = (locator, hasText, timeout = 6000) => locator.filter({ hasText }).waitFor({ timeout });
   try {
-    // 玩家與左側附近掉落都位於入口到中庭的可通行走廊。
-    const query = new URLSearchParams({ 'auto-resume-trial': 'hud', 'start-map': '未來之門',
-      'start-player-x': '0.25', 'native-mini': 'medium', 'result-ui': wrongMap ? 'wrong-map' : 'new' });
+    const query = new URLSearchParams({ 'auto-resume-trial': 'hud', 'start-map': map,
+      'start-player-x': '0.25', 'native-mini': dusk ? 'dusk' : 'medium', 'result-ui': wrongMap ? 'wrong-map' : 'new' });
     if (wrongMap) query.set('wrong-result-map', '時間神殿');
     await page.goto(`${fixture}?${query}`);
     const autoResume = panel(page).getByLabel('自動接續本場');
@@ -90,9 +90,9 @@ async function verifyFutureResume(browser, wrongMap = false) {
     } else assert.match(trace, /回營地/u);
     assert.equal(await controls.getAttribute('data-directions'), '');
     assert.deepEqual(errors, []);
-    console.log(`未來之門中途接續、選卡、拾取與${wrongMap ? '拒絕錯圖' : '結算回營'}通過`);
+    console.log(`${map}中途接續、選卡、拾取與${wrongMap ? '拒絕錯圖' : '結算回營'}通過`);
   } catch (cause) {
-    throw new Error(`未來之門接續未完成：${await status(page).textContent()}\n${await events(page).textContent()}`, { cause });
+    throw new Error(`${map}接續未完成：${await status(page).textContent()}\n${await events(page).textContent()}`, { cause });
   } finally {
     await page.close();
   }
@@ -121,8 +121,13 @@ async function verifyFutureResume(browser, wrongMap = false) {
       '查看 未來之門 的難度', '選擇難度 惡夢', '關閉 未來之門 的難度', '出發 惡夢 未來之門',
     ] });
     await runTrial(browser, { scenario: 'locked-map', map: '未來之門', cap: '煉獄', expected: [] });
-    await verifyFutureResume(browser);
-    await verifyFutureResume(browser, true);
+    await verifyMapResume(browser, '未來之門');
+    await verifyMapResume(browser, '未來之門', true);
+    const dusk = '黃昏的勇士之村';
+    await runTrial(browser, { scenario: 'current', map: dusk, cap: '', expected: [`選擇關卡 ${dusk}`, `出發 普通 ${dusk}`] });
+    await runTrial(browser, { scenario: 'locked-map', map: dusk, cap: '煉獄', expected: [] });
+    await verifyMapResume(browser, dusk);
+    await verifyMapResume(browser, dusk, true);
   } finally {
     await browser.close();
   }

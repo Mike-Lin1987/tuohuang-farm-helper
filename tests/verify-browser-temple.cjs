@@ -33,8 +33,8 @@ async function waitForEvent(page, event, timeout = 12000) {
   }
 }
 
-async function replay(browser, movement, trial, verify, prepare) {
-  const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
+async function replay(browser, movement, trial, verify, prepare, dpr = 1) {
+  const context = await browser.newContext({ viewport: { width: 1100, height: 1250 }, deviceScaleFactor: dpr });
   try {
     const autoResume = trial === 'boss-auto';
     await context.addInitScript(({ mode, automatic }) => {
@@ -50,6 +50,7 @@ async function replay(browser, movement, trial, verify, prepare) {
     if (movement === 'stationary-no-pickup') query.set('no-pickup', '1');
     if (movement === 'stationary-pickup') query.set('temple-dpr', '1');
     if (trial === 'boss-resume') query.set('temple-zoom', '1');
+    if (trial === 'boss-native') query.set('temple-native', '1');
     await page.goto(`${fixture}?${query}`);
     await prepare?.(page);
     const startsAtCamp = ['boss-route', 'boss-pickup-opening'].includes(trial);
@@ -61,6 +62,89 @@ async function replay(browser, movement, trial, verify, prepare) {
   } finally {
     await context.close();
   }
+}
+
+async function verifyNativeCameraOutline(page) {
+  await dispatch(page, 'lose-player');
+  await dispatch(page, { type: 'native-frame' });
+  const frames = await page.evaluate(() => {
+    const map = document.querySelector('.ix-mini canvas');
+    const { width, height } = map;
+    const terrain = map.getContext('2d').getImageData(0, 0, width, height);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const projection = TuohuangRules.templeProjection(width, height, 1);
+    const dot = (x, y) => {
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, 2 * Math.PI);
+      ctx.fillStyle = '#fff';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = 'rgba(0,0,0,.8)';
+      ctx.stroke();
+    };
+    const frame = (x, y, draw) => {
+      ctx.putImageData(terrain, 0, 0);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,.35)';
+      ctx.strokeRect(x - 6, y - 5, 12, 10);
+      draw?.(x, y);
+      const image = ctx.getImageData(0, 0, width, height);
+      const valid = TuohuangRules.templeMinimapMatches(image, projection);
+      const { player } = TuohuangRules.analyzeMinimap(image, null, 1, false, undefined, {}, true, true, false, false, valid);
+      return { valid, player };
+    };
+    return {
+      fragment: frame(33.125, 41.125, dot),
+      corner: frame(99.125, 43.875, dot),
+      frameOnly: frame(99.125, 43.875),
+      double: frame(33.125, 41.125, (x, y) => { dot(x, y); dot(x + 5, y); }),
+      potion: frame(99.125, 43.875, (x, y) => {
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(12,16,24,.82)';
+        ctx.fill();
+        ctx.lineWidth = 1.4;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+      }),
+    };
+  });
+  assert.deepEqual(frames, {
+    fragment: { valid: true, player: { x: 33 / 132, y: 41 / 104 } },
+    corner: { valid: true, player: { x: 99 / 132, y: 44 / 104 } },
+    frameOnly: { valid: true, player: null },
+    double: { valid: true, player: null },
+    potion: { valid: true, player: null },
+  });
+  await dispatch(page, 'restore-map');
+}
+
+async function verifyNativeRecovery(page, dpr) {
+  const status = panel(page).locator('[role=status]');
+  await movedAfter(page, 0);
+  await dispatch(page, { type: 'native-frame', marker: 'jump' });
+  await status.filter({ hasText: '等待重新辨識小地圖位置' }).waitFor({ timeout: 4500 });
+  await waitForReleasedKeys(page);
+  const jumping = await state(page);
+  await verifyStill(page, jumping, '小地圖只有一點但位置反覆劇烈跳動時保持停步');
+  await dispatch(page, { type: 'native-frame', marker: 'half' });
+  await movedAfter(page, jumping.presses);
+  await dispatch(page, { type: 'native-frame', zoom: 1.6, marker: 'double' });
+  await waitForReleasedKeys(page);
+  await status.filter({ hasText: '等待重新辨識小地圖位置' }).waitFor({ timeout: 4500 });
+  const ambiguous = await state(page);
+  await verifyStill(page, ambiguous, '縮放換畫布後雙白點維持停步');
+  await dispatch(page, 'wrong-map');
+  await dispatch(page, { type: 'native-frame', marker: 'half' });
+  await status.filter({ hasText: '等待核對時間神殿的小地圖地形' }).waitFor({ timeout: 4500 });
+  await verifyStill(page, ambiguous, '錯圖上有唯一白點仍維持停步');
+  await dispatch(page, { type: 'native-frame', zoom: 2.4, marker: 'half' });
+  await dispatch(page, 'restore-map');
+  await movedAfter(page, ambiguous.presses);
+  assert.equal(await page.evaluate(() => devicePixelRatio), dpr);
 }
 
 async function verifyRoute(page, movement) {
@@ -317,6 +401,12 @@ async function verify() {
     }
     if (!only || only === 'resume') await replay(browser, 'stationary-no-pickup', 'boss-resume', verifyResume);
     if (!only || only === 'auto') await replay(browser, 'stationary-no-pickup', 'boss-auto', verifyAutomaticResume);
+    if (!only || only === 'native') for (const dpr of [1, 1.25]) {
+      await replay(browser, 'patrol', 'boss-native', page => verifyNativeRecovery(page, dpr), async page => {
+        if (dpr === 1) await verifyNativeCameraOutline(page);
+        await dispatch(page, { type: 'native-frame', marker: 'half' });
+      }, dpr);
+    }
     if (!only || only === 'final') {
       await replay(browser, 'patrol', 'boss-final-late', verifyFinalStop);
       await replay(browser, 'stationary-no-pickup', 'boss-throne', page => verifyFinalStop(page, true));

@@ -190,7 +190,7 @@
                 <label>掛機職業<select id="farm-job"></select></label>
                 <label data-farm-only>關卡<select id="farm-map"></select></label>
               </div>
-              <p>先在遊戲切好職業。技能依職業儲存。</p>
+              <p>先在遊戲切好職業。技能依職業儲存。<span id="farm-job-change-hint" hidden>此職業需轉職卡解鎖。</span></p>
               <label data-farm-only>難度<select id="farm-difficulty"></select></label>
               <div class="paired openers">
                 <div class="opener-field"><label for="farm-opening">起手優先技能 1</label><select id="farm-opening"></select></div>
@@ -786,7 +786,7 @@
     if (!canvas || !hud.contains(canvas)) return false;
     if (state.probeCanvas === canvas && now - state.probedAt < 900) return false;
     Object.assign(state, { probedAt: now, probeCanvas: canvas });
-    const geometry = minimapGeometry(canvas);
+    const geometry = minimapGeometry(canvas, true);
     if (!geometry?.native) return false;
     try {
       const { width, height, pixelRatio } = geometry;
@@ -2415,7 +2415,7 @@
     return true;
   }
 
-  function minimapGeometry(canvas) {
+  function minimapGeometry(canvas, currentPaintScale = false) {
     const { width, height, clientWidth, clientHeight } = canvas;
     if (!width || !height || !clientWidth || !clientHeight) return null;
     const mini = canvas.closest('.ix-mini');
@@ -2429,7 +2429,9 @@
     const tolerance = 1 + Math.max(clientWidth, clientHeight) * dpr / 2000;
     if (!(factor >= 1) || Math.abs(width - clientWidth * backing) > tolerance ||
         Math.abs(height - clientHeight * backing) > tolerance) return null;
-    return { width, height, pixelRatio: dpr * factor ** 0.4, zoom: factor, native };
+    const basePaintScale = factor ** 0.4;
+    const paintScale = currentPaintScale ? Math.min(factor, 1.3 * basePaintScale) : basePaintScale;
+    return { width, height, pixelRatio: dpr * paintScale, zoom: factor, native };
   }
 
   function resetMinimapGeometry(before, after) {
@@ -2454,7 +2456,10 @@
   }
 
   function readMinimap(canvas, aquaPhase = null, includeImage = false, requireUniquePlayer = false, templeCandidate = false) {
-    const geometry = minimapGeometry(canvas);
+    const mapName = run.battleMap?.name;
+    const temple = mapName === '時間神殿' || templeCandidate;
+    const future = mapName === futureMap.name && futureBattle?.confirmed;
+    const geometry = minimapGeometry(canvas, temple || future || mapName === '黃昏的勇士之村');
     if (!geometry) return null;
     const old = run.minimapGeometry;
     const { width, height, pixelRatio, zoom, native } = geometry;
@@ -2462,7 +2467,7 @@
         zoom !== old.zoom || native !== old.native)) resetMinimapGeometry(old, geometry);
     run.minimapGeometry = geometry;
     if (run.minimap !== canvas) {
-      if (futureBattle?.confirmed && run.minimap) {
+      if ((temple || future) && run.minimap) {
         hold([]);
         run.playerRecovery = { sample: null };
       }
@@ -2482,22 +2487,20 @@
     run.context.globalCompositeOperation = 'copy';
     run.context.drawImage(canvas, 0, 0);
     const image = run.context.getImageData(0, 0, canvas.width, canvas.height);
-    const mapName = run.battleMap?.name;
-    const temple = mapName === '時間神殿' || templeCandidate;
-    const future = mapName === futureMap.name && futureBattle?.confirmed;
     let field = null;
     if (mapName) field = centralMaps.get(mapName)?.(image, pixelRatio, true) ?? null;
     else for (const project of centralMaps.values()) {
       field = project(image, pixelRatio, false);
       if (field) break;
     }
-    const previous = requireUniquePlayer || field || native || future || run.playerRecovery || (temple && !run.templeOpening) ? null
-      : run.templeOpening ? run.position ?? null : run.position;
     const templeProjection = temple && rules.templeProjection(width, height, pixelRatio);
     const confirmedTemple = Boolean(templeProjection && rules.templeMinimapMatches(image, templeProjection));
+    const previous = requireUniquePlayer || field || native || future || run.playerRecovery || (temple && !run.templeOpening) ? null
+      : run.templeOpening ? run.position ?? null : run.position;
     const marks = rules.analyzeMinimap(image, previous, pixelRatio, !run.battleMap || run.battleMap.name === '龍之谷',
       mapName === '水世界' ? aquaPhase : undefined, run.minimapWork, Boolean(field) || native || future,
-      native || future || confirmedTemple, future);
+      native || future || confirmedTemple, future, false, confirmedTemple);
+    if (temple && !confirmedTemple) marks.player = null;
     if (includeImage) marks.image = image;
     marks.field = field;
     marks.geometry = geometry;
@@ -2590,7 +2593,7 @@
     return sample.count >= minimapRecoverySamples ? player : null;
   }
 
-  function waitForMinimapPlayer(now) {
+  function waitForMinimapPlayer(now, message) {
     hold([]);
     if (!run.missingAt) {
       run.missingAt = now;
@@ -2601,8 +2604,8 @@
     if (run.aquaBoss) run.aquaBoss.standingSince = 0;
     resetFutureMovement();
     resetTempleMovement();
-    report(run.config.stationary ? '原地站樁，等待辨識小地圖位置。' :
-      '小地圖位置暫時無法辨識，已停步，等待重新辨識小地圖位置。');
+    report(message ?? (run.config.stationary ? '原地站樁，等待辨識小地圖位置。' :
+      '小地圖位置暫時無法辨識，已停步，等待重新辨識小地圖位置。'));
   }
 
   function pauseAfterPickup(now) {
@@ -3128,11 +3131,11 @@
       return waitForMinimapPlayer(now);
     }
     const field = marks.field;
+    if (!run.templeOpening && (temple || templeCandidate) && (!marks.templeProjection || (templeCandidate && field))) {
+      run.playerRecovery = { sample: null };
+      return waitForMinimapPlayer(now, '等待核對時間神殿的小地圖地形，已停步。');
+    }
     if (templeCandidate) {
-      if (!marks.templeProjection || field) {
-        hold([]);
-        return report('等待核對時間神殿的小地圖地形，已停步。');
-      }
       run.battleMap = rules.maps.find(map => map.name === '時間神殿');
       temple = true;
       saveCheckpoint(false);
@@ -3158,7 +3161,7 @@
     }
     let position = marks.player;
     if (requireUniquePlayer || run.playerRecovery) position = confirmMinimapPlayer(position, now);
-    else if (recoverPlayer && (run.missingAt || field || future) && position && run.position &&
+    else if (recoverPlayer && (run.missingAt || field || future || temple) && position && run.position &&
         distance(position, run.position) > minimapContinuityDistance) {
       // 舊座標只用於連續追蹤；較大的跳點必須從下一幀起重新核對是否唯一。
       run.playerRecovery = { sample: null };

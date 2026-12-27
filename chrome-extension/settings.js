@@ -33,6 +33,7 @@
     const autoResume = field('farm-auto-resume');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
+    const jobChangeHint = field('farm-job-change-hint');
     const map = field('farm-map');
     const difficulty = field('farm-difficulty');
     const openers = ['farm-opening', 'farm-opening-second', 'farm-opening-third', 'farm-opening-fourth'].map(field);
@@ -206,6 +207,7 @@
 
     function showPlan() {
       plan = skillPlan(job.value, preferences.plans?.[job.value]);
+      jobChangeHint.hidden = !['機甲戰神', '精靈遊俠'].includes(job.value);
       showSkills();
     }
 

@@ -35,9 +35,21 @@ async function verifyRasterPlayer(browser) {
         ctx.lineWidth = 1.2;
         ctx.stroke();
       };
+      const overlap = () => {
+        ctx.beginPath();
+        ctx.arc(12.5, 16.5, 5, 0, 2 * Math.PI);
+        ctx.fillStyle = 'rgba(12,16,24,.82)';
+        ctx.fill();
+        ctx.strokeStyle = '#55ffaa';
+        ctx.lineWidth = 2.3;
+        ctx.stroke();
+        marker(16.5, 16.5);
+      };
       return {
         single: frame(() => marker(16.5, 16.5)),
         ordinary: frame(() => marker(16.5, 16.5), false),
+        overlap: frame(overlap),
+        overlapPair: frame(() => { overlap(); marker(28.5, 21.5); }),
         near: frame(() => { marker(16.5, 16.5); marker(20.5, 16.5); }),
         separated: frame(() => { marker(16.5, 16.5); marker(28.5, 21.5); }),
         frame: frame(() => {
@@ -55,7 +67,7 @@ async function verifyRasterPlayer(browser) {
       };
     });
     assert.deepEqual(frames, { single: { x: 16.5 / 44, y: 16.5 / 44 },
-      ordinary: null, near: null, separated: null, frame: null, ring: null });
+      ordinary: null, overlap: { x: 16.5 / 44, y: 16.5 / 44 }, overlapPair: null, near: null, separated: null, frame: null, ring: null });
   } finally {
     await page.close();
   }
@@ -139,25 +151,44 @@ async function waitForPosition(page, x, y, radius, timeout = 25000) {
 
 async function verifyWestVault(browser) {
   await withReplay(browser, { query: { speed: 39 } }, async page => {
+    const state = () => page.evaluate(() => {
+      const { x, y, directions, presses } = window.futureReplay;
+      return { x, y, directions, presses };
+    });
+    const waitForWestVault = async () => {
+      await status(page).filter({ hasText: /精靈基地藍圈(?:，等待遊戲確認開庫|尚未收到開庫確認)/u })
+        .waitFor({ timeout: 6500 });
+      const stopped = await state();
+      // 藍圈半長軸 10、半短軸 6；各軸容差 0.75 約為這個畫布的半個像素。
+      const dx = Math.max(0, Math.abs(stopped.x - 198) - 0.75);
+      const dy = Math.max(0, Math.abs(stopped.y - 338) - 0.75);
+      assert.ok((dx / 10) ** 2 + (dy / 6) ** 2 <= 1, `停步位置不在藍圈：${JSON.stringify(stopped)}`);
+      assert.deepEqual(stopped.directions, []);
+      return stopped;
+    };
     await start(page).click();
     await page.evaluate(() => window.futureReplay.guard(0));
     await waitForPosition(page, 222, 335, 12);
     assert.match(await status(page).textContent(), /精靈基地/u);
+    const byGuard = await state();
+    assert.ok(byGuard.presses > 0);
     await page.evaluate(() => window.futureReplay.ready(0, 'pointer'));
-    await waitForPosition(page, 198, 338, 7);
+    const inVault = await waitForWestVault();
+    assert.ok(inVault.presses > byGuard.presses);
     await page.evaluate(() => {
       window.futureReplay.clearHints();
       window.futureReplay.decoy = true;
       window.futureReplay.charge(12);
     });
     await page.waitForTimeout(850);
-    assert.equal(await page.evaluate(() => window.futureReplay.directions.length), 0);
-    assert.match(await status(page).textContent(), /精靈基地.*藍圈/u);
+    assert.deepEqual(await waitForWestVault(), inVault);
     await page.evaluate(() => Object.assign(window.futureReplay, { x: 218, y: 345 }));
-    await waitForPosition(page, 198, 338, 9, 6500);
-    await status(page).filter({ hasText: '等待遊戲確認開庫' }).waitFor({ timeout: 4500 });
+    await page.waitForFunction(count => window.futureReplay.presses > count, inVault.presses, { timeout: 6500 });
+    const returned = await waitForWestVault();
     await page.evaluate(() => window.futureReplay.open(0));
     await status(page).filter({ hasText: '原地站樁' }).waitFor({ timeout: 2800 });
+    await page.waitForTimeout(550);
+    assert.deepEqual(await state(), returned, '開庫後應在原處保持停鍵');
   });
   console.log('站樁拾取從出生走到西側守衛，再到藍圈等遊戲確認。');
 }
@@ -268,6 +299,48 @@ async function verifyFinale(browser) {
   console.log('尾王優先於南庭，經折廊抵達。選卡、白點歧義、縮放、暫停和結算均放鍵。');
 }
 
+async function verifyRasterRecovery(browser) {
+  for (const dpr of [1, 1.25]) {
+    const query = { x: 275, y: 353, ...(dpr === 1.25 ? { compact: 1 } : {}) };
+    await withReplay(browser, { query, dpr }, async page => {
+      await page.evaluate(() => {
+        window.futureReplay.position = 'overlap';
+        window.futureReplay.ready(1);
+      });
+      await start(page).click();
+      await page.waitForFunction(() => window.futureReplay.presses > 0, null, { timeout: 4000 });
+      await page.evaluate(() => {
+        window.futureReplay.position = 'double';
+        window.futureReplay.resize(1.6, true);
+      });
+      await status(page).filter({ hasText: /等待(?:重新)?辨識小地圖位置/u }).waitFor({ timeout: 4000 });
+      const stopped = await page.evaluate(() => window.futureReplay.presses);
+      await page.waitForTimeout(600);
+      assert.deepEqual(await page.evaluate(() => [window.futureReplay.presses, window.futureReplay.directions]), [stopped, []]);
+      await page.evaluate(() => {
+        window.futureReplay.position = 'overlap';
+        window.futureReplay.resize(1, true);
+      });
+      await page.waitForFunction(count => window.futureReplay.presses > count, stopped, { timeout: 5000 });
+      await waitForPosition(page, 345, 334, 10);
+    });
+  }
+  console.log('玩家白點與裝備重疊仍能走到武器庫，非整數縮放後雙白點停步，回到唯一白點後重獲。');
+}
+
+async function verifyZoomedVaultMarker(browser) {
+  await withReplay(browser, { query: { x: 275, y: 353 }, dpr: 1.25 }, async page => {
+    await page.evaluate(() => {
+      window.futureReplay.ready(1, 'map');
+      window.futureReplay.resize(2.4, true);
+    });
+    await start(page).click();
+    await status(page).filter({ hasText: '沿路線前往武器庫藍圈' }).waitFor({ timeout: 5000 });
+    await waitForPosition(page, 345, 334, 10);
+  });
+  console.log('非整數 DPR 的新版放大畫布可從小地圖標記辨識武器庫。');
+}
+
 async function verifyGuards(browser) {
   await withReplay(browser, { query: { intro: '未來之門' },
     settings: { movement: 'stationary-no-pickup' } }, async page => {
@@ -353,6 +426,8 @@ async function verify() {
   try {
     const selected = process.env.TUOHUANG_FUTURE_CASE;
     if (!selected || selected === 'raster') await verifyRasterPlayer(browser);
+    if (!selected || selected === 'raster-recovery') await verifyRasterRecovery(browser);
+    if (!selected || selected === 'zoomed-vault-marker') await verifyZoomedVaultMarker(browser);
     if (!selected || selected === 'resume') await verifyResume(browser);
     if (!selected || selected === 'west') await verifyWestVault(browser);
     if (!selected || selected === 'east') await verifyEastVault(browser);
