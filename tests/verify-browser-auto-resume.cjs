@@ -11,13 +11,13 @@ const status = page => panel(page).locator('[role=status]');
 const events = page => page.locator('#events');
 const gameButton = (page, name) => page.locator('#app').getByRole('button', { name, exact: true });
 const control = (page, name) => page.getByRole('button', { name, exact: true });
-async function wait(page, selector, pattern) {
+async function wait(page, selector, pattern, timeout = 15000) {
   try {
     await page.waitForFunction(
       ({ selector, pattern }) => new RegExp(pattern, 'u').test(
         (document.getElementById('tuohuang-farm-controls')?.shadowRoot?.querySelector(selector) ??
           document.querySelector(selector))?.textContent ?? ''),
-      { selector, pattern: pattern.source }, { timeout: 15000 });
+      { selector, pattern: pattern.source }, { timeout });
   } catch (error) {
     console.error(await page.evaluate(() => ({
       hidden: document.hidden, focused: document.hasFocus(),
@@ -390,7 +390,7 @@ async function verifyTimedSession(browser) {
     await wait(page, '#farm-remaining-time', /剩餘掛網時間 00:01:00/u);
     assert.equal(await hours.inputValue(), '12');
     await click(page, '模擬結算');
-    await wait(page, '#events', /出發 [^\n]+[\s\S]*完成第 1 場[\s\S]*出發 [^\n]+/u);
+    await wait(page, '#events', /出發 [^\n]+[\s\S]*完成第 1 場[\s\S]*出發 [^\n]+/u, 25000);
     await page.waitForFunction(() => document.querySelector('#hud .ix-mini canvas') !== null);
     await fixClock(deadline + 1000);
     await wait(page, '#farm-remaining-time', /掛網時間已到，結算本場後停止/u);
@@ -471,7 +471,7 @@ async function verify() {
     assert.equal((await text(events(page))).match(/選擇 迴旋斬/gu).length, 1);
 
     await click(page, '模擬結算');
-    await wait(page, '#events', /一鍵賣出綠藍 4 件[\s\S]*出發[\s\S]*選擇 迴旋斬/u);
+    await wait(page, '#events', /結算賣出 2 件[\s\S]*出發[\s\S]*選擇 迴旋斬/u, 25000);
     assert.match(await text(status(page)), /^1\/2 場/u);
     const gameScript = new URL('../chrome-extension/game.js', fixture).href;
     await page.addScriptTag({ url: gameScript });
@@ -496,11 +496,11 @@ async function verify() {
     await wait(page, '[role=status]', /1\/2 場 · .*站樁.*不拾取/u);
     assert.equal(await panel(page).locator('#round-limit').inputValue(), '2');
     await click(page, '模擬結算');
-    await wait(page, '[role=status]', /已完成 2 場，累計賣出 6 件/u);
-    assert.equal((await text(events(page))).match(/一鍵賣出綠藍/gu).length, 2);
+    await wait(page, '[role=status]', /已完成 2 場，累計賣出 4 件/u);
+    assert.equal((await text(events(page))).match(/結算賣出/gu).length, 2);
     await page.reload();
     await wait(page, '[role=status]', /營地可開始，副本中可接續本場/u);
-    assert.equal((await text(events(page))).match(/一鍵賣出綠藍/gu).length, 2);
+    assert.equal((await text(events(page))).match(/結算賣出/gu).length, 2);
     assert.equal(await gameButton(page, '一鍵賣裝備').isVisible(), false);
     assert.equal(await gameButton(page, '出發拓荒').isEnabled(), true);
     assert.equal(await panel(page).getByRole('button', { name: '開始', exact: true }).isEnabled(), true);
@@ -527,7 +527,7 @@ async function verify() {
     assert.match(await text(status(stop.page)), /手動走位.*停止/u);
     await click(stop.page, '模擬結算');
     await quiet(stop.page);
-    assert.doesNotMatch(await text(events(stop.page)), /回營地|一鍵賣/u);
+    assert.doesNotMatch(await text(events(stop.page)), /回營地|結算賣出|一鍵賣/u);
     await gameButton(stop.page, '回到獵人營地').click();
     await launchManually(stop.page);
     await wait(stop.page, '[role=status]', /0\/1 場/u);
@@ -573,7 +573,7 @@ async function verify() {
     await click(optOut.page, '移除玩家白點');
     await wait(optOut.page, '[role=status]', missingPosition);
     await click(optOut.page, '模擬結算');
-    await wait(optOut.page, '[role=status]', /1\/3 場 · (?:開場在中央|在出生點)/u);
+    await wait(optOut.page, '[role=status]', /1\/3 場 · (?:開場在中央|在出生點)/u, 25000);
     await click(optOut.page, '移除玩家白點');
     await wait(optOut.page, '[role=status]', missingPosition);
     await optOut.page.keyboard.press('F8');

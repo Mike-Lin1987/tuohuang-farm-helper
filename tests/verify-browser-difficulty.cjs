@@ -20,6 +20,7 @@ async function runTrial(browser, { scenario, cap, map, startDifficulty = '普通
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ difficulty }));
     }, cap);
     const query = new URLSearchParams({ 'new-difficulty': scenario, 'quick-rounds': '', 'start-difficulty': startDifficulty });
+    if (scenario === 'progression') query.set('result-ui', 'native-again');
     if (map) query.set('difficulty-map', map);
     await page.goto(`${fixture}?${query}`);
     if (map) {
@@ -41,7 +42,9 @@ async function runTrial(browser, { scenario, cap, map, startDifficulty = '普通
     } catch (cause) {
       throw new Error(`${scenario} 未完成：${await status(page).textContent()}\n${await events(page).textContent()}`, { cause });
     }
-    const interactions = (await events(page).textContent()).split('\n').filter(line =>
+    const trace = await events(page).textContent();
+    if (scenario === 'progression') assert.doesNotMatch(trace, /^結算再打一場 /mu);
+    const interactions = trace.split('\n').filter(line =>
       /^(?:誤點|選擇關卡|查看 |選擇難度|關閉 .* 的難度|出發 )/u.test(line));
     assert.deepEqual(interactions, expected);
     assert.equal(await panel(page).locator('#farm-difficulty').inputValue(), cap);

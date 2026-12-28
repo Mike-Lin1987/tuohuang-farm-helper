@@ -1,6 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const commission = require('../chrome-extension/commission.js');
+const merchant = require('../chrome-extension/merchant.js');
+
+test('新版委託只接受明確模式，委託販售依上限決定是否鎖戒', () => {
+  assert.equal(commission.commissionMode('camp-confirmed-v062'), commission.campMode);
+  for (const value of [true, false, 'true', ['camp-confirmed-v062'], null, undefined]) {
+    assert.equal(commission.commissionMode(value), 'off');
+  }
+  assert.equal(merchant.requiresRingAudit({ reboot: false, saleCeiling: 'blue' }, true), false);
+  assert.equal(merchant.requiresRingAudit({ reboot: false, saleCeiling: 'purple' }, true), true);
+  assert.equal(merchant.requiresRingAudit({ reboot: false, saleCeiling: 'gold' }, true), true);
+});
 
 function element({ classes = '', text = '', id, nodes = {}, src, attributes = {} } = {}) {
   const names = classes.split(' ').filter(Boolean);
@@ -40,7 +51,7 @@ function choice(uid, index, tier, { on, src = '/item.png', affixed } = {}) {
 function board(overrides = {}, count = 9, choices = []) {
   const cards = Array.from({ length: count }, (_, id) => overrides[id] ?? card(id, id < 5 ? { lit: true } : { hidden: true }));
   const view = element({ nodes: {
-    '.u2q-board .u2q-cells': [element({ nodes: { ':scope > button.u2q-cell[data-c]': cards } })],
+    '.u2q-board .u2q-cells': [element({ nodes: { ':scope > button.u2q-cell': cards } })],
     'button.u2s-x[data-act="x"][aria-label="關閉"]': [element()],
     '.u2q-board > header > .u2q-bar.pk': choices.length ? [element({ nodes: {
       ':scope > em': [element({ text: '交哪一件' })], ':scope > button': choices,
@@ -63,6 +74,11 @@ function startBoard() {
   return state;
 }
 
+function observeEmptyBoard(state, screen) {
+  assert.equal(settle(state, screen, 300).type, 'wait');
+  return commission.next(state, screen, 8200);
+}
+
 function arm(state, screen, at) {
   const select = settle(state, screen, at);
   assert.equal(select.type, 'select');
@@ -73,6 +89,7 @@ function arm(state, screen, at) {
 
 test('委託板必須完整識別九格，合法隱藏格與已蓋章格可一起讀取', () => {
   assert.equal(board({}, 8).board, null);
+  assert.equal(board({}, 10).board, null);
   assert.equal(board({ 6: card(5) }).board, null);
   assert.equal(board({ 5: card(5, { tier: 1, action: '未知' }) }).board, null);
   assert.equal(board().board.completed.length, 5);
@@ -85,13 +102,13 @@ test('只選單件綠藍紫裝，保留金紅裝、卷軸、活動資金、多�
     2: card(2, { name: '卷軸', ready: true }), 3: card(3, { tier: 1, name: 'Reboot海賊之戒' }),
     4: card(4, { tier: 0, count: '2/2' }), 5: card(5, { name: '已鎖裝備' }), 8: card(8, { tier: 4 }),
   };
-  assert.equal(settle(startBoard(), board(excluded), 300).type, 'close');
+  assert.equal(observeEmptyBoard(startBoard(), board(excluded)).type, 'close');
   const eligible = { ...excluded, 6: card(6, { tier: 2, name: '月靈戟' }), 7: card(7, { tier: 1 }) };
   assert.equal(settle(startBoard(), board(eligible), 300).target.id, '6');
   const unlocked = board({ 5: card(5, { tier: 1 }) });
   const locked = board({ 5: card(5, { tier: 1, locked: true }) });
   assert.notEqual(locked.board.key, unlocked.board.key);
-  assert.equal(settle(startBoard(), locked, 300).type, 'close');
+  assert.equal(observeEmptyBoard(startBoard(), locked).type, 'close');
 });
 
 test('同名款式按最低品階選擇，明確釘住 UID，重新排序與同名換圖不會誤判', () => {
@@ -129,9 +146,10 @@ test('同名款式按最低品階選擇，明確釘住 UID，重新排序與同�
 
 test('首點金裝只用來查候選，沒有可交裝備時安全略過；最低階只有詞條時停在委託', () => {
   const state = startBoard();
-  arm(state, board({ 5: card(5, { tier: 3 }), 6: card(6, { tier: 2 }) }), 300);
-  const opened = board({ 5: card(5, { tier: 3, selected: true, armed: true }), 6: card(6, { tier: 2 }) });
-  const following = settle(state, opened, 600);
+  arm(state, board({ 5: card(5, { tier: 3 }) }), 300);
+  const inspected = card(5, { tier: 3, selected: true, armed: true });
+  assert.equal(settle(state, board({ 5: inspected }), 600).type, 'wait');
+  const following = settle(state, board({ 5: inspected, 6: card(6, { tier: 2 }) }), 6600);
   assert.equal(following.type, 'select');
   assert.equal(following.target.id, '6');
 
@@ -273,6 +291,24 @@ test('超過 350ms 才提交同一個已確認候選，驗收準確蓋章後讀�
   assert.equal(settle(state, acknowledged, 1150).target.id, '6');
 });
 
+test('交付或略過金裝後仍以首次開板滿八秒才准關板', () => {
+  const state = startBoard();
+  arm(state, board({ 5: card(5, { tier: 0 }) }), 300);
+  const armed = board({ 5: card(5, { tier: 0, selected: true, armed: true }) });
+  assert.equal(settle(state, armed, 900).type, 'submit');
+  commission.move(state, 'verify', 1100);
+  const stamped = board({ 5: card(5, { lit: true }) });
+  assert.deepEqual(settle(state, stamped, 1200).progress, { completed: 6, delivered: 1 });
+  assert.equal(settle(state, stamped, 1500).type, 'wait');
+  assert.equal(commission.next(state, stamped, 8200).type, 'close');
+
+  const goldOnly = startBoard();
+  arm(goldOnly, board({ 5: card(5, { tier: 3 }) }), 300);
+  const untouched = board({ 5: card(5, { tier: 3, selected: true, armed: true }) });
+  assert.equal(settle(goldOnly, untouched, 900).type, 'wait');
+  assert.equal(commission.next(goldOnly, untouched, 8200).type, 'close');
+});
+
 test('重選須重新等超過 350ms，首擊的原始截止仍生效', () => {
   const ready = board({ 5: card(5, { tier: 1 }) });
   const confirmation = board({ 5: card(5, { tier: 1, selected: true, armed: true }) });
@@ -332,9 +368,24 @@ test('入口、板面或關板驗收逾時會停止，關板後營地穩定才�
   assert.equal(commission.next(late, board(), 8100).type, 'wait');
   assert.equal(commission.next(late, board(), 8350).type, 'stop');
   const closing = startBoard();
-  const close = settle(closing, board(), 300);
+  const close = observeEmptyBoard(closing, board());
   assert.equal(close.type, 'close');
-  commission.move(closing, close.stage, 500);
-  assert.equal(settle(closing, camp, 600).type, 'done');
-  assert.equal(commission.next(closing, board(), 8501).type, 'stop');
+  commission.move(closing, close.stage, 8200);
+  assert.equal(settle(closing, camp, 8300).type, 'done');
+  assert.equal(commission.next(closing, board(), 16201).type, 'stop');
+});
+
+test('初次沒有可交裝備時觀察滿八秒，舊九格可在首點前更新', () => {
+  const full = board(Object.fromEntries([5, 6, 7, 8].map(id => [id, card(id, { lit: true })])));
+  const empty = startBoard();
+  assert.equal(settle(empty, full, 300).type, 'wait');
+  assert.equal(commission.next(empty, full, 8199).type, 'wait');
+  assert.equal(commission.next(empty, full, 8250).type, 'close');
+
+  const refreshing = startBoard();
+  assert.equal(settle(refreshing, full, 300).type, 'wait');
+  const ready = board({ 5: card(5, { tier: 1 }) });
+  const choice = settle(refreshing, ready, 6800);
+  assert.equal(choice.type, 'select');
+  assert.deepEqual(choice.progress, { completed: 5, delivered: 0 });
 });

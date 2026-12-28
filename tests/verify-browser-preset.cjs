@@ -52,6 +52,185 @@ const preferences = page => page.evaluate(() => JSON.parse(localStorage.getItem(
 const readGamePreferences = page => page.evaluate(() => JSON.parse(localStorage.getItem('fixture-preset-settings')));
 const waitForText = (locator, text) => locator.filter({ hasText: text }).waitFor();
 
+const showConfig = page => panel(page).getByText('職業、技能與關卡', { exact: true }).click();
+const applyBuild = page => panel(page).getByRole('button', { name: '套用推薦', exact: true });
+const buildStyle = page => panel(page).getByLabel('拳霸流派', { exact: true });
+const restoreBuild = page => panel(page).getByRole('button', { name: '還原套用前設定' });
+const readBuild = page => panel(page).evaluate(host => {
+  const values = selector => [...host.shadowRoot.querySelectorAll(selector)].map(input => input.value);
+  return { opening: values('.openers select'), skills: values('#farm-priority select'),
+    remove: values('#farm-removal select'), movement: values('#farm-movement')[0] };
+});
+
+async function verifyRecommendations(browser) {
+  const context = await openContext(browser, { width: 390, height: 480 });
+  try {
+    const { page, errors } = await open(context, 'normal');
+    await showConfig(page);
+    const before = await preferences(page);
+    const gameBefore = await readGamePreferences(page);
+    const original = await readBuild(page);
+    const shadow = {
+      opening: ['瞬步連擊', '楓幣炸彈', '神偷流派', '震盪爆'],
+      skills: ['楓幣炸彈', '神偷流派', '震盪爆', '千閃流派', '瞬步連擊'],
+      remove: ['落葉斬', '迴旋斬'], movement: 'stationary-pickup',
+    };
+    assert.equal(await applyBuild(page).isVisible(), true, '暗影神偷應提供套用推薦');
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), shadow);
+    assert.match(await panel(page).locator('#farm-build-preview').innerText(), /已套用.*略過 致命暗殺/u);
+    assert.match(await panel(page).locator('#farm-summary-detail').innerText(), /原地站樁拾取/u);
+    const after = await preferences(page);
+    for (const key of Object.keys(before).filter(key => !['plans', 'movement', 'stationary'].includes(key))) {
+      assert.deepEqual(after[key], before[key], key);
+    }
+    assert.equal(after.stationary, true);
+    assert.deepEqual(await readGamePreferences(page), gameBefore);
+    assert.equal(await panel(page).locator('#stop').isDisabled(), true);
+    assert.equal(await restoreBuild(page).isVisible(), true, '應可還原套用前的手動設定');
+    await applyBuild(page).click();
+    await restoreBuild(page).click();
+    assert.deepEqual(await readBuild(page), original, '重複套用相同推薦仍可還原');
+    assert.deepEqual((await preferences(page)).plans, before.plans);
+    await applyBuild(page).click();
+    await page.reload();
+    await showConfig(page);
+    assert.deepEqual(await readBuild(page), shadow);
+    const preview = panel(page).locator('#farm-build-preview');
+    assert.match(await preview.innerText(), /使用中/u, '重新載入後要能辨識仍在使用的配法');
+    assert.equal(await buildStyle(page).isVisible(), false);
+    const job = panel(page).locator('#farm-job');
+    await job.selectOption('拳霸');
+    assert.equal((await readBuild(page)).movement, 'patrol', '尚未套用推薦的職業保留共用走位');
+    assert.equal(await buildStyle(page).isVisible(), true, '拳霸須有可切換的流派');
+    const giant = {
+      opening: ['閃.連殺', '元氣彈', '巨彈碾壓', '旋風連殺'],
+      skills: ['颱風眼', '元氣彈', '巨彈碾壓', '旋風連殺', '閃.連殺'],
+      remove: ['衝擊拳', '魔龍降臨'], movement: 'patrol',
+    };
+    const bounce = {
+      opening: ['閃.連殺', '旋風連殺', '颱風眼', '元氣彈'],
+      skills: ['彈躍氣彈', '氣彈迴旋', '元氣彈', '鬥神降臨', '鬥神恩惠', '疾風鬥神'],
+      remove: ['衝擊拳', '魔龍降臨'], movement: 'stationary-pickup',
+    };
+    assert.deepEqual(await buildStyle(page).locator('option').allTextContents(), ['巨彈打王', '彈躍續航']);
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), giant);
+    const beforePreview = await preferences(page);
+    assert.equal(beforePreview.stationary, false);
+    await buildStyle(page).selectOption({ label: '彈躍續航' });
+    assert.match(await preview.innerText(), /預覽.*原地站樁拾取/u);
+    assert.deepEqual(await readBuild(page), giant);
+    assert.deepEqual(await preferences(page), beforePreview, '下拉預覽不應覆寫設定');
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), bounce);
+    await restoreBuild(page).click();
+    assert.deepEqual(await readBuild(page), giant);
+    assert.equal(await buildStyle(page).inputValue(), '巨彈打王');
+    await buildStyle(page).selectOption({ label: '彈躍續航' });
+    await applyBuild(page).click();
+    await page.reload();
+    await showConfig(page);
+    assert.equal(await buildStyle(page).locator('option:checked').textContent(), '彈躍續航');
+    assert.deepEqual(await readBuild(page), bounce);
+    await buildStyle(page).selectOption({ label: '巨彈打王' });
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), giant);
+    assert.deepEqual((await preferences(page)).plans.暗影神偷, after.plans.暗影神偷);
+    await job.selectOption('英雄');
+    assert.equal(await applyBuild(page).isVisible(), false);
+    const movement = panel(page).locator('#farm-movement');
+    await movement.selectOption('stationary-no-pickup');
+    await job.selectOption('暗影神偷');
+    assert.deepEqual(await readBuild(page), shadow);
+    await job.selectOption('拳霸');
+    assert.deepEqual(await readBuild(page), giant);
+    await movement.selectOption('stationary-pickup');
+    await job.selectOption('英雄');
+    assert.equal(await movement.inputValue(), 'stationary-no-pickup');
+    await page.reload();
+    await showConfig(page);
+    await job.selectOption('拳霸');
+    assert.deepEqual(await readBuild(page), { ...giant, movement: 'stationary-pickup' });
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), giant);
+    await panel(page).locator('#farm-opening-fourth').selectOption('');
+    assert.equal(await restoreBuild(page).isVisible(), false, '手動修改後不得還原舊快照');
+    assert.match(await preview.innerText(), /預覽/u);
+    await panel(page).locator('#farm-opening-fourth').selectOption('旋風連殺');
+    assert.deepEqual(await readBuild(page), giant);
+    const mode = panel(page).locator('#farm-mode');
+    await mode.selectOption('challenge-battle');
+    await buildStyle(page).selectOption('彈躍續航');
+    assert.match(await panel(page).locator('#farm-build-preview').innerText(), /專用走位/u);
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), { ...bounce, movement: 'patrol' }, '挑戰副本不覆寫隱藏的普通走位');
+    await mode.selectOption('normal');
+    assert.equal(await movement.inputValue(), 'patrol');
+    await mode.selectOption('reboot');
+    await applyBuild(page).click();
+    assert.deepEqual(await readBuild(page), bounce);
+    assert.equal(await panel(page).locator('#farm-map').inputValue(), '冒險者修練場3');
+    const reboot = await preferences(page);
+    assert.equal(reboot.mode, 'reboot');
+    assert.equal(reboot.map, before.map);
+    assert.equal(reboot.saleCeiling, before.saleCeiling);
+    assert.equal(await panel(page).evaluate(host => {
+      const box = host.shadowRoot.getElementById('farm-recommendation');
+      return box.scrollWidth <= box.clientWidth + 1;
+    }), true);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
+}
+
+async function verifyBuildHands(browser) {
+  for (const [job, style, stationary, expected] of [
+    ['暗影神偷', '', true, ['瞬步連擊', '楓幣炸彈', '神偷流派', '震盪爆']],
+    ['拳霸', '巨彈打王', false, ['閃．連殺', '元氣彈', '巨彈碾壓']],
+    ['拳霸', '彈躍續航', true, ['閃．連殺', '旋風連殺', '颱風眼', '元氣彈', '彈躍氣彈']],
+  ]) {
+    const context = await openContext(browser);
+    try {
+      const { page, errors } = await open(context, 'normal');
+      const ui = panel(page);
+      await showConfig(page);
+      const jobSelect = ui.locator('#farm-job');
+      await jobSelect.selectOption(job);
+      if (style) await buildStyle(page).selectOption(style);
+      await applyBuild(page).click();
+      // 面板停在別的職業時，接續仍須使用副本內角色的技能和走位。
+      await jobSelect.selectOption('英雄');
+      await ui.locator('#farm-movement').selectOption('stationary-no-pickup');
+      await page.goto(`${origin}/tests/browser-fixture.html?job=${encodeURIComponent(job)}&job-cards=battle`);
+      assert.equal(await jobSelect.inputValue(), '英雄');
+      await ui.getByRole('button', { name: '接續本場', exact: true }).click();
+      await waitForText(events(page), '完成推薦配法回放');
+      assert.deepEqual((await events(page).textContent()).split('\n').filter(row => row.startsWith('選擇 ')),
+        expected.map(skill => '選擇 ' + skill), style || job);
+      const active = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tuohuang-battle-v1')).progress.config);
+      assert.deepEqual([active.job, active.stationary, active.noPickup], [job, stationary, false]);
+      assert.equal(await ui.locator('#farm-apply-build').isDisabled(), true);
+      await ui.locator('#stop').click();
+      if (style === '巨彈打王') {
+        await showConfig(page);
+        await jobSelect.selectOption('拳霸');
+        await buildStyle(page).selectOption('彈躍續航');
+        await applyBuild(page).click();
+        await ui.getByRole('button', { name: '接續本場', exact: true }).click();
+        const resumed = await page.evaluate(() => JSON.parse(sessionStorage.getItem('tuohuang-battle-v1')).progress.config);
+        assert.equal(resumed.plan.thirdOpening, '颱風眼');
+        assert.deepEqual([resumed.stationary, resumed.noPickup], [true, false], '同場改流派也要套用對應的走位');
+        await ui.locator('#stop').click();
+      }
+      assert.deepEqual(errors, []);
+    } finally {
+      await context.close();
+    }
+  }
+}
+
 async function verifyScopedPreset(browser) {
   const context = await openContext(browser);
   try {
@@ -216,6 +395,10 @@ async function verifyMinimapAfterDelayedOpening(browser) {
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined });
   try {
+    await verifyRecommendations(browser);
+    await verifyBuildHands(browser);
+    console.log('職業推薦配法與走位、重載、還原、接續與連續選卡通過。');
+    if (process.argv[2] === 'recommendations') return;
     await verifyScopedPreset(browser);
     await verifyIncompleteAndManualDialog(browser);
     await verifyCancel(browser, 'F8');

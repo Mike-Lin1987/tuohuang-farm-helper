@@ -12,11 +12,12 @@ const status = page => ui(page).locator('[role=status]');
 const log = page => page.locator('#events').textContent();
 const player = page => page.evaluate(() => globalThis.challengeFixture.state());
 
-async function withPage(browser, scenario, { mode = 'challenge-battle', autoResume = true, dpr = 1, settings } = {}) {
+async function withPage(browser, scenario, { mode = 'challenge-battle', autoResume = true, dpr = 1, settings, setup } = {}) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: dpr });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   try {
+    if (setup) await page.addInitScript(setup);
     await page.addInitScript(({ mode, autoResume, settings }) => {
       const key = 'tuohuang-farm-settings';
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ mode, autoResume, job: '暗影神偷',
@@ -58,14 +59,19 @@ async function verifyShaolin(browser, party) {
       if (party) count.insertAdjacentHTML('afterend', '<i data-extra-count></i>');
       globalThis.raidFixture.cards('選一個起手技能', [{ name: '迴旋斬' }, { name: '究極突刺' }]);
     }, party);
-    if (party) {
-      await idle(page);
-      assert.equal(await log(page), '');
-      await page.evaluate(() => document.querySelector('[data-extra-count]').remove());
-    }
     await page.locator('#events').filter({ hasText: '自動 究極突刺' }).waitFor({ timeout: 3500 });
-    assert.match(await status(page).textContent(), /^少林寺 · 英雄 · /u);
     assert.equal(await ui(page).locator('#farm-job').inputValue(), '暗影神偷');
+    if (party) {
+      await page.evaluate(() => {
+        globalThis.challengeFixture.update({ wave: '第二波 18／2,435', entities: [{ type: 'elite', x: -510, y: 70 }] });
+        globalThis.raidFixture.cards('本局等級提升！Lv. 2', [{ name: '究極突刺', level: 'Lv. 1 → 2' }]);
+      });
+      await page.locator('#events').filter({ hasText: /自動 究極突刺\s+自動 究極突刺/u }).waitFor({ timeout: 3500 });
+      await idle(page);
+      assert.deepEqual((await player(page)).player, { x: 0, y: 775 });
+      return;
+    }
+    assert.match(await status(page).textContent(), /^少林寺 · 英雄 · /u);
     await near(page, { x: 0, y: 295 }, 120);
     await page.evaluate(() => globalThis.challengeFixture.update({ wave: '第一波 314／2,435', entities: [
       { type: 'enemy', x: 665, y: 40 }, { type: 'ally', x: -280, y: 40 },
@@ -105,7 +111,7 @@ async function verifyShaolin(browser, party) {
     assert.equal(await log(page), after);
     assert.doesNotMatch(after, /自動 (?:開啟寶箱|KeyF|出發|收下)|一鍵賣裝備|回到獵人營地/u);
   }, { dpr: party ? 1.25 : 1 });
-  console.log(`少林寺${party ? '組隊' : '單人'}：準備時無怪物文字仍能選首牌、兩波、本人定位、武林妖僧及結算`);
+  console.log(party ? '組隊少林寺：本人起手、第二波升級與零走位' : '單人少林寺：準備、兩波、本人定位、武林妖僧及結算');
 }
 
 async function verifyRedAreas(browser, red) {
@@ -157,7 +163,15 @@ async function verifyZakum(browser, party) {
     await page.locator('#events').filter({ hasText: '自動 究極突刺' }).waitFor({ timeout: 3500 });
     if (party) {
       await idle(page);
-      await page.evaluate(() => document.getElementById('modal').replaceChildren());
+      await page.evaluate(() => {
+        globalThis.challengeFixture.update({ opened: 1, hint: '門開了：往北到試煉洞窟' });
+        globalThis.raidFixture.cards('本局等級提升！Lv. 2', [{ name: '究極突刺', level: 'Lv. 1 → 2' }]);
+      });
+      await page.locator('#events').filter({ hasText: /自動 究極突刺\s+自動 究極突刺/u }).waitFor({ timeout: 3500 });
+      await page.evaluate(() => globalThis.raidFixture.reward());
+      await idle(page);
+      assert.deepEqual((await player(page)).player, { x: -250, y: 2570 });
+      return;
     }
     await near(page, { x: 320, y: 2430 }, 175);
     await page.evaluate(() => globalThis.challengeFixture.update({ entities: [
@@ -203,7 +217,7 @@ async function verifyZakum(browser, party) {
     await idle(page);
     assert.doesNotMatch(await log(page), /自動 (?:開啟寶箱|KeyF|出發|收下)|一鍵賣裝備/u);
   }, { dpr: party ? 1.25 : 1 });
-  console.log(`炎魔${party ? '組隊' : '單人'}：三關／過門、圖騰、祭壇、石台及手動領獎`);
+  console.log(party ? '組隊炎魔：本人起手、等待隊友、過門選卡與手動領獎' : '單人炎魔：三關／過門、圖騰、祭壇、石台及手動領獎');
 }
 
 async function verifyCoveredZakumBody(browser) {
@@ -237,7 +251,7 @@ async function verifyCoveredZakumBody(browser) {
 async function verifyStopping(browser) {
   await withPage(browser, async page => {
     await page.evaluate(() => {
-      globalThis.raidFixture.battle({ party: true, hint: '第 1 關：剩 1 隻' });
+      globalThis.raidFixture.battle({ hint: '第 1 關：剩 1 隻' });
       globalThis.raidFixture.cards();
     });
     await ui(page).locator('#start').click();
@@ -361,7 +375,7 @@ async function verifyContactAndFreeze(browser) {
 
 async function verifyTeamTerrainAndElite(browser) {
   await withPage(browser, async page => {
-    await page.evaluate(() => globalThis.challengeFixture.battle('shaolin', { party: true, wave: '第一波 10／2,435',
+    await page.evaluate(() => globalThis.challengeFixture.battle('shaolin', { wave: '第一波 10／2,435',
       player: { x: 0, y: 760 }, size: 'normal',
       entities: [{ type: 'enemy', x: 0, y: 40 }, { type: 'ally', x: -1150, y: 68 }, { type: 'down', x: 1120, y: 128 }] }));
     await near(page, { x: 0, y: 40 }, 165, 6200);
@@ -373,7 +387,7 @@ async function verifyTeamTerrainAndElite(browser) {
     assert.equal(terrain, false);
   });
   await withPage(browser, async page => {
-    await page.evaluate(() => globalThis.challengeFixture.battle('zakum', { party: true, size: 'normal',
+    await page.evaluate(() => globalThis.challengeFixture.battle('zakum', { intro: '殘暴炎魔', size: 'normal',
       hint: '第 1 關：剩 1 隻', player: { x: -96, y: 2288 },
       entities: [{ type: 'elite', x: 276, y: 2490 }, { type: 'ally', x: 407, y: 2580 }, { type: 'ring', x: 385, y: 2470 }] }));
     await near(page, { x: 276, y: 2490 }, 171, 5500);
@@ -387,7 +401,42 @@ async function verifyTeamTerrainAndElite(browser) {
     await status(page).filter({ hasText: '等待可確認的戰鬥目標' }).waitFor({ timeout: 2500 });
     await idle(page);
   });
-  console.log('組隊少林遮擋下確認地形並排除錯圖，炎魔辨識菁英與小怪殘部，同色裝備環零走位');
+  console.log('少林遮擋下確認地形並排除錯圖，炎魔辨識菁英與小怪殘部，同色裝備環零走位');
+}
+
+async function verifyLateParty(browser) {
+  await withPage(browser, async page => {
+    await page.evaluate(() => {
+      globalThis.challengeFixture.battle('shaolin', { wave: '第一波 10／2,435', player: { x: -400, y: 40 },
+        entities: [{ type: 'enemy', x: 620, y: 40 }] });
+    });
+    await page.waitForFunction(() => globalThis.challengeFixture.state().held.includes('ArrowRight'));
+    await page.keyboard.down('ArrowRight');
+    const handoff = await page.evaluate(() => globalThis.handoff);
+    assert.deepEqual(handoff.held, ['ArrowRight'], '切換時助手先前送出的右鍵仍在按住');
+    await page.evaluate(() => {
+      globalThis.challengeFixture.update({ speed: 0 });
+      document.querySelector('.ix-comm').remove();
+      globalThis.raidFixture.cards();
+    });
+    await page.locator('#events').filter({ hasText: '自動 迴旋斬' }).waitFor({ timeout: 3500 });
+    await page.keyboard.up('ArrowRight');
+    const expected = '手動 keydown ArrowRight\n自動 迴旋斬\n手動 keyup ArrowRight\n';
+    await page.waitForTimeout(950);
+    assert.equal((await log(page)).slice(handoff.offset), expected);
+  }, { setup: () => {
+    window.addEventListener('keydown', event => {
+      if (!event.isTrusted || event.code !== 'ArrowRight' || globalThis.handoff) return;
+      const hud = document.querySelector('#hud .ih');
+      if (!hud) return;
+      globalThis.handoff = {
+        held: globalThis.challengeFixture.state().held,
+        offset: document.getElementById('events').textContent.length,
+      };
+      hud.insertAdjacentHTML('beforeend', '<div class="ix-comm" hidden>組隊通訊</div>');
+    }, true);
+  } });
+  console.log('同一 HUD 晚出現組隊訊號，助手不放開玩家正按住的同鍵，訊號移除後仍選卡');
 }
 
 async function verifyMarkers(browser) {
@@ -489,6 +538,7 @@ async function verifyOrdinary(browser) {
     if (!target || target === 'ordinary') await verifyOrdinary(browser);
     if (!target || target === 'contact') await verifyContactAndFreeze(browser);
     if (!target || target === 'team') await verifyTeamTerrainAndElite(browser);
+    if (!target || target === 'late-party') await verifyLateParty(browser);
   } finally {
     await browser.close();
   }

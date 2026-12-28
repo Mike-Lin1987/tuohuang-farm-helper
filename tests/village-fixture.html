@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<title>黃昏的勇士之村離線回放</title>
+<style>
+  body { font: 15px "Microsoft JhengHei", sans-serif; }
+  #cv { position: absolute; inset: 0; width: 900px; height: 700px; }
+  #hud { position: relative; width: 500px; }
+  #map { position: absolute; top: 54px; left: 10px; }
+  .ix-mini { transform-origin: top left; background: #16202a; }
+  .ix-mini canvas { display: block; }
+  .ix-ann, .ix-cp { position: absolute; top: 420px; left: 10px; }
+  .ih-boss { position: absolute; top: 45px; left: 390px; width: 320px; }
+  #modal > *, #windows > * { position: fixed; top: 190px; left: 110px; padding: 40px; background: white; }
+</style>
+<div id="app">
+  <canvas id="cv" width="900" height="700"></canvas>
+  <div id="hud">
+    <div class="oh-status"><span class="jb">龍魔導</span></div>
+    <div class="ih">
+      <div class="ih-next">BOSS：再打倒 293 隻</div>
+      <div id="map"><div class="ix-mini"><canvas></canvas></div><div class="ix-minibar"></div></div>
+      <div class="ix-ann"></div><div class="ix-feed"></div><div id="pointer"></div><div id="rope-hint"></div>
+      <div class="ih-st"><div class="gr"><span class="num">100/100</span></div></div>
+      <div class="ih-boss" hidden><span class="ih-boss-n"></span><span class="ih-boss-p"></span></div>
+    </div>
+  </div>
+  <div id="windows"></div><div id="modal"></div>
+</div>
+<script src="../chrome-extension/rules.js"></script>
+<script src="../chrome-extension/merchant.js"></script>
+<script src="../chrome-extension/commission.js"></script>
+<script src="../chrome-extension/magnet.js"></script>
+<script src="../chrome-extension/settings.js"></script>
+<script src="village-fixture.js"></script>
+<script src="../chrome-extension/game.js"></script>

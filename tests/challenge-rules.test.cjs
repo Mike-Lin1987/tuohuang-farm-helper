@@ -19,15 +19,19 @@ test('開場沒有待選起手時依一般清單及品質，仍優先移除指�
   assert.equal(rules.cardAction(cards, { ...open, plan, canRemove: true, remainingRemovals: 2 }).type, 'open-removal');
 });
 
-test('指定起手缺席時等用完重抽才補選，已耗盡時可從都在排除清單的有效技能選品質最高者', () => {
+test('挑戰開場缺指定起手時先重抽，耗盡後只補合法牌，整手列名則等手選', () => {
   const cards = [{ name: '低階', tier: 1 }, { name: '高階', tier: 4 }, { name: '道具', tier: 4, tag: '道具' }];
   const plan = rules.skillPlan('英雄', { opening: '究極突刺', removeSkills: ['低階', '高階'] });
   const options = { opening: true, openingFallback: true, plan, pendingOpeners: ['究極突刺'], hasRemove: true, remainingRemovals: 0,
     hasReroll: true, canReroll: false, remainingRerolls: 2 };
   assert.equal(rules.cardAction(cards, options).type, 'pause');
   assert.equal(rules.cardAction(cards, { ...options, canReroll: true }).type, 'reroll');
-  assert.equal(rules.cardAction(cards, { ...options, remainingRerolls: 0 }).card?.name, '高階');
-  assert.equal(rules.cardAction(cards, { ...options, hasReroll: false, remainingRerolls: NaN }).card?.name, '高階');
+  const exhausted = { ...options, remainingRerolls: 0 };
+  assert.deepEqual(rules.cardAction(cards, exhausted), { type: 'pause', excludedHand: true });
+  assert.deepEqual(rules.cardAction(cards, { ...options, hasReroll: false, remainingRerolls: NaN }),
+    { type: 'pause', excludedHand: true });
+  const mixed = [...cards, { name: '合法藍牌', tier: 1 }, { name: '未列金牌', tier: 3 }];
+  assert.equal(rules.cardAction(mixed, exhausted).card?.name, '合法藍牌');
   const next = [{ name: '究極突刺', level: 'Lv. 1', tag: '新技能' }, { name: '高階', level: 'Lv. 2 → 3' }];
   assert.equal(rules.cardAction(next, { ...options, opening: false, upgrade: true }).card?.name, '究極突刺');
 });

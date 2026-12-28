@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 896" width="1360" height="896" role="img" aria-labelledby="title info" lang="zh-Hant">
+<title id="title">黃昏的勇士之村追王路線</title>
+<desc id="info">從村口經中央到寒風蕭瑟的墓地，搭第一條直達滑索到挖掘地區最底層，再搭第二條到幽靈之地。從崎嶇峽谷走到戰士們的決戰之地。藍線另有兩條雙向滑索。位置為示意。</desc>
+<defs>
+  <style>
+  text{font-family:"Microsoft JhengHei","Noto Sans TC",sans-serif;fill:#153735}
+  .small{font-size:19px;font-weight:600}.title{font-size:41px;font-weight:800;letter-spacing:1px}.place{font-size:25px;font-weight:800}
+  .legend{font-size:20px;font-weight:700}.text{font-size:22px;font-weight:500}.muted{fill:#526666}
+  .road,.line,.direct,.blue,.case{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .road{stroke:#9aaca5;stroke-width:8}.line{stroke:#0b7663;stroke-width:9}
+  .case{stroke:#faf9f3;stroke-width:21}.blue{stroke:#146eaa;stroke-width:6;stroke-dasharray:13 9}
+  .direct{stroke:#cf7100;stroke-width:7}.halo{paint-order:stroke;stroke:#faf9f3;stroke-width:12;stroke-linejoin:round}
+  .sign{fill:#143f3e;stroke:#faf9f3;stroke-width:5}.num{font-size:29px;fill:white;font-weight:800;text-anchor:middle}
+  .green{fill:#086653}.orange{fill:#a04c00}.water{fill:#165d8b}
+  </style>
+  <marker id="d" markerWidth="22" markerHeight="22" refX="17" refY="11" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 21 11 1 21 5 11Z" fill="#cf7100"/></marker>
+  <marker id="b" markerWidth="21" markerHeight="21" refX="17" refY="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 1 20 10 0 19 4 10Z" fill="#146eaa"/></marker>
+  <marker id="t" markerWidth="21" markerHeight="21" refX="16" refY="10" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 1 20 10 0 19 4 10Z" fill="#0b7663"/></marker>
+  <pattern id="dots" patternUnits="userSpaceOnUse" width="29" height="29"><circle cx="5" cy="5" r="1" fill="#dce3df"/></pattern>
+</defs>
+<rect width="1360" height="896" fill="#faf9f3"/>
+<g transform="translate(55,0)"><text x="0" y="64" class="title">黃昏的勇士之村</text><text x="1" y="103" class="text muted">追王路線示意　·　看到「王」標記就先到定位點</text></g>
+<g class="legend" transform="translate(708,59)">
+ <path class="line" d="M0 0H43"/><text x="57" y="7">主要步道</text>
+ <path class="road" d="M180 0H223"/><text x="237" y="7">其他步道</text>
+ <path class="blue" d="M368 0H421" marker-start="url(#b)" marker-end="url(#b)"/><text x="440" y="7">雙向滑索</text>
+ <path class="direct" d="M368 40H421" marker-end="url(#d)"/><text x="440" y="47">單向直達滑索</text>
+</g>
+<rect x="50" y="136" width="1260" height="637" rx="26" fill="url(#dots)" stroke="#ced9d2" stroke-width="2"/>
+<g fill="#dceee7">
+ <ellipse cx="190" cy="645" rx="96" ry="47"/><ellipse cx="650" cy="441" rx="160" ry="84"/>
+ <ellipse cx="545" cy="246" rx="135" ry="43"/><ellipse cx="442" cy="695" rx="77" ry="39"/>
+ <ellipse cx="1092" cy="369" rx="84" ry="45"/><ellipse cx="903" cy="225" rx="153" ry="44"/>
+</g>
+<g fill="#e7e8db"><ellipse cx="981" cy="514" rx="67" ry="39"/><ellipse cx="762" cy="606" rx="54" ry="33"/><ellipse cx="659" cy="647" rx="51" ry="31"/><ellipse cx="555" cy="680" rx="44" ry="29"/></g>
+<path class="road" d="M650 441 802 457 895 477 981 514 1028 430 1092 369 M981 514 762 606 659 647 555 680 442 695 M650 441 722 529 762 606"/>
+<path class="line" marker-end="url(#t)" d="M190 645 280 595 384 512 510 446 650 441 607 342 557 278"/>
+<path class="line" marker-end="url(#t)" d="M1092 369 1055 309 988 258 938 231"/>
+<path class="blue" marker-start="url(#b)" marker-end="url(#b)" d="M584 243 863 226"/>
+<path class="case" d="M617 480 452 659"/><path class="blue" marker-start="url(#b)" marker-end="url(#b)" d="M617 480 452 659"/>
+<path class="case" d="M503 260 435 657"/><path class="direct" marker-end="url(#d)" d="M503 260 435 657"/>
+<circle cx="503" cy="260" r="8" fill="#cf7100"/>
+<path class="case" d="M481 698 784 557 1055 380"/><path class="direct" marker-end="url(#d)" d="M481 698 784 557 1055 380"/>
+<circle cx="481" cy="698" r="8" fill="#cf7100"/>
+<g class="small halo">
+ <text x="286" y="528" class="green">石子路</text>
+ <text x="637" y="340" class="green">吊橋</text>
+ <text x="1095" y="283" class="green">崎嶇峽谷</text>
+ <text x="691" y="214" class="water">墓地 ↔ 決戰</text>
+ <text x="583" y="550" class="water">中央 ↔ 礦底</text>
+ <text x="231" y="387" class="orange">擊敗第 1 隻王後開通</text>
+ <path d="M407 393 468 407" stroke="#bc7c38" stroke-width="2" fill="none"/>
+ <text x="802" y="695" class="orange">擊敗第 2 隻王後開通</text>
+ <path d="M796 689 724 587" stroke="#bc7c38" stroke-width="2" fill="none"/>
+ <text x="1020" y="565" class="muted">避難處</text><text x="713" y="748" class="muted">挖掘地區步道</text>
+</g>
+<circle cx="190" cy="645" r="13" fill="#0b7663" stroke="white" stroke-width="4"/>
+<circle cx="650" cy="441" r="12" fill="#0b7663" stroke="white" stroke-width="4"/>
+<g class="place halo"><text x="142" y="598">村口</text><text x="627" y="409">中央岩石地帶</text>
+ <text x="427" y="185">寒風蕭瑟的墓地</text><text x="322" y="751">挖掘地區最底層</text><text x="1138" y="379">幽靈之地</text><text x="866" y="181">戰士們的決戰之地</text></g>
+<g transform="translate(545 246)"><circle class="sign" r="29"/><text class="num" y="10">1</text></g>
+<g transform="translate(442 695)"><circle class="sign" r="29"/><text class="num" y="10">2</text></g>
+<g transform="translate(1092 369)"><circle class="sign" r="29"/><text class="num" y="10">3</text></g>
+<g transform="translate(903 225)"><circle class="sign" r="29"/><text class="num" y="10">4</text></g>
+<g class="text"><text x="58" y="824">滑索可用時，走進起點圈停穩，由遊戲自動滑行。鎖定、冷卻或搭乘失敗時，改走可通行的路線。</text>
+<text x="58" y="862" class="muted">單人三種模式都會前往王區，組隊時請自行走位。圖示為路線說明，距離及彎道不按比例。</text></g>
+</svg>

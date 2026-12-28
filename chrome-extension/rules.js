@@ -10,6 +10,26 @@
     removeSkills: Object.freeze(['落葉斬', '楓幣炸彈']),
   });
 
+  const recommendations = Object.freeze({
+    暗影神偷: [{
+      name: '瞬步炸彈', movement: 'stationary-pickup',
+      openers: ['瞬步連擊', '楓幣炸彈', '神偷流派', '震盪爆'],
+      skills: ['楓幣炸彈', '神偷流派', '震盪爆', '千閃流派', '瞬步連擊'],
+      removeSkills: ['落葉斬', '迴旋斬'], skipSkills: ['致命暗殺'],
+    }],
+    拳霸: [{
+      name: '巨彈打王', movement: 'patrol',
+      openers: ['閃．連殺', '元氣彈', '巨彈碾壓', '旋風連殺'],
+      skills: ['颱風眼', '元氣彈', '巨彈碾壓', '旋風連殺', '閃．連殺'],
+      removeSkills: ['衝擊拳', '魔龍降臨'],
+    }, {
+      name: '彈躍續航', movement: 'stationary-pickup',
+      openers: ['閃．連殺', '旋風連殺', '颱風眼', '元氣彈'],
+      skills: ['彈躍氣彈', '氣彈迴旋', '元氣彈', '鬥神降臨', '鬥神恩惠', '疾風鬥神'],
+      removeSkills: ['衝擊拳', '魔龍降臨'],
+    }],
+  });
+
   const clean = (text = '') => text.normalize('NFKC').replace(/[\s\u200b-\u200d]+/gu, ' ').trim();
   const jobs = Object.freeze(['英雄', '聖騎士', '黑騎士', '火毒', '冰雷', '主教', '箭神', '神射手',
     '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者', '機甲戰神', '精靈遊俠']);
@@ -69,6 +89,55 @@
     const protectedNames = new Set(retainedSkills(normalized).map(removalName));
     const removals = [...new Set(skillNames(plan.removeSkills ?? defaults.removeSkills).map(removalName))];
     return { ...normalized, removeSkills: removals.filter(name => !protectedNames.has(name)) };
+  }
+
+  function recommendedPlan(job, build) {
+    const openers = Object.fromEntries(openingKeys.map((key, i) => [key, build.openers[i]]));
+    return skillPlan(job, { ...openers, skills: build.skills, removeSkills: build.removeSkills });
+  }
+
+  const matchesRecommendedPlan = (job, plan, build) => JSON.stringify(plan) === JSON.stringify(recommendedPlan(job, build));
+
+  function skippedSkills(job, plan) {
+    const build = recommendations[job]?.find(option => option.skipSkills && matchesRecommendedPlan(job, plan, option));
+    return new Set([...plan.removeSkills, ...(build?.skipSkills ?? [])]);
+  }
+
+  // 這兩個副本只接手戰鬥選卡。僅比對指定的 HUD 欄位，不掃描聊天、任務或道具說明。
+  const horntail = '闇黑龍王';
+  const pinkBean = '皮卡啾';
+
+  function cardRaidTitle(value) {
+    const text = clean(value);
+    if (/^[闇暗]黑龍王(?:洞穴)?$/u.test(text)) return horntail;
+    return text === pinkBean ? pinkBean : '';
+  }
+
+  function identifyCardRaid(announcement, hint, bossLabels = []) {
+    const title = cardRaidTitle(announcement);
+    if (title) return title;
+    const banner = clean(announcement);
+    const progress = clean(hint);
+    if (/^(?:第 1 關 迷宮室\(第[一二三]間\)|第 2 關 抉擇洞穴|第 3 關 試煉之穴I|第 4 關 試煉之穴II|龍王的最後怒火)$/u.test(banner) ||
+        /^(?:樹門亮了:走進去到下一間|走進左邊亮著的樹門,往光明洞穴|走進右邊亮著的樹門,往暗黑洞穴)$/u.test(progress) ||
+        /^迷宮室 [1-3]\/3 (?:鑰匙龍還在 )?剩 \d+ 隻(?: 增援 \d+)?$/u.test(progress) ||
+        /^(?:打碎一座龍像選路|化石龍長老 [0-3]\/3|(?:光明|暗黑)洞穴 (?:第 [1-3]\/3 波 )?剩 \d+ 隻)$/u.test(progress) ||
+        /^(?:門開了:往北進|樹門亮了:走進去,)[闇暗]黑龍王洞穴$/u.test(progress) ||
+        /^[闇暗]黑龍王(?:甦醒中\.\.\.|(?: (?:100|\d{1,2})%)? 部位 [0-8]\/8)$/u.test(progress) ||
+        /^三顆頭 [0-3]\/3(?: \d+ 秒內打倒其他的)?$/u.test(progress)) return horntail;
+    if (banner === '祭司的儀式' || banner === '五座神像都倒了' ||
+        /^祭司的儀式(?: 第 [1-3]\/3 波 剩 \d+ 隻)?$/u.test(progress) ||
+        /^第 [1-5]\/5 階段 神像 (?:100|\d{1,2})% 倒 [0-5]\/[1-5]$/u.test(progress) ||
+        /^皮卡啾(?:\.\.\.| (?:100|\d{1,2})%)$/u.test(progress)) return pinkBean;
+
+    for (const label of bossLabels) {
+      const name = clean(label).replace(/^(?:最終 )?BOSS\s*[・·]\s*/u, '').replace(/\s+Lv\.\s*[1-9]\d*$/u, '');
+      if (/^[闇暗]黑龍王的(?:頭 [ABC]|左手|右手|翅膀|腿|尾巴)$/u.test(name)) return horntail;
+      if (/^(?:賢者所羅門|賢者雷克斯|輝沁|穆寧|艾莉爾)$/u.test(name)) return pinkBean;
+      const raid = cardRaidTitle(name);
+      if (raid) return raid;
+    }
+    return '';
   }
 
   function isMapButton(text, map) {
@@ -151,11 +220,17 @@
     return qualityRanks.get(tag) ?? qualityRanks.get(tier) ?? (/^[0-4]$/u.test(tier) ? Number(tier) + 1 : 0);
   }
 
-  function isPurpleSkill(card) {
-    return !/道具|物品/u.test(clean(card.tag ?? '')) && quality(card) === qualityRanks.get('purple');
-  }
+  const itemCard = card => /道具|物品/u.test(clean(card.tag ?? ''));
+  const selectableSkill = card => card.enabled !== false && skillName(card.name) && !itemCard(card);
 
-  const selectableSkill = card => card.enabled !== false && skillName(card.name) && !/道具|物品/u.test(clean(card.tag ?? ''));
+  function eligibleSkills(cards, plan, skipped) {
+    const retained = new Set(retainedSkills(plan).map(removalName));
+    return cards.filter(card => {
+      const name = removalName(card.name);
+      return !skipped.has(name) && (!retained.size || retained.has(name) ||
+        (!card.hiddenTag && quality(card) < qualityRanks.get('orange')));
+    });
+  }
 
   function matchSkillLevel(level) {
     const match = /^(?<activation>啟用\s*)?Lv\.?\s*(?<level>[1-9]\d*)(?:\s*(?:→|->)\s*(?:Lv\.?\s*)?(?<nextLevel>[1-9]\d*))?(?:\s*\((?:已)?滿(?:級)?\))?$/iu
@@ -182,9 +257,9 @@
     return { type: 'take', card: candidates[Math.floor(Math.random() * candidates.length)], random: true };
   }
 
-  function bySkillOrder(cards, names) {
+  function bySkillOrder(cards, names, normalize = skillName) {
     for (const name of names) {
-      const card = cards.find(candidate => skillName(candidate.name) === name);
+      const card = cards.find(candidate => normalize(candidate.name) === name);
       if (card) return card;
     }
     return null;
@@ -213,24 +288,25 @@
         (newTag || (match.activation ? tag === '被動' : match.level === '1'));
       return !/天賦|已啟用|色強化/u.test(tag) && (firstLevel || (!level && (newTag || (!tag && !hasLevel))));
     });
-    return names.map(name => newSkills.find(card => removalName(card.name) === name)).find(Boolean);
+    return bySkillOrder(newSkills, names, removalName);
   }
 
   function chooseCard(cards, opening = false, itemsOnly = false, chest = false, plan = profile,
-    pendingOpeners = opening ? openingSkills(plan) : []) {
-    const choice = cards.map(card => ({ ...card, name: skillName(card.name) }));
-
+    pendingOpeners = opening ? openingSkills(plan) : [], job = profile.job) {
+    let candidates = cards;
     if (!itemsOnly && !chest) {
-      const skills = choice.filter(selectableSkill);
-      if (pendingOpeners.length) {
-        return opening ? pendingOpeners.map(name => skills.find(card => removalName(card.name) === name)).find(Boolean) ?? null :
-          chooseNewOpener(skills, pendingOpeners) ?? choosePrioritySkill(skills, plan) ?? null;
-      }
-      const priority = choosePrioritySkill(skills, plan);
-      if (priority) return priority;
+      const available = cards.filter(selectableSkill);
+      const skills = eligibleSkills(available, plan, skippedSkills(job, plan));
+      if (!skills.length && available.length) return null;
+      const selected = opening && pendingOpeners.length ? bySkillOrder(skills, pendingOpeners, removalName) :
+        chooseNewOpener(skills, pendingOpeners) ?? choosePrioritySkill(skills, plan);
+      if (selected) return { ...selected, name: skillName(selected.name) };
+      if (pendingOpeners.length) return null;
+      candidates = cards.filter(card => itemCard(card) || skills.includes(card));
     }
     if (opening) return null;
 
+    const choice = candidates.map(card => ({ ...card, name: skillName(card.name) }));
     const gains = [dropBonus];
     if (chest) {
       gains.push(text => {
@@ -247,73 +323,82 @@
     return null;
   }
 
-  function chooseRemoval(cards, plan = profile, openingHand = false) {
+  function chooseRemoval(cards, plan = profile) {
     const keptSkills = new Set(retainedSkills(plan).map(removalName));
-    const unwanted = cards.filter(card => card.enabled !== false && !keptSkills.has(removalName(card.name)) &&
-      (openingHand ? selectableSkill(card) : !isPurpleSkill(card)) && dropBonus(card.text ?? '') === 0);
-    for (const name of plan.removeSkills) {
-      const candidate = unwanted.find(card => removalName(card.name) === name);
-      if (candidate) return candidate;
-    }
-    return openingHand ? null : unwanted[0] ?? null;
-  }
-
-  function chooseRemainingOpening(cards, plan) {
-    const excluded = new Set(plan.removeSkills.map(removalName));
-    const available = cards.filter(selectableSkill);
-    const skills = available.filter(card => !excluded.has(removalName(card.name)));
-    const preferred = bySkillOrder(skills, plan.skills);
-    return preferred ?? (skills.length ? skills : available).sort((a, b) => quality(b) - quality(a))[0];
+    const removable = cards.filter(card => selectableSkill(card) && !keptSkills.has(removalName(card.name)));
+    return bySkillOrder(removable, plan.removeSkills, removalName);
   }
 
   function cardAction(cards, { opening, itemsOnly, chest, skillChest, canSkip, removing,
     canRemove, canReroll, hasReroll, hasRemove, remainingRemovals, remainingRerolls, openingFallback = false,
-    plan = profile, pendingOpeners, pendingTalents = [] }) {
+    job = profile.job, plan = profile, pendingOpeners, pendingTalents = [], allowUnlistedPremium = false }) {
+    if (!skillChest && (itemsOnly || chest)) {
+      const card = chooseCard(cards, false, itemsOnly, chest, plan);
+      return card ? { type: 'take', card } : { type: chest && canSkip ? 'skip-chest' : 'pause' };
+    }
+    const availableSkills = cards.filter(selectableSkill);
+    const skipped = skippedSkills(job, plan);
+    const skills = eligibleSkills(availableSkills, plan, skipped);
+    const excludedHand = availableSkills.length > 0 && availableSkills.every(card => plan.removeSkills.includes(removalName(card.name)));
+    const noEligibleCards = excludedHand ? { type: 'pause', excludedHand: true } : { type: 'pause', noEligibleCards: true };
+    const unwanted = chooseRemoval(availableSkills, plan);
+    const removalAvailable = unwanted && hasRemove !== false && remainingRemovals !== 0;
+    const rerollAvailable = hasReroll !== false && remainingRerolls !== 0;
+    const fallback = () => {
+      if (!allowUnlistedPremium || removing || removalAvailable || rerollAvailable) return null;
+      const candidates = availableSkills.filter(card => !card.hiddenTag && !skipped.has(removalName(card.name)) &&
+        !skills.includes(card));
+      const card = candidates.find(card => quality(card) === qualityRanks.get('red')) ??
+        candidates.find(card => quality(card) === qualityRanks.get('orange'));
+      return card ? { type: 'take', card } : null;
+    };
     if (skillChest) {
-      const ranked = cards.map(card => ({ card, rank: quality(card) }));
+      if (availableSkills.length && !skills.length) return fallback() ?? noEligibleCards;
+      const ranked = skills.map(card => ({ card, rank: quality(card) }));
       if (!ranked.length || ranked.some(entry => !entry.rank)) return { type: 'pause', awaitingQuality: true };
       ranked.sort((a, b) => b.rank - a.rank);
       return { type: 'take', card: ranked[0].card };
     }
+
+    if (removing) {
+      if (!unwanted) return { type: 'cancel-removal' };
+      return canRemove ? { type: 'remove-card', card: unwanted } : { type: 'pause', awaitingRemoval: true };
+    }
+    if (removalAvailable) {
+      if (canRemove && remainingRemovals > 0) return { type: 'open-removal' };
+      return { type: 'pause', awaitingRemoval: true };
+    }
+
     const openers = pendingOpeners ?? openingSkills(plan);
-    if (!opening && !itemsOnly && !chest) {
-      const skills = cards.filter(selectableSkill);
+    const rerollReady = rerollAvailable && canReroll && remainingRerolls > 0;
+    if (opening) {
+      const openerChoices = remainingRerolls !== 0 && !(openingFallback && !hasReroll) ? openers.slice(0, 1) : openers;
+      const card = bySkillOrder(skills, openerChoices, removalName);
+      if (card) return { type: 'take', card: { ...card, name: skillName(card.name) } };
+      if (openingFallback && (!openers.length || !hasReroll || remainingRerolls === 0)) {
+        const safe = bySkillOrder(skills, plan.skills) ?? skills.sort((a, b) => quality(b) - quality(a))[0];
+        if (safe) return { type: 'take', card: safe };
+      }
+    } else if (skills.length) {
+      const wantedTalents = pendingTalents.filter(name => !skipped.has(removalName(name)));
       const unlearned = chooseNewOpener(skills, openers);
-      if (unlearned) return removing ? { type: 'cancel-removal' } :
-        { type: 'take', card: unlearned, pickedOpening: removalName(unlearned.name) };
-      const priority = choosePrioritySkill(skills, plan, pendingTalents);
-      if (priority) return removing ? { type: 'cancel-removal' } : { type: 'take', card: priority };
-      const rerollsKnown = Number.isFinite(remainingRerolls);
-      const hasRerolls = rerollsKnown && remainingRerolls > 0;
-      if (pendingTalents.length && (hasRerolls || (hasReroll && !rerollsKnown))) {
-        if (removing) return { type: 'cancel-removal' };
-        if (hasRerolls && canReroll) return { type: 'reroll' };
-        return { type: 'pause', awaitingTalentReroll: true };
+      if (unlearned) return { type: 'take', card: unlearned, pickedOpening: removalName(unlearned.name) };
+      const priority = choosePrioritySkill(skills, plan, wantedTalents);
+      if (priority) return { type: 'take', card: priority };
+      if (wantedTalents.length && rerollAvailable && (hasReroll || remainingRerolls > 0)) {
+        return rerollReady ? { type: 'reroll' } : { type: 'pause', awaitingTalentReroll: true };
       }
       const choice = chooseLevelCard(skills);
-      if (choice) return removing ? { type: 'cancel-removal' } : choice;
+      if (choice) return choice;
     }
-    const openingHand = opening && !itemsOnly && !chest;
-    const wantsOpening = openers.length > 0;
-    const openerChoices = remainingRerolls !== 0 && !(openingFallback && !hasReroll) ? openers.slice(0, 1) : openers;
-    const card = openingHand && openerChoices.length ? chooseCard(cards, true, false, false, plan, openerChoices) :
-      (itemsOnly || chest) ? chooseCard(cards, false, itemsOnly, chest, plan) : null;
-    if (chest) return card ? { type: 'take', card } : { type: canSkip ? 'skip-chest' : 'pause' };
-    const unwanted = openingHand || !card ? chooseRemoval(cards, plan, openingHand) : null;
-    if (removing) return unwanted ? { type: 'remove-card', card: unwanted } : { type: 'cancel-removal' };
     const unconfigured = !retainedSkills(plan).length && !plan.removeSkills.length;
-    if (!card && unconfigured && !(openingHand && openingFallback)) return { type: 'pause' };
-    if (canRemove && remainingRemovals > 0 && unwanted) return { type: 'open-removal' };
-    if (card) return { type: 'take', card };
-    if ((openingHand || remainingRemovals === 0) && canReroll && remainingRerolls > 0 && !unconfigured &&
-        (!openingHand || !openingFallback || wantsOpening)) return { type: 'reroll' };
-    if (openingHand && openingFallback && (!unwanted || !hasRemove || remainingRemovals === 0) &&
-        (!wantsOpening || !hasReroll || remainingRerolls === 0)) {
-      const safe = chooseRemainingOpening(cards, plan);
-      return safe ? { type: 'take', card: safe } : { type: 'pause', awaitingOpeners: Boolean(pendingOpeners?.length) };
-    }
-    if (!itemsOnly && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
-    return { type: 'pause' };
+    if (unconfigured) return { type: 'pause' };
+    if (rerollReady) return { type: 'reroll' };
+    if (rerollAvailable) return { type: 'pause', awaitingReroll: true };
+    const premium = fallback();
+    if (premium) return premium;
+    if (skills.length && pendingOpeners?.length) return { type: 'pause', awaitingOpeners: true };
+    return noEligibleCards;
   }
 
   const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -1211,6 +1296,310 @@
     return waypoint;
   }
 
+  const villageName = '黃昏的勇士之村';
+  const villageSites = [
+    { name: '寒風蕭瑟的墓地', x: 262, y: 78, level: 172 },
+    { name: '挖掘地區最底層', x: 214, y: 436, level: 178 },
+    { name: '幽靈之地', x: 556, y: 168, level: 184 },
+    { name: '戰士們的決戰之地', x: 462, y: 64, level: 190 },
+  ];
+  const villageRooms = [
+    [95, 385, 50, 32], [318, 238, 92, 68], [268, 205, 52, 40], [362, 272, 56, 42],
+    [262, 78, 78, 36], [378, 356, 30, 24], [328, 398, 30, 24], [266, 424, 30, 24],
+    [214, 436, 32, 24], [492, 286, 40, 28], [556, 168, 46, 32], [462, 64, 86, 40],
+  ];
+  const villageRoads = [
+    [128, 358, 165, 320, 20], [165, 320, 205, 282, 20], [205, 282, 245, 254, 20],
+    [292, 174, 278, 114, 8], [352, 300, 372, 338, 16], [378, 356, 328, 398, 14],
+    [328, 398, 266, 424, 14], [266, 424, 214, 436, 14], [404, 246, 440, 254, 17],
+    [440, 254, 468, 268, 17], [404, 350, 462, 300, 8], [512, 264, 534, 226, 8],
+    [534, 226, 550, 196, 18], [540, 142, 516, 116, 12], [516, 116, 498, 96, 12],
+  ];
+  const villagePillars = [[262, 196], [338, 198], [246, 236], [396, 262], [330, 292], [372, 290],
+    [410, 50], [516, 54], [466, 94]];
+  const villageRopes = [
+    { id: 'a', from: { x: 300, y: 300 }, to: { x: 196, y: 438 }, speed: 75, both: true },
+    { id: 'b', from: { x: 330, y: 84 }, to: { x: 392, y: 66 }, speed: 75, both: true },
+    { id: 'c', from: { x: 214, y: 92 }, to: { x: 234, y: 426 }, speed: 130, hint: '直達滑索(到挖掘地區最底層)' },
+    { id: 'd', from: { x: 238, y: 444 }, to: { x: 524, y: 178 }, speed: 130, hint: '直達滑索(到幽靈之地)' },
+  ];
+  const villageRides = villageRopes.flatMap(rope => rope.both ? [rope, { ...rope, from: rope.to, to: rope.from }] : [rope]);
+  const villageEntries = villageRides.map(ride => ride.from);
+  const villageEntryX = 3.2;
+  const villageEntryY = 2.56;
+
+  function villageProjection(width, height, pixelRatio) {
+    const scale = minimapWorldScale(width, height, villageName, pixelRatio) * 20;
+    if (!Number.isFinite(scale) || scale <= 0) return null;
+    const left = width / 2 - 323.5 * scale;
+    const top = height / 2 - 242 * scale;
+    const toPixel = ({ x, y }) => ({ x: left + x * scale, y: top + y * scale });
+    return {
+      scale, pixelRatio, toPixel,
+      toChart: ({ x, y }) => ({ x: (x * width - left) / scale, y: (y * height - top) / scale }),
+    };
+  }
+
+  function villagePixel(image, x, y) {
+    const col = Math.floor(x);
+    const row = Math.floor(y);
+    return col >= 0 && col < image.width && row >= 0 && row < image.height ? 4 * (row * image.width + col) : image.data.length;
+  }
+
+  const villageGroundSamples = [
+    [[80, 375], [113, 392], [96, 404]], [[273, 210], [326, 250], [366, 272]],
+    [[230, 67], [287, 64], [263, 98]], [[376, 360], [329, 410], [255, 438]],
+    [[489, 280], [501, 290], [521, 281]], [[570, 160], [550, 182], [541, 160]],
+    [[442, 60], [482, 50], [478, 80]],
+  ];
+  const villageGapSamples = [[96, 252], [176, 96], [408, 116], [425, 201], [207, 351], [547, 343], [353, 441], [326, 132]];
+
+  function villageMinimapMatches(image, projection) {
+    const { data } = image;
+    const sample = ([x, y], ground) => {
+      const pixel = projection.toPixel({ x, y });
+      let matches = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const at = villagePixel(image, pixel.x + dx, pixel.y + dy);
+        const alpha = data[at + 3];
+        if (ground ? alpha >= 16 && alpha <= 125 && Math.min(data[at], data[at + 1], data[at + 2]) >= 225 : alpha <= 3) matches++;
+      }
+      return matches >= 5;
+    };
+    // 以圖示使用的繪圖比例核對小圖尺寸。高 DPI 會放大畫布，白點與王標記也會一起放大。
+    const needed = projection.scale / projection.pixelRatio < 0.36 ? 5 : 6;
+    return villageGroundSamples.filter(group => group.filter(point => sample(point, true)).length >= 2).length >= needed &&
+      villageGapSamples.filter(point => sample(point, false)).length >= 6;
+  }
+
+  function villagePointerPhase(title) {
+    const label = clean(title).replace(/\s*:\s*/u, ':');
+    return villageSites.findIndex((site, index) => label === `${index === 3 ? '最終決戰' : '守關王'}:${site.name}`);
+  }
+
+  function villageBossPhase(title, auxiliary = false) {
+    const pattern = auxiliary ? /^\S(?:.*?\S)?\s+Lv\.\s*(?<level>\d+)$/u :
+      /^(?<final>最終\s+)?BOSS\s*[・·]\s*\S(?:.*?\S)?\s+Lv\.\s*(?<level>\d+)$/u;
+    const match = pattern.exec(clean(title));
+    if (!match) return -1;
+    return villageSites.findIndex((site, index) => site.level === Number(match.groups.level) &&
+      (auxiliary || (index === 3) === Boolean(match.groups.final)));
+  }
+
+  function villageMarkerPhases(image, projection, ratio, player) {
+    const { width, height, data } = image;
+    const isRed = at => data[at + 3] >= 135 && data[at] >= 225 && data[at + 1] >= 80 && data[at + 1] <= 132 &&
+      data[at + 2] >= 62 && data[at + 2] <= 110 && data[at + 1] - data[at + 2] >= 8 && data[at + 1] - data[at + 2] <= 25;
+    return villageSites.flatMap((site, phase) => {
+      const center = projection.toPixel(site);
+      const at = (dx, dy, radius) => villagePixel(image, center.x + dx * radius * ratio, center.y + dy * radius * ratio);
+      const rim = ringAngles.filter(([dx, dy]) => [5.9, 6.6, 7.3].some(radius => isRed(at(dx, dy, radius)))).length;
+      if (rim < 8) return [];
+      const dark = ringAngles.filter(([dx, dy]) => {
+        const index = at(dx, dy, 4.5);
+        return data[index + 3] >= 100 && Math.max(data[index], data[index + 1], data[index + 2]) <= 96;
+      }).length;
+      // 小字的邊緣會和深色底混色，外環另以原色和固定半徑核對。
+      const text = ringAngles.filter(([dx, dy]) => [1.4, 2.8, 3.8].some(radius => {
+        const index = at(dx, dy, radius);
+        return data[index + 3] >= 130 && data[index] >= 62 && data[index] - data[index + 1] >= 24;
+      })).length >= 2;
+      const covered = player && Math.hypot(player.x * width - center.x, player.y * height - center.y) <= 5 * ratio;
+      return dark >= 5 && (text || covered) ? [phase] : [];
+    });
+  }
+
+  function villagePlayerCenter(image, point, ratio) {
+    const { data, width, height } = image;
+    const x = point.x * width;
+    const y = point.y * height;
+    const radius = 3.35 * ratio;
+    let weight = 0;
+    let sumX = 0;
+    let sumY = 0;
+    for (let row = Math.floor(y - radius); row <= y + radius; row++) {
+      for (let col = Math.floor(x - radius); col <= x + radius; col++) {
+        const dx = col + 0.5 - x;
+        const dy = row + 0.5 - y;
+        if (dx * dx + dy * dy > radius * radius) continue;
+        const at = villagePixel(image, col, row);
+        const low = Math.min(data[at], data[at + 1], data[at + 2]);
+        const high = Math.max(data[at], data[at + 1], data[at + 2]);
+        if (low < 110 || high - low > 26) continue;
+        const coverage = low * data[at + 3] / 255 - 30;
+        if (coverage <= 0) continue;
+        weight += coverage;
+        sumX += dx * coverage;
+        sumY += dy * coverage;
+      }
+    }
+    // 保留唯一白點的判斷，只用白邊抗鋸齒覆蓋率細化中心。小圖一像素可能比索口還寬。
+    if (!weight || Math.hypot(sumX, sumY) > 0.85 * ratio * weight) return point;
+    return { x: (x + sumX / weight) / width, y: (y + sumY / weight) / height };
+  }
+
+  function villageAvailableRopes(image, projection, ratio, hints = []) {
+    const { data } = image;
+    const labels = hints.map(clean);
+    return villageRopes.flatMap(rope => {
+      const from = projection.toPixel(rope.from);
+      const to = projection.toPixel(rope.to);
+      const dx = to.x - from.x;
+      const dy = to.y - from.y;
+      const length = Math.hypot(dx, dy);
+      if (!length) return [];
+      const ux = dx / length;
+      const uy = dy / length;
+      const expected = rope.both ? [143, 230, 255] : [255, 224, 138];
+      let bright = 0;
+      let dark = 0;
+      for (const t of [0.19, 0.35, 0.5, 0.65, 0.81]) {
+        let opacity = 0;
+        for (const along of [-2, -1, 0, 1, 2]) for (const across of [-0.65, 0, 0.65]) {
+          const x = from.x + dx * t + (ux * along - uy * across) * ratio;
+          const y = from.y + dy * t + (uy * along + ux * across) * ratio;
+          const index = villagePixel(image, x, y);
+          if (expected.every((value, channel) => Math.abs(data[index + channel] - value) <= 16)) {
+            opacity = Math.max(opacity, data[index + 3]);
+          }
+        }
+        if (opacity >= 148) bright++;
+        else if (opacity >= 42) dark++;
+      }
+      // 「索」提示配合畫面上仍可確認的亮段。鎖定或冷卻的暗線不得因舊提示而進入。
+      return bright >= 3 || (bright >= 1 && dark < 2 && labels.includes(rope.hint)) ? [rope.id] : [];
+    });
+  }
+
+  function villageWalkable({ x, y }, margin = 0) {
+    if (villagePillars.some(([cx, cy]) => Math.hypot(x - cx, y - cy) < 4.2 + margin)) return false;
+    return villageRooms.some(([cx, cy, rx, ry]) => ((x - cx) / (rx - margin)) ** 2 + ((y - cy) / (ry - margin)) ** 2 <= 1) ||
+      villageRoads.some(road => capsuleContains(road, { x, y }, margin));
+  }
+
+  function villagePassage(from, to) {
+    const length = distance(from, to);
+    const steps = Math.max(1, Math.ceil(length / 2));
+    if (!villageWalkable(from, -1.8) || !villageWalkable(to, 1.2)) return false;
+    for (let step = 1; step < steps; step++) {
+      const t = step / steps;
+      const point = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
+      if (!villageWalkable(point, Math.min(1.2, length * t - 1.8))) return false;
+    }
+    return true;
+  }
+
+  function villageInsideRope(point, entry, margin = 0) {
+    return ((point.x - entry.x) / (villageEntryX + margin)) ** 2 +
+      ((point.y - entry.y) / (villageEntryY + margin)) ** 2 <= 1;
+  }
+
+  function villageWalkingPassage(from, to, allowedEntry = null) {
+    if (!villagePassage(from, to)) return false;
+    const margin = 1.35;
+    const dx = (to.x - from.x) / (villageEntryX + margin);
+    const dy = (to.y - from.y) / (villageEntryY + margin);
+    const length2 = dx * dx + dy * dy;
+    if (!length2) return true;
+    return !villageEntries.some(entry => {
+      if (entry === allowedEntry || villageInsideRope(from, entry, margin)) return false;
+      const x = (from.x - entry.x) / (villageEntryX + margin);
+      const y = (from.y - entry.y) / (villageEntryY + margin);
+      const t = Math.max(0, Math.min(1, -(x * dx + y * dy) / length2));
+      return (x + t * dx) ** 2 + (y + t * dy) ** 2 <= 1;
+    });
+  }
+
+  let villageGroundGraph;
+  const villageGoalCosts = new WeakMap();
+
+  function villageGroundRoute(position, goal, entry = null) {
+    const direct = distance(position, goal);
+    if (villageWalkingPassage(position, goal, entry)) return { waypoint: goal, cost: direct };
+    if (!villageWalkable(position, -1.8) || !villageWalkable(goal, 1.2)) return null;
+    if (!villageGroundGraph) {
+      const coords = [...villageRooms.map(room => room.slice(0, 2)),
+        ...villageRoads.flatMap(road => [road.slice(0, 2), road.slice(2, 4)]),
+        ...[...villagePillars, ...villageEntries.map(({ x, y }) => [x, y])]
+          .flatMap(([x, y]) => [[x - 8, y], [x + 8, y], [x, y - 8], [x, y + 8]])];
+      const nodes = [...new Map(coords.map(([x, y]) => [`${x},${y}`, { x, y }])).values()]
+        .filter(node => villageWalkable(node, 1.2) && !villageEntries.some(rope => villageInsideRope(node, rope, 1.35)));
+      villageGroundGraph = { nodes, links: nodes.map((node, index) => nodes.flatMap((other, next) =>
+        next !== index && villageWalkingPassage(node, other) ? [{ next, cost: distance(node, other) }] : [])) };
+    }
+    const { nodes, links } = villageGroundGraph;
+    let paths = villageGoalCosts.get(goal);
+    if (!paths || paths.entry !== entry) {
+      const remaining = nodes.map((node, index) => ({ node, index,
+        cost: villageWalkingPassage(node, goal, entry) ? distance(node, goal) : Infinity }));
+      const ordered = [];
+      while (remaining.length) {
+        remaining.sort((a, b) => a.cost - b.cost);
+        const current = remaining.shift();
+        if (!Number.isFinite(current.cost)) break;
+        ordered.push(current);
+        for (const { next, cost } of links[current.index]) {
+          const linked = remaining.find(item => item.index === next);
+          if (linked) linked.cost = Math.min(linked.cost, current.cost + cost);
+        }
+      }
+      paths = { entry, ordered };
+      villageGoalCosts.set(goal, paths);
+    }
+    let route = null;
+    for (const current of paths.ordered) {
+      if (current.cost >= (route?.cost ?? Infinity)) break;
+      const step = distance(position, current.node);
+      if (step > 2 && step + current.cost < (route?.cost ?? Infinity) && villageWalkingPassage(position, current.node)) {
+        route = { waypoint: current.node, cost: step + current.cost };
+      }
+    }
+    return route;
+  }
+
+  function villageRoute(position, goal, available = []) {
+    let best = villageGroundRoute(position, goal);
+    for (const ride of villageRides) {
+      if (!available.includes(ride.id)) continue;
+      // 留一段進站緩衝，優先選能降低總路程時間的滑索，避免為了搭乘折返。
+      const rideCost = distance(ride.from, ride.to) * (24 / ride.speed) + 6;
+      const costLimit = (best?.cost ?? Infinity) - 4;
+      if (distance(position, ride.from) + rideCost + distance(ride.to, goal) >= costLimit) continue;
+      const approach = villageGroundRoute(position, ride.from, ride.from);
+      const onward = villageGroundRoute(ride.to, goal);
+      if (!approach || !onward) continue;
+      const cost = approach.cost + rideCost + onward.cost;
+      if (cost < costLimit) best = { waypoint: approach.waypoint, ride, cost };
+    }
+    return best;
+  }
+
+  function villageRideProgress(position, { from, to }) {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const length = Math.hypot(dx, dy);
+    const x = position.x - from.x;
+    const y = position.y - from.y;
+    const progress = (x * dx + y * dy) / length;
+    const deviation = Math.abs(x * dy - y * dx) / length;
+    return deviation <= 8 && progress >= 0 && progress <= length + 8 ? progress : null;
+  }
+
+  function villageMovement(position, waypoint, entry = null, maxStride = 9) {
+    const remaining = distance(position, waypoint);
+    const stride = Math.min(maxStride, Math.max(0.7, remaining));
+    let choice = [];
+    let best = remaining;
+    for (const direction of compass) {
+      const next = { x: position.x + direction.x * stride, y: position.y + direction.y * stride };
+      const after = distance(next, waypoint);
+      if (after >= best || !villageWalkingPassage(position, next, entry)) continue;
+      choice = direction.keys;
+      best = after;
+    }
+    return choice;
+  }
+
   function minimapEnemyDistance({ width, height, data }, player, mapName, dpr, radius, allowUnknownMap = false) {
     // 小地圖等比例縮放整張地形，四邊留白與標記使用相同的繪圖比例。
     // 無地名時只接受所有已知地圖比例中都會視為近身的怪點。
@@ -1573,7 +1962,7 @@
 
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
     aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false, future = false, combat = false,
-    confirmedTemple = false) {
+    confirmedTemple = false, confirmedVillage = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -1603,7 +1992,7 @@
           else if (g === 74 && b === 74) kind = 8;
           else if (g === 154 && b === 46) kind = 9;
         }
-      } else if ((aquatic || future) && a >= 205 && r >= 246 && Math.abs(g - b) <= 2) {
+      } else if ((aquatic || future || confirmedVillage) && a >= 205 && r >= 246 && Math.abs(g - b) <= 2) {
         if (g >= 57 && g <= 60) kind = 7;
         else if (aquatic && g >= 72 && g <= 75) kind = 8;
       }
@@ -1620,8 +2009,10 @@
     const addMarker = (markers, point) => {
       if (!gameMarkers || markers.every(marker => pixelDistance(point, marker) > 2 * scale)) markers.push(point);
     };
-    const addDrop = (center, nestOrange) => {
-      if (!nestOrange || !isDragonNestRing(image, center, pixelRatio)) addMarker(loot, center);
+    const addDrop = (center, nestOrange, kind) => {
+      if (!nestOrange || !isDragonNestRing(image, center, pixelRatio)) {
+        addMarker(loot, confirmedVillage && kind === 6 ? { ...center, red: true } : center);
+      }
     };
     for (let i = 0; i < groups.length; i += 1) {
       const kind = groups[i];
@@ -1668,12 +2059,12 @@
       }
       // 神殿的相機框疊上淺色地形會形成白色亮塊，仍低於玩家點的實心圓心不透明度。
       const centerAlpha = data[middle + 3];
-      if (kind === 1 && (!confirmedTemple || centerAlpha >= 205) &&
+      if (kind === 1 && (!(confirmedTemple || confirmedVillage) || centerAlpha >= 205) &&
           (!strictPlayer || pixelGroup(data[middle], data[middle + 1], data[middle + 2], centerAlpha) === 1)) {
         const playerSize = round && w >= playerMinSize && h >= playerMinSize && w <= playerMaxSize && h <= playerMaxSize;
         const accepted = combat ? density >= 0.50 && playerOutline(image, point, pixelRatio, true) :
           density >= (strictPlayer ? 0.60 : 0.47) ||
-            ((future || confirmedTemple) && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
+            ((future || confirmedTemple || confirmedVillage) && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
         const solidNative = gameMarkers && !combat && playerSize && density >= 0.50 &&
           nativePlayerCore(image, point, pixelRatio, length);
         if (solidNative) nativePlayerCores.add(point);
@@ -1732,7 +2123,7 @@
       if (kind <= 1 || (kind >= 7 && !aquaticLootRing) || density < 0.14 || density > 0.75 ||
           w < scale * 4 || h < scale * 4 || length < 9 || left === 0 || top === 0 || right === width - 1 || bottom === height - 1) continue;
       if (round && w <= lootMaxSize && h <= lootMaxSize && (!gameMarkers || isMinimapDropRing(image, point, scale, kind))) {
-        addDrop(point, nestOrange);
+        addDrop(point, nestOrange, kind);
       } else if (gameMarkers && Math.max(w, h) > 1.55 * Math.min(w, h) &&
           Math.min(w, h) >= 8 * scale && Math.max(w, h) <= 32 * scale) {
         // 兩個相鄰同色環可能合成一塊。兩側都能核對到內環、深色底才取分開的圓心。
@@ -1741,7 +2132,7 @@
         const dy = h > w ? offset / height : 0;
         const centers = [{ x: point.x - dx, y: point.y - dy }, { x: point.x + dx, y: point.y + dy }];
         if (centers.every(center => isMinimapDropRing(image, center, scale, kind, true))) {
-          for (const center of centers) addDrop(center, nestOrange);
+          for (const center of centers) addDrop(center, nestOrange, kind);
         }
       }
     }
@@ -1749,7 +2140,7 @@
     const aquaBossAt = phase => bosses.find(point => distance(aqua.toChart(point), aquaBossPositions[phase]) <= 9) ?? null;
     const result = { loot, potions, ...(aquatic ? { boss: aqua ? aquaBossAt(aquaPhase) : null } : {}),
       ...(aquaPhase === 'prerequisite' ? { finalBoss: aquaBossAt('final') } : {}),
-      ...(future ? { bosses } : {}), ...(combat ? { enemies, signature } : {}) };
+      ...(future || confirmedVillage ? { bosses } : {}), ...(combat ? { enemies, signature } : {}) };
     const nearMarker = (point, lootRadius, potionRadius) => loot.some(drop => pixelDistance(drop, point) <= lootRadius * scale) ||
       potions.some(potion => pixelDistance(potion, point) <= potionRadius * scale);
     // 同幀有可信的掉落環時，保留仍具實心和描邊的白點，含離掉落環較遠的半像素白點。
@@ -1764,7 +2155,10 @@
       point !== playerCandidates[0] && pixelDistance(point, playerCandidates[0]) <= 7 * pixelRatio && couldBePlayer(point))) {
       return { ...result, player: null };
     }
-    if (previous === null) return { ...result, player: playerCandidates.length === 1 ? playerCandidates[0] : null };
+    if (previous === null) {
+      const single = playerCandidates.length === 1 ? playerCandidates[0] : null;
+      return { ...result, player: single && confirmedVillage ? villagePlayerCenter(image, single, pixelRatio) : single };
+    }
     playerCandidates.sort((a, b) => distance(a, previous) - distance(b, previous));
     const player = playerCandidates[0];
     return { ...result, player: player && distance(player, previous) <= 0.18 ? player : null };
@@ -1872,8 +2266,9 @@
   }
 
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan,
+    recommendations, recommendedPlan, matchesRecommendedPlan, skippedSkills,
     openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
+    cardRaidTitle, identifyCardRaid, dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage,
@@ -1881,7 +2276,10 @@
     shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
     coveredZakumBoss,
     futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,
-    futurePassage, futureWaypoint, futureMovement });
+    futurePassage, futureWaypoint, futureMovement,
+    villageName, villageSites, villageProjection, villageMinimapMatches, villagePointerPhase, villageBossPhase,
+    villageMarkerPhases, villageAvailableRopes, villageWalkable, villagePassage, villageWalkingPassage, villageGroundRoute,
+    villageInsideRope, villageRoute, villageRideProgress, villageMovement });
   if (typeof module === 'object') module.exports = api;
   else globalThis.TuohuangRules = api;
 })();

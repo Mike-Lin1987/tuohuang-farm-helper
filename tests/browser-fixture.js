@@ -7,6 +7,8 @@
   const talentActivation = fixtureOptions.get('talent-activation');
   const fixtureJob = fixtureOptions.get('job') || (talentActivation ? '英雄' : '暗影神偷');
   const jobCards = fixtureOptions.has('job-cards') && {
+    暗影神偷: ['楓幣炸彈', '瞬步連擊'],
+    拳霸: ['元氣彈', '閃．連殺'],
     龍魔導: ['火輪舞', '閃電球'],
     影武者: ['狂刃風暴', '翔空落葉斬'],
     機甲戰神: ['加格林射擊', '火箭衝擊'],
@@ -18,18 +20,20 @@
   const rebootCase = fixtureOptions.get('reboot');
   const saleTrial = fixtureOptions.get('sale-trial');
   const resultUI = fixtureOptions.get('result-ui');
+  const againTrial = fixtureOptions.get('again-trial');
   const expandedBag = saleTrial === 'expanded' || saleTrial === 'expanded-invalid';
   const equipmentCapacity = expandedBag ? 300 : 240;
-  const commissionCase = fixtureOptions.get('commission') || 'empty';
+  const commissionCase = fixtureOptions.get('commission') || '';
+  const commissionCache = ['empty-then-ready', 'empty-then-ready-late', 'full-then-ready', 'split-then-ready'].includes(commissionCase);
   const loadingCommission = commissionCase.startsWith('loading-');
+  const deferredCommission = ['loading-delayed-ack', 'loading-no-ack', 'loading-transient-selection'].includes(commissionCase);
   const linkedCommission = commissionCase.startsWith('loading-linked');
   const loadingCommissionId = linkedCommission ? 6 : 1;
   const loadingCommissionName = linkedCommission ? '伊克雷帝迷蹤服' : '紅色公爵套裝';
   const variantCommission = commissionCase.startsWith('variants');
   const preserveCommissionChoices = commissionCase.endsWith('-in-place');
   const switchCommissionChoice = commissionCase === 'variants-switch-in-place';
-  const commissionOpen = fixtureOptions.get('commission-open');
-  const commissionResume = fixtureOptions.has('commission-resume');
+  const restTrial = fixtureOptions.has('rest-trial');
   const quickRounds = fixtureOptions.has('quick-rounds');
   const autoResumeTrial = fixtureOptions.get('auto-resume-trial');
   const presetTrial = fixtureOptions.get('preset-trial');
@@ -176,13 +180,19 @@
   let campWalkAt = 0;
   let merchantAttempts = 0;
   let pockets = [];
+  let resultLoot = [];
+  let resultSold = [];
+  let campReturnedAt = null;
+  let resultSaleClosedAt = null;
   let nextSlot = 0;
   const stamped = new Set(linkedCommission ? [0, 1, 2, 3, 4, 5, 7, 8] :
     loadingCommission ? [0, 2, 3, 4, 5, 6, 7] : commissionCase === 'excluded' ? [0, 1, 2, 3] : [0, 1, 2, 3, 4]);
   const donationNames = ['委託綠裝', '委託藍裝', '次場委託綠裝'];
   function addItem(tier, name = `測試裝備 ${nextSlot}`, locked = false) {
     const index = String(nextSlot++);
-    pockets.push({ index, uid: `裝備-${index}`, tier, name, locked });
+    const item = { index, uid: `裝備-${index}`, tier, name, locked };
+    pockets.push(item);
+    return item;
   }
   const zeroInventory = saleTrial?.startsWith('zero-');
   const initialTiers = zeroInventory ? [] : saleTrial === 'all-blue' ? ['1', '1'] :
@@ -221,7 +231,8 @@
   function saveFixture() {
     if (autoResumeTrial) {
       sessionStorage.setItem(fixtureSessionKey, JSON.stringify({ round, fixturePhase, map: map.name,
-        difficulty, pockets, nextSlot, events: events.textContent }));
+        difficulty, pockets, resultLoot, resultSold, nextSlot, stamped: commissionCase ? [...stamped] : undefined,
+        events: events.textContent }));
     }
   }
   const record = line => {
@@ -258,8 +269,12 @@
     merchantAttempts = 0;
     hud.replaceChildren(node('span', fixtureJob), button('出發拓荒', () => chooseMap()), button('天賦', showTalent), button('角色', showCharacter));
     if (presetTrial) addPresetCampControls();
-    if (commissionCase !== 'missing-entry') {
+    if (commissionCase && commissionCase !== 'missing-entry') {
       const entry = button('拓荒委託', showCommission, 'u2h-bingo');
+      entry.setAttribute('aria-label', '拓荒委託');
+      hud.append(entry);
+    } else if (fixtureOptions.has('old-pref')) {
+      const entry = button('拓荒委託', () => record('失敗：啟動已移除的委託'), 'u2h-bingo');
       entry.setAttribute('aria-label', '拓荒委託');
       hud.append(entry);
     }
@@ -397,14 +412,16 @@
     let pending = false;
     let changed = false;
     let pickedUID = null;
-    let loading = loadingCommission;
+    let loading = loadingCommission && !deferredCommission;
+    let awaitingSelection = false;
     let repainted = false;
     let delayedPaint = false;
+    const splitArrival = commissionCase === 'split-then-ready';
 
     const missions = Array.from({ length: 9 }, (_, id) => ({ name: `已交委託 ${id}`, kind: 'quest' }));
     for (const id of linkedCommission ? [] : loadingCommission ? [8] : [5, 6, 7, 8]) missions[id] = null;
     if (loadingCommission) missions[loadingCommissionId] = { name: loadingCommissionName, kind: 'item' };
-    if (['deliver', 'changed', 'failed', 'covered', 'helper-covered', 'unknown'].includes(commissionCase)) {
+    if (commissionCache || ['deliver', 'changed', 'failed', 'covered', 'helper-covered', 'unknown'].includes(commissionCase)) {
       missions[5] = { name: donationNames[0], kind: 'item' };
       missions[6] = { name: donationNames[1], kind: 'item' };
       missions[7] = { name: donationNames[2], kind: 'item' };
@@ -483,10 +500,33 @@
           Number(Boolean(a.affixed)) - Number(Boolean(b.affixed)) ||
           (switchCommissionChoice ? Number(b.tier) - Number(a.tier) : Number(a.tier) - Number(b.tier)));
         const item = candidates[0];
-        const lit = stamped.has(id);
-        const ready = !lit && (item || mission?.consumable || mission?.kind === 'gold');
+        const cached = commissionCache && !repainted && (!splitArrival || id !== 5);
+        const lit = stamped.has(id) || (cached && commissionCase === 'full-then-ready');
+        const ready = !lit && !cached && (item || mission?.consumable || mission?.kind === 'gold');
         const armed = ready && selection === id;
         const card = button('', event => {
+          if (deferredCommission && id === loadingCommissionId && !lit && selection === null) {
+            if (awaitingSelection) return record('失敗：委託確認尚未顯示就再次點擊');
+            awaitingSelection = true;
+            armedAt = performance.now();
+            record('收到委託首點，畫面尚未確認');
+            setTimeout(() => {
+              if (!panel.isConnected) return;
+              if (commissionCase === 'loading-transient-selection') {
+                card.classList.add('sel');
+                card.classList.remove('sel');
+              }
+              drawCommission(true);
+              record('委託首點後重繪同一組九格');
+            }, 420);
+            if (commissionCase === 'loading-delayed-ack') setTimeout(() => {
+              if (!panel.isConnected) return;
+              selection = id;
+              drawCommission();
+              record('委託確認已顯示再點一次');
+            }, 1530);
+            return;
+          }
           if (loading) {
             if (commissionCase === 'loading-deadline' && !delayedPaint) {
               delayedPaint = true;
@@ -605,12 +645,7 @@
         loading = false;
         return record('委託載入完成並沿用九格');
       }
-      if (commissionCase === 'loading-transient-selection') {
-        const card = grid.querySelector('[data-c="1"]');
-        card.classList.add('sel');
-        card.classList.remove('sel');
-        record('委託格短暫預選後還原');
-      } else if (commissionCase === 'loading-transient-dialog') {
+      if (commissionCase === 'loading-transient-dialog') {
         const warning = node('div', '確定要上交嗎？');
         warning.setAttribute('role', 'alertdialog');
         modal.append(warning);
@@ -635,10 +670,20 @@
       if (commissionCase !== 'loading-still-busy') loading = false;
       record('委託同板換新九格');
     }
-    if (loadingCommission) {
+    if (loading) {
       record('委託已繪製快取九格');
       if (commissionCase !== 'loading-deadline') setTimeout(finishLoading, 1800);
     }
+    if (commissionCache) {
+      if (commissionCase === 'full-then-ready') record('委託快取顯示九格已完成');
+      setTimeout(() => {
+        repainted = true;
+        if (panel.isConnected) drawCommission();
+        record('委託快取補齊');
+      }, splitArrival || commissionCase === 'empty-then-ready-late' ? 6530 : 3030);
+    }
+    if (commissionCase === 'wait-error') board.append(node('p', '讀取失敗，稍後重試', 'u2q-wait'));
+    if (commissionCase === 'incomplete') grid.lastElementChild.remove();
     if (commissionCase === 'covered-inside') {
       const alert = node('div', '', 'notice');
       alert.setAttribute('role', 'alertdialog');
@@ -761,6 +806,10 @@
   }
 
   function chooseMap(preview = null) {
+    if (restTrial && preview === null && campReturnedAt !== null) {
+      record(`回營至開啟出發 ${Math.floor(performance.now() - campReturnedAt)} 毫秒`);
+      campReturnedAt = null;
+    }
     if (difficultyTrial) return chooseCurrentMap(preview !== null);
     const view = node('section', '出發拓荒');
     view.append(button(`難度設定 ${difficulty}`, () => chooseMap(difficulty)));
@@ -1148,8 +1197,8 @@
 
   function prioritizedLevelCards() {
     const usual = ['一般首選', '藍色強化'];
-    const red = ['未列清單紅牌', '', '', 0, '', 0, 0, { tier: 4 }];
-    const orange = ['未列清單橙牌', '金色強化'];
+    const red = ['紅牌', '', '', 0, '', 0, 0, { tier: 4 }];
+    const orange = ['橙牌', '金色強化'];
     const activation = ['新啟用被動', '被動', '', 0, '啟用 Lv. 15'];
     const purple = ['紫牌', '紫色強化'];
     const lower = ['縮短冷卻', '藍色強化', '', 0, '', 0, 0,
@@ -1169,6 +1218,29 @@
       else record('完成六段排序回放');
     }, 2, 2);
     next(0);
+  }
+
+  function showJobCards() {
+    const skill = name => [name, '強化・新技能', '', 0, 'Lv. 1'];
+    const talent = name => [name, '天賦', '', 0, '啟用 Lv. 1'];
+    const hands = [jobCards.map(skill)];
+    if (fixtureJob === '暗影神偷') {
+      hands.push([skill('致命暗殺'), skill('楓幣炸彈')], [talent('金幣飛彈流派'), talent('神偷流派')],
+        [talent('爆破藝術'), talent('震盪爆')]);
+    } else if (fixtureJob === '拳霸') {
+      hands.push([talent('旋風連殺'), skill('元氣彈')]);
+    }
+    let level = 7;
+    function next(chosen) {
+      if (fixtureJob === '拳霸' && level === 9) {
+        if (chosen === '元氣彈') hands.push([talent('旋風連殺'), talent('巨彈碾壓')]);
+        else hands.push([skill('元氣彈'), talent('颱風眼')], [skill('鬥神降臨'), skill('元氣彈')],
+          [talent('巨彈碾壓'), talent('彈躍氣彈')]);
+      }
+      if (hands.length) cards(`本局等級提升！Lv. ${level++}`, hands.shift(), next);
+      else if (level > 8) record('完成推薦配法回放');
+    }
+    next();
   }
 
   function launch(reloading = false) {
@@ -1298,7 +1370,7 @@
     pickupCorridor = pickupCorridorTrial && round === 2 ? { stage: 'outbound' } : null;
     keys.clear();
     if (jobCards) {
-      cards('本局等級提升！Lv. 7', jobCards.map(name => [name, '強化・新技能', '', 0, 'Lv. 1']), () => {});
+      showJobCards();
       draw();
       return;
     }
@@ -1653,12 +1725,11 @@
         draw();
         return;
       }
-      if (commissionResume && round === 1) {
-        setTimeout(end, 1500);
-        draw();
-        return;
-      }
-      cards('選一個起手技能', [['迴旋斬']], () => setTimeout(end, 500));
+      if (againTrial === 'early-opening' && round === 2) mini.hidden = true;
+      cards('選一個起手技能', [['迴旋斬']], () => {
+        mini.hidden = false;
+        setTimeout(end, 500);
+      });
       draw();
       return;
     }
@@ -1976,34 +2047,261 @@
     record(`${boss.name}停鍵擊倒 (${temple.world.x},${temple.world.y})`);
   }
 
-  function end(reloading = false) {
-    fixturePhase = 'result';
-    if (!reloading) record(`完成第 ${round} 場`);
-    if (!reloading && !saleTrial) for (const tier of [['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]) addItem(tier);
-    if (!reloading && saleTrial === 'multi' && round === 2) for (const tier of ['1', '2', '3']) addItem(tier);
-    if (!reloading && rebootCase && rebootCase !== 'empty') addItem('1', 'Reboot海賊之戒');
-    if (!reloading && loadingCommission) {
+  function resultEquipment(result, loot) {
+    const pane = node('section', '', 'pn c');
+    const heading = node('h3', '裝備');
+    const lost = loot.filter(item => item.lost).length;
+    heading.append(node('i', loot.length ? `${loot.length} 件${lost ? `・遺失 ${lost}` : ''}` : ''));
+    const grid = node('div', '', 'grid');
+    Object.assign(grid.style, { display: 'grid', gridTemplateColumns: 'repeat(16, 24px)' });
+    const sale = node('div', '', 'sell');
+    const receipt = node('div', '', 'snote');
+    const tiers = node('div', '', 'tq');
+    const footer = node('div', '', 'sg');
+    const price = node('span', '', 'sn');
+    const select = new Set();
+    const sold = new Set(loot.filter(item => resultSold.includes(item.uid)));
+    let shownSold = sold.size;
+    let opened = resultUI === 'sell-open' || resultUI === 'sell-temporary';
+    let armed = false;
+    let pending = false;
+    let warehouseOnly = false;
+    let changedAmount = false;
+    const untieredIndex = loot.findIndex(item => item.untiered);
+    const sellable = item => !item.locked && !item.enhanced && !item.lost && !item.waitingStock && !sold.has(item);
+    const toggle = button('賣出', () => {
+      opened = !opened;
+      select.clear();
+      armed = false;
+      record(opened ? '開啟結算販售' : '結束結算販售');
+      if (!opened) resultSaleClosedAt = performance.now();
+      draw();
+      if (opened && resultUI === 'untiered-delayed') setTimeout(() => {
+        loot[untieredIndex].locked = true;
+        draw();
+      }, 350);
+    }, 'sl');
+    toggle.dataset.act = 'sell';
+    toggle.type = 'button';
+    const controls = ['綠', '藍', '紫', '金', '紅'].map((name, index) => {
+      const tier = String(index);
+      const control = button(name, () => {
+        const items = loot.filter(item => item.tier === tier && sellable(item));
+        if (items.some(item => item.untiered)) record('失敗：勾選無品階物品');
+        const selected = items.every(item => select.has(item));
+        for (const item of items) selected ? select.delete(item) : select.add(item);
+        armed = false;
+        draw();
+      }, `u2-t${tier}`);
+      control.dataset.tq = tier;
+      return control;
+    });
+    const preset = button('照設定', () => record('失敗：點結算照設定'));
+    preset.dataset.act = 'sellpre';
+    const submit = button('賣出', () => {
+      if (!select.size) return record('失敗：送出空清單');
+      if (pending) return record('失敗：重送結算販售');
+      if (!armed && [...select].some(item => Number(item.tier) >= 2)) {
+        armed = true;
+        record('進入結算二次販售確認');
+        if (saleTrial === 'result-swap') cells[0].firstElementChild.dataset.icon = '不同的裝備';
+        if (saleTrial === 'result-amount') changedAmount = true;
+        if (resultUI === 'untiered-image-replaced') {
+          const icon = cells[untieredIndex].firstElementChild;
+          icon.replaceWith(icon.cloneNode());
+        }
+        if (resultUI === 'untiered-unavailable-changed') loot[untieredIndex].locked = false;
+        return draw();
+      }
+      pending = true;
+      record('送出結算販售');
+      if (saleTrial === 'result-warehouse-only') {
+        warehouseOnly = true;
+        return draw();
+      }
+      const items = saleTrial === 'result-partial' ? [[...select][0]] : [...select];
+      for (const item of items) sold.add(item);
+      resultSold = [...sold].map(item => item.uid);
+      const soldIds = new Set(items.map(item => item.uid));
+      pockets = pockets.filter(item => !soldIds.has(item.uid));
+      record(`結算販售帳本 ${JSON.stringify({ sold: items, kept: pockets })}`);
+      if (!saleTrial) record(`結算賣出 ${items.length} 件`);
+      const acknowledge = () => {
+        pending = false;
+        select.clear();
+        armed = false;
+        shownSold = saleTrial === 'result-stale' ? 1 : sold.size;
+        draw();
+        const waiting = loot.find(item => item.waitingStock);
+        if (waiting) setTimeout(() => {
+          waiting.waitingStock = false;
+          draw();
+        }, 400);
+      };
+      const delay = Number(fixtureOptions.get('result-receipt-delay-ms'));
+      if (delay || saleTrial === 'result-delay' || saleTrial === 'result-reload') setTimeout(acknowledge, delay || 2000);
+      else acknowledge();
+    });
+    submit.dataset.act = 'sellgo';
+    const cells = loot.map((item, index) => {
+      const cell = node('div', '', item.untiered ? 'ir2-cell' : `ir2-cell u2-tier u2-t${item.tier}`);
+      cell.dataset.i = String(index);
+      const icon = item.untiered ? node('img', '') : node('span', '◆', 'icon');
+      if (item.untiered) {
+        icon.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+        icon.alt = '';
+      }
+      icon.dataset.icon = item.uid;
+      cell.append(icon);
+      if (item.lost) cell.append(node('i', '遺失', 'ls'));
+      return cell;
+    });
+    const untieredCell = cells[untieredIndex];
+    if (untieredCell && resultUI === 'untiered-empty-cell') untieredCell.replaceChildren();
+    if (untieredCell && resultUI === 'untiered-missing-src') untieredCell.firstElementChild.removeAttribute('src');
+    if (untieredCell && resultUI === 'untiered-missing-tier') untieredCell.classList.add('u2-tier');
+    if (untieredCell && resultUI === 'untiered-missing-tier-flag') untieredCell.classList.add('u2-t0');
+    if (untieredCell && resultUI === 'untiered-unknown-tier') untieredCell.classList.add('u2-tier', 'u2-t5');
+    if (untieredCell && resultUI === 'untiered-missing-index') untieredCell.removeAttribute('data-i');
+    if (untieredCell && resultUI === 'untiered-count-mismatch') heading.querySelector('i').textContent = `${loot.length + 1} 件`;
+    function draw() {
+      result.classList.toggle('selling', opened);
+      toggle.textContent = opened ? '結束' : '賣出';
+      sale.hidden = !opened;
+      const stockMessage = loot.some(item => item.waitingStock) ? '　背包滿了：還有 1 件在倉庫' : '';
+      receipt.hidden = !shownSold && !warehouseOnly;
+      receipt.textContent = warehouseOnly ? '背包滿了：還有 1 件在倉庫' : shownSold ?
+        `賣了 ${shownSold} 件，得到 ${(shownSold * 100).toLocaleString('en-US')} 楓幣${stockMessage}` : '';
+      for (const [index, cell] of cells.entries()) {
+        const item = loot[index];
+        const untiered = item.untiered === true;
+        cell.classList.toggle('lost', Boolean(item.lost));
+        cell.classList.toggle('ns', opened && !sold.has(item) && !sellable(item));
+        cell.classList.toggle('sold', sold.has(item) || (opened && untiered && resultUI === 'untiered-sold'));
+        cell.classList.toggle('pk', select.has(item) || (opened && untiered && resultUI === 'untiered-selected'));
+      }
+      for (const [index, control] of controls.entries()) {
+        const candidates = loot.filter(item => item.tier === String(index) && sellable(item));
+        control.classList.toggle('off', candidates.length === 0);
+        control.classList.toggle('on', candidates.length > 0 && candidates.every(item => select.has(item)));
+      }
+      const amount = select.size * 100 + Number(changedAmount);
+      price.replaceChildren(select.size ? node('b', `+${amount.toLocaleString('en-US')}`) : '點格子打勾');
+      submit.classList.toggle('off', select.size === 0);
+      submit.classList.toggle('arm', armed);
+      submit.textContent = armed ? '再按一次確定' : select.size ? `賣出 ${select.size} 件` : '賣出';
+    }
+    const delayedToggle = resultUI === 'late-toggle' || resultUI === 'late-controls';
+    const hasSale = loot.some(sellable) || sold.size || opened;
+    if (hasSale && !delayedToggle && !['partial-controls', 'missing-toggle'].includes(resultUI)) heading.append(toggle);
+    grid.append(...cells);
+    tiers.append(...controls);
+    footer.append(price, preset, submit);
+    sale.append(tiers, footer);
+    pane.append(heading, loot.length ? grid : node('div', '這次沒有帶回裝備', 'none'));
+    if (resultUI === 'partial-controls') pane.append(sale);
+    else if (hasSale && resultUI !== 'late-controls') pane.append(sale, receipt);
+    result.append(pane);
+    draw();
+    if (delayedToggle) setTimeout(() => {
+      heading.append(toggle);
+      if (resultUI === 'late-controls') pane.append(sale, receipt);
+      record('結算販售入口已就緒');
+    }, Number(fixtureOptions.get('result-controls-delay-ms')) || (resultUI === 'late-controls' ? 3400 : 1150));
+    if (resultUI === 'incomplete-controls') submit.remove();
+    if (resultUI === 'toggle-disabled') {
+      toggle.disabled = true;
+      setTimeout(() => {
+        toggle.disabled = false;
+        record('結算販售入口已就緒');
+      }, 1150);
+    }
+    if (resultUI === 'toggle-covered') {
+      const cover = node('div', '', 'sale-toggle-cover');
+      heading.style.position = 'relative';
+      Object.assign(cover.style, { position: 'absolute', inset: '0', zIndex: 1 });
+      heading.append(cover);
+      setTimeout(() => {
+        cover.remove();
+        record('結算販售入口已就緒');
+      }, 1150);
+    }
+    if (resultUI === 'sell-temporary') setTimeout(() => {
+      opened = false;
+      draw();
+      record('結算販售提示已移除');
+    }, 800);
+  }
+
+  function nextResultLoot() {
+    if (saleTrial === 'zero-hidden' || saleTrial === 'zero-disabled') return [];
+    if (saleTrial === 'result-lost-only') return [{ ...addItem('1'), lost: true }];
+    if (saleTrial === 'result-none') return [addItem('0', '已上鎖', true), { ...addItem('1'), lost: true }];
+    if (saleTrial === 'result-high-only') return [addItem('2'), addItem('4')];
+    if (saleTrial === 'result-untiered') {
+      const small = resultUI?.startsWith('untiered-');
+      const distribution = small ? [1, 0, 1, 0, 1] : [50, 42, 33, 13, 3];
+      const tiered = distribution.flatMap((size, tier) => Array.from({ length: size }, () => addItem(String(tier))));
+      const locked = !['untiered-available', 'untiered-delayed'].includes(resultUI);
+      const untiered = Array.from({ length: small ? 1 : 10 }, () => {
+        const item = addItem('0', '未標品階物品', locked);
+        item.untiered = true;
+        return item;
+      });
+      if (resultUI === 'untiered-no-entry') return untiered;
+      return round === 1 ? [...tiered, ...untiered] : [...untiered.slice(0, 3), ...tiered, ...untiered.slice(3)];
+    }
+    if (saleTrial === 'result-large') {
+      const loot = Array.from({ length: 142 }, (_, index) => addItem(String(index % 2)));
+      return [...loot, addItem('4'), addItem('1', '已上鎖', true), { ...addItem('1'), enhanced: true }, { ...addItem('0'), lost: true }];
+    }
+    if (saleTrial === 'result-refill') return [addItem('0'), addItem('1'), { ...addItem('1'), waitingStock: true }];
+    if (saleTrial === 'result-blue') return [addItem('0'), addItem('1'), addItem('4'), addItem('1', '已鎖新裝備', true)];
+    if (saleTrial === 'checkpoint' || saleTrial?.startsWith('result-')) {
+      return [addItem('0'), addItem('1'), addItem('2'), addItem('3', 'Reboot戰士之戒'), addItem('4'), addItem('1', '已鎖新裝備', true)];
+    }
+    if (!saleTrial) return ([['0', '1', '4'], ['0', '1'], ['3'], ['0']][(round - 1) % 4]).map(tier => addItem(tier));
+    return pockets.slice(0, 2);
+  }
+
+  function addCommissionLoot() {
+    const first = pockets.length;
+    if (loadingCommission) {
       addItem(linkedCommission ? '2' : '1', loadingCommissionName);
-    } else if (!reloading && commissionCase === 'excluded') {
+    } else if (commissionCase === 'excluded') {
       addItem('3', '委託金裝');
       addItem('4', '委託紅裝');
       addItem('0', '同款裝備 ×2');
-    } else if (!reloading && commissionCase === 'purple') {
+    } else if (commissionCase === 'purple') {
       addItem('2', '月靈戟');
       addItem('2', '已上鎖的紫裝', true);
-    } else if (!reloading && (variantCommission || commissionCase === 'single-affix')) {
+    } else if ((variantCommission || commissionCase === 'single-affix')) {
       addItem('3', '紫鋼劍');
       if (commissionCase !== 'variants-gold') {
         addItem('0', '紫鋼劍');
-        pockets.at(-1).affixed = commissionCase === 'variants-affix' || commissionCase === 'single-affix';
+        pockets.at(-1).affixed = ['variants-affix', 'variants-same-tier', 'single-affix'].includes(commissionCase);
+        if (commissionCase === 'variants-same-tier') addItem('0', '紫鋼劍');
         if (commissionCase === 'single-affix') pockets.splice(-2, 1);
       }
       addItem('1', donationNames[1]);
-    } else if (!reloading && commissionCase !== 'empty') {
+    } else if (commissionCache || ['deliver', 'changed', 'failed', 'covered', 'helper-covered', 'unknown'].includes(commissionCase)) {
       if (round === 1) {
         addItem('0', donationNames[0]);
         addItem('1', donationNames[1]);
       } else if (round === 2) addItem('0', donationNames[2]);
+    }
+    return pockets.slice(first);
+  }
+
+  function end(reloading = false) {
+    fixturePhase = 'result';
+    resultSaleClosedAt = null;
+    if (!reloading) {
+      resultLoot = [...nextResultLoot(), ...addCommissionLoot()];
+      resultSold = [];
+      if (saleTrial === 'multi' && round === 2) for (const tier of ['1', '2', '3']) addItem(tier);
+      if (rebootCase && rebootCase !== 'empty') addItem('1', 'Reboot海賊之戒');
+      record(`完成第 ${round} 場`);
     }
     battle.remove();
     const layer = node('div', '', 'u2-scr-result');
@@ -2019,25 +2317,46 @@
         return record('失敗：從結算過早回營');
       }
       if (resultUI === 'no-ack') return record('遊戲未回應回營點擊');
-      record('回營地');
-      camp();
-      if (commissionOpen) showCommission(commissionOpen === 'armed');
+      const returnToCamp = () => {
+        record('回營地');
+        campReturnedAt = performance.now();
+        camp();
+      };
+      const delay = Number(fixtureOptions.get('result-return-delay-ms'));
+      if (delay) {
+        record('等待遊戲回營回應');
+        setTimeout(returnToCamp, delay);
+      } else returnToCamp();
     }, 'u2-go');
     const footer = node('div', '', 'ft');
-    if (resultUI) {
+    const actions = resultUI === 'native-again' ? node('div', '', 'gos') : footer;
+    if (actions !== footer) {
+      footer.append(actions);
+      back.classList.add('two');
+    }
+    if (resultUI !== 'legacy') {
       if (resultUI !== 'no-back-action') back.dataset.act = 'back';
-      const again = button('再打一場', () => record('失敗：從結算再打一場'), 'u2-go two lb');
+      const again = button('再打一場', () => {
+        if (resultUI !== 'native-again') return record('失敗：從結算再打一場');
+        if (result.classList.contains('selling') || result.querySelector('.ir2-cell.pk, button[data-act="sellgo"].arm')) {
+          return record('失敗：販售未完成就再打一場');
+        }
+        record(`結算再打一場 ${resultSaleClosedAt === null ? '無販售' : Math.floor(performance.now() - resultSaleClosedAt) + ' 毫秒'}`);
+        if (againTrial === 'no-ack') return;
+        camp();
+        if (againTrial === 'no-launch') return;
+        if (againTrial === 'wrong-job') {
+          hud.firstElementChild.textContent = '英雄';
+          return;
+        }
+        setTimeout(() => {
+          record('遊戲從營地自動開場');
+          launch();
+        }, againTrial === 'stop-launch' ? 2500 : 450);
+      }, 'u2-go two lb');
       again.dataset.act = resultUI === 'party' ? 'lobby' : 'again';
-      footer.append(again);
-      const sell = button('賣出', () => record('失敗：從結算賣出'));
-      sell.dataset.act = 'sell';
-      const sale = node('div', '結算販售設定', 'sell');
-      sale.hidden = resultUI !== 'sell-open' && resultUI !== 'sell-temporary';
-      result.append(sell, sale);
-      if (resultUI === 'sell-temporary') setTimeout(() => {
-        sale.hidden = true;
-        record('結算販售提示已移除');
-      }, 800);
+      if (againTrial === 'disabled') again.disabled = true;
+      if (againTrial !== 'missing') actions.append(again);
       if (resultUI === 'wrong-map') result.append(node('p', map.name));
       if (resultUI === 'confirm') confirmation('等待玩家確認');
       if (resultUI === 'confirm-temporary') {
@@ -2066,8 +2385,10 @@
         footer.append(decoy);
       }
     }
-    footer.append(back);
-    result.append(title, footer);
+    actions.append(back);
+    result.append(title);
+    if (resultUI !== 'legacy') resultEquipment(result, resultLoot);
+    result.append(footer);
     layer.append(result);
     document.getElementById('app').append(layer);
     if (resultUI === 'fade') {
@@ -2105,12 +2426,18 @@
     open.setAttribute('aria-label', '一鍵賣裝備');
     const close = button('關閉', () => {
       if (saleTrial) record('關閉摩根商店');
-      camp();
-      if (saleTrial === 'empty-village-covered') {
-        const cover = node('div', '', 'fixture-cover');
-        Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: '100' });
-        document.getElementById('app').append(cover);
-      }
+      const returnToCamp = () => {
+        campReturnedAt = performance.now();
+        camp();
+        if (saleTrial === 'empty-village-covered') {
+          const cover = node('div', '', 'fixture-cover');
+          Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: '100' });
+          document.getElementById('app').append(cover);
+        }
+      };
+      const delay = Number(fixtureOptions.get('merchant-return-delay-ms'));
+      if (delay) setTimeout(returnToCamp, delay);
+      else returnToCamp();
     }, 'u2s-x');
     close.setAttribute('data-act', 'x');
     close.setAttribute('aria-label', '關閉');
@@ -3392,7 +3719,13 @@
       difficulty = fixtureSession.difficulty;
       round = fixtureSession.round;
       pockets = fixtureSession.pockets ?? pockets;
+      resultLoot = fixtureSession.resultLoot ?? [];
+      resultSold = fixtureSession.resultSold ?? [];
       nextSlot = fixtureSession.nextSlot ?? nextSlot;
+      if (fixtureSession.stamped) {
+        stamped.clear();
+        for (const id of fixtureSession.stamped) stamped.add(id);
+      }
       if (fixtureSession.fixturePhase === 'opening' || fixtureSession.fixturePhase === 'fight') {
         round -= 1;
         launch(fixtureSession.fixturePhase === 'fight');
@@ -3406,7 +3739,7 @@
         openMerchant();
       } else camp();
     } else camp();
-  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || commissionResume || castTrial || heroCastTrial || levelCardTrial || modernCards ||
+  } else if (nestTrial === 'resume' || aquaResumed || templeResumed || talentActivation || castTrial || heroCastTrial || levelCardTrial || modernCards ||
     (jobCards && fixtureOptions.get('job-cards') === 'battle')) launch();
   else camp();
 })();

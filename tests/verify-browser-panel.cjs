@@ -309,21 +309,32 @@ async function verifyOpeningRemoval(browser) {
       const opening = { name: '究極突刺' };
       const record = message => { output.textContent += message + '\n'; };
       let stage = '原手牌';
+      let markedCard = null;
       document.addEventListener('keydown', event => {
         if (stage !== '完成' && !event.isTrusted && /^Arrow/u.test(event.code)) record('誤走位');
       });
       function showHand(options, removing, accept) {
         globalThis.raidFixture.cards('選一個起手技能', options, accept);
+        const chooser = modal.querySelector('.ic-win');
+        const hint = document.createElement('div');
+        hint.className = 'ic-hint';
+        const row = document.createElement('div');
+        row.className = removing ? 'ic-row banning' : 'ic-row';
+        row.append(...chooser.querySelectorAll('.ic-card'));
+        const tools = document.createElement('div');
+        tools.className = 'ic-tools';
         const control = document.createElement('button');
         control.className = removing ? 'ic-btn remove on' : 'ic-btn remove';
         control.textContent = removing ? '取消移除' : '移除一張（剩 2）';
-        modal.querySelector('.ic-win').append(control);
+        tools.append(control);
+        chooser.append(hint, row, tools);
         control.addEventListener('click', () => {
           if (stage === '原手牌') {
             stage = '切換中';
             record('開始切換移除模式');
             control.classList.add('on');
             setTimeout(() => {
+              row.classList.add('banning');
               control.textContent = '取消移除';
               stage = '可移除';
               record('切換至移除模式');
@@ -341,10 +352,17 @@ async function verifyOpeningRemoval(browser) {
         });
       }
       showHand([opening, other, selected], false, chosen => {
-        if (stage !== '可移除' || chosen.dataset.log !== selected.name) {
-          record('誤點未授權開場技能');
+        if (chosen.dataset.log !== selected.name) return record('誤點未授權開場技能');
+        if (stage === '可移除') {
+          // 初選只標記原牌，收到第二次點擊後才換牌。
+          markedCard = chosen;
+          chosen.classList.add('banpick');
+          modal.querySelector('.ic-hint').textContent = '再點一次就移除這張；想選卡請按「取消移除」';
+          stage = '待確認';
+          record('初選移除別名牌');
           return;
         }
+        if (stage !== '待確認' || chosen !== markedCard) return record('誤點未確認的卡片');
         record('完成移除別名牌');
         stage = '無可移除';
         showHand([other, { ...selected, disabled: true }], true, () => record('誤點未授權開場技能'));
@@ -353,11 +371,12 @@ async function verifyOpeningRemoval(browser) {
     await start(page).filter({ hasText: '接續本場' }).click();
     await events(page).filter({ hasText: '完成指定起手' }).waitFor({ timeout: 9000 });
     const log = await events(page).textContent();
-    assert.match(log, /開始切換移除模式[\s\S]*切換至移除模式[\s\S]*完成移除別名牌[\s\S]*取消空的移除模式[\s\S]*完成指定起手/u);
+    assert.match(log, /開始切換移除模式[\s\S]*切換至移除模式[\s\S]*初選移除別名牌[\s\S]*完成移除別名牌[\s\S]*取消空的移除模式[\s\S]*完成指定起手/u);
+    assert.equal((log.match(/^自動 楓幣炸彈$/gmu) ?? []).length, 2);
     assert.doesNotMatch(log, /誤點|誤走位|誤選|誤切換/u);
   }, { name: 'challenge', query: 'case=camp',
     settings: { mode: 'challenge-battle', plans: { 英雄: { opening: '究極突刺', removeSkills: ['楓葉炸彈'] } } } });
-  console.log('開場移除中只點可用的列名牌，切換未完成先等候，沒有可移除牌就取消，開場全程未送走位。');
+  console.log('開場只對列名的同一張牌進行兩次移除點擊，切換未完成先等候，沒有可移除牌就取消，開場全程未送走位。');
 }
 
 async function verifySaleRisk(browser) {
@@ -373,7 +392,7 @@ async function verifySaleRisk(browser) {
     const log = await events(page).textContent();
     assert.doesNotMatch(log, /販售帳本|進入二次販售確認/u);
   }, { query: 'quick-rounds=1&sale-trial=blue&start-map=龍之谷',
-    settings: { map: '龍之谷', saleCeiling: 'gold', checkCommission: false } });
+    settings: { map: '龍之谷', saleCeiling: 'gold' } });
   console.log('最小列顯示實際出售品階上限，停止後沒有送出販售。');
 }
 

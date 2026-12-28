@@ -80,17 +80,17 @@
     modal.innerHTML = '<div class="modal-layer ic-dim"><section class="ic-win"><div class="ic-title"></div></section></div>';
     const chooser = modal.querySelector('.ic-win');
     chooser.querySelector('.ic-title').textContent = title;
-    for (const { name, tag, level, tier, disabled } of options) {
+    for (const { name, tag, level, tier, disabled, text } of options) {
       const button = document.createElement('button');
       button.className = 'ic-card active';
       button.dataset.log = name;
       button.disabled = Boolean(disabled);
       if (tier !== undefined) button.dataset.tier = tier;
-      for (const [cls, text] of [['ic-name', name], ['ic-tag', tag], ['ic-bar-t', level]]) {
-        if (!text) continue;
+      for (const [cls, value] of [['ic-name', name], ['ic-tag', tag], ['ic-bar-t', level], ['ic-detail', text]]) {
+        if (!value) continue;
         const span = document.createElement('span');
         span.className = cls;
-        span.textContent = text;
+        span.textContent = value;
         button.append(span);
       }
       button.addEventListener('click', () => {
@@ -142,7 +142,7 @@
       '<i>殘暴炎魔祭壇</i></div><button data-act="back">回到獵人營地</button></div></div>';
   }
   function storedUpgrades(count) {
-    hud.querySelector('.ih-lvup')?.remove();
+    hud.querySelector('[aria-label="選升級卡"]')?.remove();
     const button = document.createElement('button');
     button.className = 'ih-pause ih-lvup';
     button.setAttribute('aria-label', '選升級卡');
@@ -155,6 +155,36 @@
       button.remove();
       cards('本局等級提升！Lv. 2', [{ name: '迴旋斬', tag: '藍色強化', level: 'Lv. 1 → 2' }]);
     });
+    hud.querySelector('.ih').append(button);
+  }
+
+  function buffs(options) {
+    cards('BUFF 寶箱：選一個（整局有效）', options.map(([name, text]) => ({ name, text, tag: '道具' })));
+    const skip = document.createElement('button');
+    skip.className = 'ic-btn remove';
+    skip.textContent = '放棄（都不要）';
+    skip.dataset.log = '放棄 BUFF';
+    skip.onclick = () => modal.replaceChildren();
+    modal.querySelector('.ic-win').append(skip);
+  }
+
+  function storedBuff(count) {
+    hud.querySelector('[aria-label="選 BUFF 寶箱"]')?.remove();
+    const button = document.createElement('button');
+    button.className = 'ih-pause ih-lvup ih-lvdock ih-bfup';
+    button.setAttribute('aria-label', '選 BUFF 寶箱');
+    button.dataset.log = '選 BUFF 寶箱';
+    const counter = document.createElement('i');
+    counter.className = 'ih-bag-n ih-lvup-n';
+    counter.textContent = count;
+    button.append(counter);
+    button.onclick = () => {
+      count -= 1;
+      if (count === 0) button.remove();
+      else counter.textContent = count;
+      buffs([['防禦藥丸', '防禦 +20%'], ['加攻藥丸', '攻擊力加成 +10%'],
+        ['冷卻藥丸', '冷卻時間 -5%'], ...(count ? [['掉寶護符', '掉寶率 +8%']] : [])]);
+    };
     hud.querySelector('.ih').append(button);
   }
 
@@ -186,5 +216,6 @@
     if (!event.isTrusted && /^(?:Arrow|Key[WASDF])/.test(event.code)) record(`自動 ${type} ${event.code}`);
   });
   globalThis.returnToFixtureCamp = camp;
-  globalThis.raidFixture = { camp, battle, setHint, cards, openingWithControls, room, loading, reward, result, storedUpgrades };
+  globalThis.raidFixture = { camp, battle, setHint, cards, openingWithControls, room, loading, reward, result, storedUpgrades,
+    buffs, storedBuff };
 })();

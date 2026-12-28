@@ -82,7 +82,7 @@ async function withReplay(browser, options, test) {
       if (sessionStorage.getItem('future-fixture-seeded')) return;
       sessionStorage.setItem('future-fixture-seeded', '1');
       localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
-        job: '龍魔導', map: '未來之門', autoResume: false, movement: 'stationary-pickup', checkCommission: false, ...settings,
+        job: '龍魔導', map: '未來之門', autoResume: false, movement: 'stationary-pickup', ...settings,
       }));
       if (guarded) sessionStorage.setItem('tuohuang-manual-battle-v1', JSON.stringify({ tab: 'fixture', path: location.pathname }));
     }, { settings, guarded });
@@ -402,23 +402,31 @@ async function verifyDelayedCrew(browser) {
   ]) {
     await withReplay(browser, { guarded: true, query: { 'crew-signal': signal, 'crew-delay': delay },
       settings: { autoResume: automatic } }, async page => {
-      if (!automatic) await start(page).click();
+      if (!automatic) {
+        await status(page).filter({ hasText: '已辨識組隊副本' }).waitFor();
+        await start(page).click();
+      }
       await page.waitForFunction(() => document.querySelector('.ih-boss-n').innerText.includes('上級騎士E'));
+      await status(page).filter({ hasText: '組隊自動選卡中' }).waitFor();
       await page.waitForTimeout(1050);
       assert.equal(await page.locator('.ix-team').count(), 0, '隊伍欄在第一次檢查後才出現');
       assert.equal(await page.evaluate(() => window.futureReplay.presses), 0,
         `${signal} 延遲 ${delay}ms，${automatic ? '自動' : '手動'}接續應保持零方向鍵`);
       await page.evaluate(() => window.futureReplay.clearCrewSignal());
+      await page.keyboard.press('F8');
+      await status(page).filter({ hasText: '本場自動選卡已停止' }).waitFor();
       await start(page).click();
+      await status(page).filter({ hasText: '組隊自動選卡中' }).waitFor();
       await page.waitForTimeout(700);
       assert.equal(await page.evaluate(() => window.futureReplay.presses), 0, '同一 HUD 的組隊限制要保留');
       await page.evaluate(() => window.futureReplay.result());
       await page.waitForTimeout(550);
       assert.ok(await page.getByRole('button', { name: '回營地', exact: true }).isVisible(), '組隊結算仍由玩家處理');
       assert.equal(await page.getByRole('button', { name: '出發拓荒', exact: true }).count(), 0);
+      assert.equal(await page.evaluate(() => window.futureReplay.presses), 0);
     });
   }
-  console.log('組隊提示各自擋住手動與自動接續，隊伍欄延遲期間零送鍵，結算維持手動。');
+  console.log('組隊提示支援自動及手動接續選卡，F8 停止後仍可接回，零走位及手動結算。');
 }
 
 async function verify() {

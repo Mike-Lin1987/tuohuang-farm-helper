@@ -2,8 +2,10 @@
   'use strict';
 
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
-    openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills } = globalThis.TuohuangRules;
-  const { saleCeiling, saleCeilings } = globalThis.TuohuangMerchant;
+    openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills,
+    recommendations, recommendedPlan, matchesRecommendedPlan } = globalThis.TuohuangRules;
+  const { saleCeiling, saleCeilings, requiresRingAudit } = globalThis.TuohuangMerchant;
+  const { campMode, commissionMode } = globalThis.TuohuangCommission;
   const storageKey = 'tuohuang-farm-settings';
   const presetKey = 'tuohuang-farm-preset-v1';
   const rebootMap = '冒險者修練場3';
@@ -12,6 +14,11 @@
     'stationary-pickup': '原地站樁拾取',
     'stationary-no-pickup': '站樁不拾取',
   });
+  function savedMovement(saved, job) {
+    const mode = saved.movementByJob?.[job] ?? saved.movementByJob?.shared ?? saved.movement;
+    if (Object.hasOwn(movementModes, mode)) return mode;
+    return saved.stationary === true ? 'stationary-pickup' : 'patrol';
+  }
 
   function load() {
     try {
@@ -27,6 +34,7 @@
     const mode = field('farm-mode');
     const challengeBattle = () => mode.value === 'challenge-battle';
     const sale = field('farm-sale-ceiling');
+    const saleHelp = field('farm-sale-help');
     const checkCommission = field('farm-check-commission');
     const movement = field('farm-movement');
     const templeChase = field('farm-temple-chase');
@@ -39,6 +47,13 @@
     const openers = ['farm-opening', 'farm-opening-second', 'farm-opening-third', 'farm-opening-fourth'].map(field);
     const openingMigration = field('farm-opening-migration');
     const custom = field('farm-custom-skill');
+    const recommendation = field('farm-recommendation');
+    const buildName = field('farm-build-name');
+    const buildStyle = field('farm-build-style');
+    const buildPreview = field('farm-build-preview');
+    const applyBuild = field('farm-apply-build');
+    const restoreBuild = field('farm-restore-build');
+    let previousBuild = null;
     const lists = [
       { key: 'skills', name: '優先技能', id: 'farm-priority' },
       { key: 'removeSkills', name: '自動移除優先', id: 'farm-removal' },
@@ -47,6 +62,7 @@
     const migratedChallenge = initial.mode === 'raid-skills';
     let migrationPaused = migratedChallenge || initial.challengeResumePaused === true;
     let preferences = initial;
+    let commissionSaveFailed = false;
     let plan;
     let normalMap = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
     let presetTab = null;
@@ -68,6 +84,8 @@
       autoResume.checked = !(challengeBattle() && (migrationPaused || saved.challengeResumePaused === true)) &&
         (preset.autoResume || saved.autoResume !== false);
     }
+
+    const currentCommissionMode = () => commissionSaveFailed ? 'off' : commissionMode(load()?.commissionMode);
 
     function savePreset(changes) {
       Object.assign(preset, changes);
@@ -98,17 +116,29 @@
       return preset.minimap;
     }
 
+    function movementUpdate(current, value, personal = false) {
+      const update = { movement: value, stationary: value !== 'patrol' };
+      const byJob = current.movementByJob;
+      // 只有明確套用過推薦的職業使用獨立走位；其餘保留原本的共用設定。
+      if (personal || byJob) {
+        const key = personal || Object.hasOwn(byJob, job.value) ? job.value : 'shared';
+        update.movementByJob = { shared: savedMovement(current, 'shared'), ...byJob, [key]: value };
+      }
+      return update;
+    }
+
     function applyPreset() {
       const missing = [];
       movement.value = 'stationary-pickup';
       continueWhenUnfocused.checked = true;
-      const changes = { movement: movement.value, stationary: true, continueWhenUnfocused: true };
       const current = load() ?? preferences;
+      const changes = { ...movementUpdate(current, movement.value), continueWhenUnfocused: true };
       if (Object.entries(changes).some(([key, value]) => current[key] !== value) && !save(changes, false)) {
         missing.push('走位與失焦設定儲存');
       }
       if (current.autoResume === false && !savePreset({ autoResume: true })) missing.push('自動接續重載保留');
       syncAutoResume();
+      forgetBuildUndo();
       showSummary();
       return missing;
     }
@@ -124,17 +154,19 @@
       select.value = value;
     }
 
-    function savePlan(changes) {
+    function savePlan(changes, options) {
       const current = load() ?? preferences;
       const legacyNames = skillNames(current.plans?.[job.value]?.premiumSkills);
       plan = skillPlan(job.value, { ...plan, ...changes });
-      const update = { plans: { ...current.plans, [job.value]: plan } };
+      if (!options) forgetBuildUndo();
+      const update = { ...options, plans: { ...current.plans, [job.value]: plan } };
       if (legacyNames.length) {
         const previous = Array.isArray(current.seen?.[job.value]) ? current.seen[job.value] : [];
         update.seen = { ...current.seen, [job.value]: skillNames([...previous, ...legacyNames]) };
       }
-      save(update);
+      const saved = save(update);
       showSkills();
+      return saved;
     }
 
     function showList(list, names) {
@@ -192,6 +224,7 @@
       const learned = preferences.seen?.[job.value];
       const available = skillNames([
         ...(skillSuggestions[job.value] ?? []), ...(Array.isArray(learned) ? learned : []),
+        ...(recommendations[job.value] ?? []).flatMap(build => [...build.openers, ...build.skills, ...build.removeSkills]),
         ...skillNames(preferences.plans?.[job.value]?.premiumSkills), ...openingSkills(plan), ...plan.skills, ...plan.removeSkills,
       ]);
       const openingOptions = skillNames(available.map(removalName));
@@ -205,11 +238,77 @@
       for (const list of lists) showList(list, available);
     }
 
+    function selectedBuild() {
+      const choices = recommendations[job.value];
+      return choices?.length === 1 ? choices[0] : choices?.find(build => build.name === buildStyle.value);
+    }
+
+    function previewBuild() {
+      const build = selectedBuild();
+      if (!build) return;
+      const walking = challengeBattle() ? '保留專用走位' : movementModes[build.movement];
+      const matches = (challengeBattle() || movement.value === build.movement) && matchesRecommendedPlan(job.value, plan, build);
+      applyBuild.title = `替換四格起手、優先技能、自動移除${challengeBattle() ? '' : '及走位'}。不會開場。`;
+      const skipped = build.skipSkills ? ` · 略過 ${build.skipSkills.join('、')}` : '';
+      buildPreview.textContent = `${matches ? '使用中' : '預覽'} · ${walking} · 移除 ${build.removeSkills.join('、')}${skipped}\n${build.openers.join(' → ')}`;
+    }
+
+    function forgetBuildUndo() {
+      previousBuild = null;
+      restoreBuild.hidden = true;
+      previewBuild();
+    }
+
     function showPlan() {
       plan = skillPlan(job.value, preferences.plans?.[job.value]);
       jobChangeHint.hidden = !['機甲戰神', '精靈遊俠'].includes(job.value);
+      const choices = recommendations[job.value];
+      recommendation.hidden = !choices;
+      if (choices) {
+        buildName.hidden = choices.length > 1;
+        buildStyle.hidden = choices.length === 1;
+        buildName.textContent = choices[0].name;
+        if (!buildStyle.hidden) {
+          buildStyle.replaceChildren(...choices.map(build => new Option(build.name, build.name)));
+          buildStyle.value = choices.find(build => build.name === preferences.buccaneerStyle)?.name ?? choices[0].name;
+        }
+      }
+      forgetBuildUndo();
       showSkills();
     }
+
+    buildStyle.addEventListener('change', previewBuild);
+    applyBuild.addEventListener('click', event => {
+      const build = selectedBuild();
+      if (!event.isTrusted || fields.disabled || !build) return;
+      const current = load() ?? preferences;
+      if (previousBuild?.applied !== build) {
+        previousBuild = { applied: build, plan: current.plans?.[job.value], movement: movement.value,
+          movementByJob: current.movementByJob, buccaneerStyle: current.buccaneerStyle };
+      }
+      const options = challengeBattle() ? {} : movementUpdate(current, build.movement, true);
+      if (!challengeBattle()) movement.value = build.movement;
+      if (job.value === '拳霸') options.buccaneerStyle = build.name;
+      const saved = savePlan(recommendedPlan(job.value, build), options);
+      showSummary();
+      restoreBuild.hidden = false;
+      const walking = challengeBattle() ? '保留專用走位' : movementModes[movement.value];
+      const skipped = build.skipSkills ? ` · 略過 ${build.skipSkills.join('、')}` : '';
+      buildPreview.textContent = `${saved ? '已套用' : '僅本頁套用，儲存失敗'} · ${build.name} · ${walking}${skipped}`;
+    });
+
+    restoreBuild.addEventListener('click', event => {
+      if (!event.isTrusted || fields.disabled || !previousBuild) return;
+      const current = load() ?? preferences;
+      const before = previousBuild;
+      movement.value = before.movement;
+      const saved = save({ plans: { ...current.plans, [job.value]: before.plan },
+        movement: before.movement, stationary: before.movement !== 'patrol',
+        movementByJob: before.movementByJob, buccaneerStyle: before.buccaneerStyle });
+      showPlan();
+      showSummary();
+      buildPreview.textContent = saved ? '已還原套用前設定。' : '僅本頁還原，儲存失敗。';
+    });
 
     function showSummary() {
       const summary = panel.getElementById('farm-summary');
@@ -220,15 +319,20 @@
         return;
       }
       const reboot = mode.value === 'reboot';
+      const ceiling = saleCeiling(sale.value);
       summary.textContent = `${job.value} · ${map.value} · ${clean(difficulty.value) || '目前難度'}`;
-      detail.textContent = `${reboot ? '刷 R 戒 · ' : ''}${movementModes[movement.value]} · ${checkCommission.checked ? '檢查委託' : '略過委託'} · 出售${saleCeilings[saleCeiling(sale.value)]}`;
+      detail.textContent = `${reboot ? '刷 R 戒 · ' : ''}${movementModes[movement.value]} · ${checkCommission.checked ? '檢查委託 · ' : ''}出售${saleCeilings[ceiling]}`;
+      const auditRings = requiresRingAudit({ reboot, saleCeiling: ceiling }, checkCommission.checked);
+      saleHelp.textContent = checkCommission.checked ? `回營交付委託後，${auditRings ? '先鎖 R 戒，再' : ''}到摩根出售背包裝備。` :
+        reboot ? '先鎖 R 戒，再到摩根出售背包裝備。' :
+        `從結算出售本場裝備。${ceiling === 'gold' ? '包含未上鎖的金色 R 戒。' : ''}`;
     }
 
     function saveRunOptions() {
       if (mode.value === 'normal') normalMap = map.value;
       save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
         saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
-        continueWhenUnfocused: continueWhenUnfocused.checked, checkCommission: checkCommission.checked });
+        continueWhenUnfocused: continueWhenUnfocused.checked });
       showSummary();
     }
 
@@ -247,10 +351,9 @@
     if (migratedChallenge) save({ mode: mode.value, challengeResumePaused: true });
     sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
     sale.value = saleCeiling(initial.saleCeiling);
-    checkCommission.checked = initial.checkCommission !== false;
+    checkCommission.checked = commissionMode(initial.commissionMode) === campMode;
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
-    movement.value = Object.hasOwn(movementModes, initial.movement) ? initial.movement :
-      (initial.stationary === true ? 'stationary-pickup' : 'patrol');
+    movement.value = savedMovement(initial, job.value);
     templeChase.checked = initial.templeChase !== false;
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
     syncAutoResume();
@@ -262,18 +365,31 @@
     job.addEventListener('change', () => {
       preferences = load() ?? preferences;
       custom.value = '';
+      movement.value = savedMovement(preferences, job.value);
       showPlan();
       saveRunOptions();
     });
     map.addEventListener('change', saveRunOptions);
     difficulty.addEventListener('change', saveRunOptions);
     mode.addEventListener('change', () => {
+      forgetBuildUndo();
       showRunMap();
       syncAutoResume();
     });
     sale.addEventListener('change', saveRunOptions);
-    checkCommission.addEventListener('change', saveRunOptions);
-    movement.addEventListener('change', saveRunOptions);
+    checkCommission.addEventListener('change', event => {
+      if (event.isTrusted && !fields.disabled) {
+        commissionSaveFailed = !save({ commissionMode: checkCommission.checked ? campMode : 'off' }, false);
+        if (commissionSaveFailed) report('無法儲存拓荒委託設定，本頁已停用委託。', true);
+      }
+      checkCommission.checked = currentCommissionMode() === campMode;
+      showSummary();
+    });
+    movement.addEventListener('change', () => {
+      save(movementUpdate(load() ?? preferences, movement.value));
+      forgetBuildUndo();
+      showSummary();
+    });
     templeChase.addEventListener('change', () => save({ templeChase: templeChase.checked }));
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
     autoResume.addEventListener('change', () => {
@@ -283,7 +399,10 @@
     });
     window.addEventListener('storage', event => {
       if (autoResume.isConnected && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) {
+        if (previousBuild) forgetBuildUndo();
         syncAutoResume();
+        checkCommission.checked = currentCommissionMode() === campMode;
+        showSummary();
       }
     }, { signal });
     for (const [index, choice] of openers.entries()) {
@@ -329,6 +448,7 @@
     return {
       challengeBattle,
       autoResume: () => autoResume.checked,
+      commissionMode: currentCommissionMode,
       applyPreset,
       restorePreset,
       savePresetMinimap: minimap => savePreset({ minimap }),
@@ -337,12 +457,15 @@
       saveRunTiming: (mode, minutes) => save({ runTimingMode: mode, runTimingMinutes: minutes }),
       getConfig(observedJob = job.value) {
         const reboot = mode.value === 'reboot';
+        const other = observedJob === job.value ? null : load() ?? preferences;
+        const walking = other?.movementByJob ? savedMovement(other, observedJob) : movement.value;
         return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
           difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value),
-          stationary: movement.value !== 'patrol', noPickup: movement.value === 'stationary-no-pickup',
+          commissionMode: currentCommissionMode(),
+          stationary: walking !== 'patrol', noPickup: walking === 'stationary-no-pickup',
           templeChase: templeChase.checked,
-          continueWhenUnfocused: continueWhenUnfocused.checked, checkCommission: checkCommission.checked,
-          plan: observedJob === job.value ? plan : skillPlan(observedJob, (load() ?? preferences).plans?.[observedJob]) };
+          continueWhenUnfocused: continueWhenUnfocused.checked,
+          plan: other ? skillPlan(observedJob, other.plans?.[observedJob]) : plan };
       },
       lock(locked) {
         if (fields.disabled !== locked) fields.disabled = locked;

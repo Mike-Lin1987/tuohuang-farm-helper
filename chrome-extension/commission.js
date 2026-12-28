@@ -2,6 +2,8 @@
   'use strict';
 
   const merchant = typeof module === 'object' ? require('./merchant.js') : globalThis.TuohuangMerchant;
+  const campMode = 'camp-confirmed-v062';
+  const commissionMode = value => value === campMode ? campMode : 'off';
   const entrySelector = 'button.u2h-bingo[aria-label="拓荒委託"]';
   const boardSelector = '.u2-scr-bingo[aria-label="拓荒委託"]';
   const choiceRowSelector = '.u2q-board > header > .u2q-bar.pk';
@@ -12,12 +14,6 @@
   const confirmMs = 350;
   const changedCandidate = '委託格或裝備候選已變更，已停止販售。';
   const slotLabel = slot => `第 ${Number(slot.id) + 1} 格「${slot.name}」`;
-  const dialogSelector = '[role=dialog], [role=alertdialog], .u2-scr-pause .ip2, .u2-scr-result, .u2-scr-bingo';
-  const selectionSelector = '.u2q-cell.sel, .act.go.arm, .u2q-bar.pk, button[data-pick], [role=dialog], [role=alertdialog]';
-  const svgNamespace = 'http://www.w3.org/2000/svg';
-  const coordinate = '-?\\d+(?:\\.\\d+)?';
-  const translation = new RegExp(`^translate\\(${coordinate} ${coordinate}\\)$`, 'u');
-  const lineSegment = new RegExp(`^M${coordinate} ${coordinate}L${coordinate} ${coordinate}$`, 'u');
 
   function readChoices(panel, selected) {
     const rows = panel.querySelectorAll(choiceRowSelector);
@@ -56,7 +52,7 @@
   function readBoard(panel) {
     const grids = panel.querySelectorAll('.u2q-board .u2q-cells');
     if (grids.length !== 1) return null;
-    const buttons = [...grids[0].querySelectorAll(':scope > button.u2q-cell[data-c]')];
+    const buttons = [...grids[0].querySelectorAll(':scope > button.u2q-cell')];
     if (buttons.length !== 9 || new Set(buttons.map(button => button.dataset.c)).size !== 9 ||
         buttons.some(button => !/^[0-8]$/u.test(button.dataset.c))) return null;
 
@@ -97,7 +93,7 @@
     if (closes.length !== 1) return null;
     const completed = slots.filter(slot => slot.lit);
     const choiceSet = JSON.stringify(choices.map(choice => choice.key).sort());
-    return { panel, slots, completed, choices, choiceSet, close: closes[0], key: JSON.stringify([slots.map(slot =>
+    return { slots, completed, choices, choiceSet, close: closes[0], key: JSON.stringify([slots.map(slot =>
       [slot.fingerprint, slot.lit, slot.ready, slot.item, slot.selected, slot.armed, slot.action]), choiceSet,
       choices.find(choice => choice.on)?.uid]) };
   }
@@ -123,167 +119,14 @@
   }
 
   function move(state, stage, now) {
-    if (stage !== 'arm') cancelRetry(state);
+    if (stage === 'board') state.closeNotBefore ??= now + waitMs;
+    if (stage === 'arm') state.firstSelectionAttempted = true;
     state.stage = stage;
     state.at = now;
     state.confirmAt = now;
     state.observed = null;
     state.blocked = null;
     if (stage === 'board' || stage === 'close') state.target = null;
-  }
-
-  function cancelRetry(state) {
-    const retry = state?.retry;
-    if (!retry) return;
-    retry.boardObserver.disconnect();
-    retry.dialogObserver.disconnect();
-    clearTimeout(retry.expiry);
-    state.retry = null;
-  }
-
-  function containsMatch(node, selector) {
-    return node.matches?.(selector) || node.querySelector?.(selector);
-  }
-
-  function dialogChanged(record, panel) {
-    if (panel.contains(record.target)) return false;
-    if (record.target.closest?.(`${dialogSelector}, #modal, #windows`) ||
-        (record.attributeName === 'role' && ['dialog', 'alertdialog'].includes(record.oldValue)) ||
-        (record.attributeName === 'class' && /(?:^|\s)(?:u2-scr-bingo|u2-scr-result|ip2)(?:$|\s)/u.test(record.oldValue ?? ''))) return true;
-    return [...record.addedNodes, ...record.removedNodes].some(node => containsMatch(node, dialogSelector));
-  }
-
-  function includesCells(nodes, cells) {
-    const roots = [...nodes];
-    return cells.every(button => roots.some(node => node.contains(button)));
-  }
-
-  function isSvg(node, tag) {
-    return node?.namespaceURI === svgNamespace && node.localName === tag;
-  }
-
-  function isLinePath(node) {
-    return isSvg(node, 'path') && !node.hasChildNodes() && node.attributes.length === 3 &&
-      /^[sowf](?: new)?$/u.test(node.getAttribute('class') ?? '') && node.getAttribute('pathLength') === '1' &&
-      lineSegment.test(node.getAttribute('d') ?? '');
-  }
-
-  function isLineGroup(node) {
-    return isSvg(node, 'g') && (node.attributes.length === 0 ||
-      (node.attributes.length === 1 && translation.test(node.getAttribute('transform') ?? ''))) &&
-      [...node.childNodes].every(isLinePath);
-  }
-
-  function isLineBadge(node) {
-    if (!isSvg(node, 'svg') || node.attributes.length !== 2 || node.getAttribute('class') !== 'u2q-cl' ||
-        node.getAttribute('aria-hidden') !== 'true' || node.childNodes.length !== 1) return false;
-    const group = node.firstChild;
-    return isSvg(group, 'g') && group.attributes.length === 1 && translation.test(group.getAttribute('transform') ?? '') &&
-      group.hasChildNodes() && [...group.childNodes].every(isLineGroup);
-  }
-
-  function isStampedCell(button) {
-    return button.matches?.('button.u2q-cell.lit[data-c]') && Boolean(button.querySelector(':scope > .stp'));
-  }
-
-  function comparisonMarkup(button) {
-    if (!isStampedCell(button) || !isLineBadge(button.firstChild)) return button.outerHTML;
-    const clone = button.cloneNode(true);
-    clone.firstChild.remove();
-    return clone.outerHTML;
-  }
-
-  function isLineAddition(record, repaint) {
-    const { target, addedNodes, removedNodes } = record;
-    if (record.type !== 'childList' || removedNodes.length || !addedNodes.length ||
-        ![...repaint.addedNodes].some(root => root.contains(target))) return false;
-    if (isSvg(target, 'svg') && target.parentElement?.matches('.u2q-board') &&
-        target.getAttribute('class') === 'u2q-lines' && target.getAttribute('aria-hidden') === 'true') {
-      return [...addedNodes].every(isLineGroup);
-    }
-    return isStampedCell(target) && addedNodes.length === 1 && addedNodes[0] === target.firstChild && isLineBadge(addedNodes[0]);
-  }
-
-  function watchFirstSelection(state, view, button) {
-    if (state.firstSelectionAttempted) return false;
-    state.firstSelectionAttempted = true;
-    const slot = view.slots.find(candidate => candidate.button === button);
-    if (!slot?.inspectable || !deliveryTiers.has(slot.tier) || slot.action !== '上交' || view.choices.length ||
-        view.slots.some(candidate => candidate.selected || candidate.action === '處理中')) return false;
-
-    const { panel } = view;
-    const doc = panel.ownerDocument;
-    const Observer = doc.defaultView.MutationObserver;
-    const cells = view.slots.map(candidate => candidate.button);
-    const retry = { panel, cells, markup: cells.map(comparisonMarkup), key: view.key, id: slot.id, repaint: null, readyAt: null };
-    // 原生畫面先原子替換九格，再往同次重繪的新樹加入連線裝飾。
-    retry.checkBoard = records => {
-      for (const record of records) {
-        if (retry.repaint) {
-          if (!isLineAddition(record, retry.repaint)) return cancelRetry(state);
-        } else {
-          if (record.type !== 'childList' || !includesCells(record.removedNodes, cells) ||
-              [...record.addedNodes].some(node => containsMatch(node, selectionSelector))) return cancelRetry(state);
-          retry.repaint = record;
-        }
-      }
-    };
-    retry.checkDialogs = records => {
-      if (records.some(record => dialogChanged(record, panel))) cancelRetry(state);
-    };
-    retry.boardObserver = new Observer(retry.checkBoard);
-    retry.dialogObserver = new Observer(retry.checkDialogs);
-    state.retry = retry;
-    retry.boardObserver.observe(panel, { subtree: true, childList: true, attributes: true, characterData: true });
-    // 只在首點回應期間看可能暫時插入的遊戲對話層，包含板外的確認視窗。
-    retry.dialogObserver.observe(doc.body, { subtree: true, childList: true, attributes: true, attributeOldValue: true,
-      attributeFilter: ['role', 'class', 'style', 'hidden', 'open', 'aria-hidden'] });
-    retry.expiry = setTimeout(() => cancelRetry(state), waitMs);
-    return true;
-  }
-
-  function checkedRetry(state, screen) {
-    const retry = state.retry;
-    if (!retry) return null;
-    retry.checkBoard(retry.boardObserver.takeRecords());
-    if (state.retry) retry.checkDialogs(retry.dialogObserver.takeRecords());
-    const view = screen.type === 'commission' ? screen.board : null;
-    if (!state.retry || !view || view.panel !== retry.panel || !retry.panel.isConnected || view.key !== retry.key ||
-        screen.choiceListPresent || view.slots.some((slot, index) => comparisonMarkup(slot.button) !== retry.markup[index])) {
-      cancelRetry(state);
-      return null;
-    }
-    return retry;
-  }
-
-  function checkFirstSelection(state, screen) {
-    const retry = checkedRetry(state, screen);
-    if (!retry) return;
-    if (retry.repaint || screen.board.slots.some((slot, index) => slot.button !== retry.cells[index])) {
-      cancelRetry(state);
-    } else retry.unacknowledged = true;
-  }
-
-  function retryButton(state, screen, now) {
-    const retry = checkedRetry(state, screen);
-    if (!retry?.unacknowledged || !retry.repaint) return null;
-    const slots = screen.board.slots;
-    if (retry.cells.some(button => button.isConnected) || !includesCells(retry.repaint.addedNodes, slots.map(slot => slot.button))) {
-      cancelRetry(state);
-      return null;
-    }
-    retry.readyAt ??= now;
-    if (now - retry.readyAt < settleMs || now - state.at + confirmMs >= waitMs) return null;
-    const slot = slots.find(candidate => candidate.id === retry.id);
-    return slot.inspectable && slot.action === '上交' ? slot.button : null;
-  }
-
-  function useRetry(state, screen, button, now) {
-    if (retryButton(state, screen, now) !== button) return false;
-    cancelRetry(state);
-    state.observed = null;
-    state.confirmAt = now;
-    return true;
   }
 
   function wait(state, now, message, timeout, progress) {
@@ -305,10 +148,15 @@
     return now - state.observed.at >= settleMs && now - state.at <= waitMs;
   }
 
-  function selectNext(state, view, progress) {
+  function selectNext(state, view, progress, now) {
     const slot = view.slots.find(candidate => candidate.inspectable && !candidate.selected &&
       candidate.action === '上交' && !state.skipped.has(candidate.id));
-    if (!slot) return { type: 'close', button: view.close, stage: 'close', message: '已核對拓荒委託，關閉委託板。', progress };
+    if (!slot) {
+      if (now < state.closeNotBefore) {
+        return wait(state, now, '等待同步，核對是否有可交付的委託裝備。', '無法核對本次委託', progress);
+      }
+      return { type: 'close', button: view.close, stage: 'close', message: '已核對拓荒委託，關閉委託板。', progress };
+    }
     return { type: 'select', button: slot.button, stage: 'arm',
       target: { id: slot.id, name: slot.name, count: slot.count, fingerprint: slot.fingerprint },
       message: `核對${slotLabel(slot)}的上交確認。`, progress };
@@ -330,7 +178,6 @@
   }
 
   function next(state, screen, now) {
-    const retry = state.stage === 'arm' ? retryButton(state, screen, now) : null;
     const target = state.target && slotLabel(state.target);
     if (screen.type === 'commission-confirmation') {
       return { type: 'stop', message: `${target ? `${target}的` : ''}委託需要額外上交確認，已停止販售，請手動核對。` };
@@ -381,11 +228,18 @@
       const reason = screen.boardIssue ?? '委託板未載入或已離開';
       return wait(state, now, `${waiting ?? '等待可辨識的委託板。'}（${reason}）`, timeout ? `${timeout}（${reason}）` : reason);
     }
-    if (!stable(state, view.key, now)) return wait(state, now, waiting ?? '等待委託板畫面穩定。', timeout ?? '委託板畫面未穩定');
+    const stableNow = stable(state, view.key, now);
+    const initialBoard = state.stage === 'board' && !state.firstSelectionAttempted;
+    // 空板在 8 秒截止後的第一次讀取仍須符合截止前已穩定的內容。
+    const observedUntilDeadline = initialBoard && now >= state.closeNotBefore &&
+      state.observed.at + settleMs <= state.closeNotBefore;
+    if (!stableNow && !observedUntilDeadline) {
+      return wait(state, now, waiting ?? '等待委託板畫面穩定。', timeout ?? '委託板畫面未穩定');
+    }
 
     const progress = { completed: view.completed.length, delivered: state.delivered };
     const completed = JSON.stringify(view.completed.map(slot => [slot.id, slot.name]));
-    if (state.stage !== 'verify' && state.completed && state.completed !== completed) {
+    if (!initialBoard && state.stage !== 'verify' && state.completed && state.completed !== completed) {
       return { type: 'stop', message: '委託板的已完成格發生變化，已停止販售。', progress };
     }
     const processing = view.slots.find(slot => slot.action === '處理中');
@@ -406,7 +260,6 @@
         if (slot.fingerprint !== state.target.fingerprint) return changed;
         if (state.target.sawChoices && (!view.choices.length || view.choiceSet !== state.target.choiceSet ||
             view.choices.find(choice => choice.on)?.key !== state.target.activeChoice)) return changed;
-        if (retry) return { type: 'retry-select', button: retry, message: `委託板更新，重新核對${target}的上交確認。`, progress };
         if (slot.selected && slot.armed && slot.action === '再點一次') {
           const eligible = view.choices.filter(choice => deliveryTiers.has(choice.tier))
             .sort((a, b) => Number(a.tier) - Number(b.tier) || Number(a.affixed) - Number(b.affixed));
@@ -417,10 +270,11 @@
             message: `選取${target}可核對的最低品階裝備。`, progress };
           if (view.choices.length || !deliveryTiers.has(slot.tier)) {
             state.skipped.add(slot.id);
-            return selectNext(state, view, progress);
+            return selectNext(state, view, progress, now);
           }
         }
       }
+      // 首次點擊後，只能在原格明確顯示「再點一次」時提交。
       if (!slot.selected || !slot.armed || slot.action !== '再點一次' ||
           !deliveryTiers.has(slot.tier) || now - state.confirmAt <= confirmMs) return wait(state, now, waiting, timeout, progress);
       return { type: 'submit', button: slot.button, stage: 'verify', message: `交付${target}。`, progress };
@@ -438,16 +292,20 @@
       return wait(state, now, waiting, timeout, progress);
     }
 
-    state.completed = completed;
     const selected = view.slots.find(candidate => candidate.selected);
     if (selected) {
       return { type: 'stop', message: `${slotLabel(selected)}已有待確認的操作，已停止販售。`, progress };
     }
-    return selectNext(state, view, progress);
+    const action = selectNext(state, view, progress, now);
+    if (initialBoard && action.type === 'select' && !stableNow) {
+      return wait(state, now, '等待委託裝備確認。', '未能在期限內核對可交付的委託裝備', progress);
+    }
+    if (action.type !== 'wait') state.completed = completed;
+    return action;
   }
 
-  const commission = Object.freeze({ entrySelector, boardSelector, choiceRowSelector, readBoard, exposed, begin, move,
-    watchFirstSelection, checkFirstSelection, useRetry, cancelRetry, blockedControl, next });
+  const commission = Object.freeze({ campMode, commissionMode, entrySelector, boardSelector, choiceRowSelector, readBoard, exposed,
+    begin, move, blockedControl, next });
   if (typeof module === 'object') module.exports = commission;
   else globalThis.TuohuangCommission = commission;
 })();

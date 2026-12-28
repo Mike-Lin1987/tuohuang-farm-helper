@@ -41,7 +41,7 @@ async function replay(browser, movement, trial, verify, prepare, dpr = 1) {
       const key = 'tuohuang-farm-settings';
       if (localStorage.getItem(key) !== null) return;
       localStorage.setItem(key, JSON.stringify({ map: automatic ? '巨大的樹木' : '時間神殿', job: '暗影神偷',
-        movement: mode, autoResume: automatic, checkCommission: false, plans: { 暗影神偷: { opening: '迴旋斬', skills: ['迴旋斬'] } } }));
+        movement: mode, autoResume: automatic, plans: { 暗影神偷: { opening: '迴旋斬', skills: ['迴旋斬'] } } }));
     }, { mode: movement, automatic: autoResume });
     const page = await context.newPage();
     const errors = [];

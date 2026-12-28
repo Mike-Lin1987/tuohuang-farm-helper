@@ -109,7 +109,7 @@ async function verifyModernCards(browser, fixture) {
     const page = await browser.newPage({ viewport: { width: 1100, height: 950 } });
     try {
       await page.addInitScript(() => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
-        autoResume: false, plans: { 暗影神偷: { opening: '迴旋斬', skills: ['迴旋斬'] } },
+        autoResume: false, plans: { 暗影神偷: { opening: '迴旋斬', skills: ['迴旋斬', '最高品質強化'] } },
       })));
       await page.goto(`${fixture}?modern-cards=${scenario}`);
       const panel = page.locator('#tuohuang-farm-controls');
@@ -133,7 +133,7 @@ async function verifyPriorityCards(browser, fixture) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 950 } });
   try {
     await page.addInitScript(() => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ job: '英雄', autoResume: false,
-      plans: { 英雄: { opening: '首位缺席', thirdOpening: '第三技能', fourthOpening: '第四技能', skills: ['一般首選'] } },
+      plans: { 英雄: { opening: '首位缺席', thirdOpening: '第三技能', fourthOpening: '第四技能', skills: ['一般首選', '紅牌', '橙牌'] } },
     })));
     await page.goto(`${fixture}?level-cards=six-step&job=英雄`);
     const panel = page.locator('#tuohuang-farm-controls');
@@ -145,7 +145,7 @@ async function verifyPriorityCards(browser, fixture) {
       throw new Error(`六段排序沒有完成\n${await panel.locator('[role=status]').textContent()}\n${await events.textContent()}`, { cause });
     }
     assert.deepEqual((await events.textContent()).match(/^(?:選擇 .+|冷卻前後值已顯示|重抽|移除 .+)$/gmu), [
-      '選擇 第三技能', '選擇 第四技能', '選擇 未列清單紅牌', '選擇 未列清單橙牌', '選擇 新啟用被動',
+      '選擇 第三技能', '選擇 第四技能', '選擇 紅牌', '選擇 橙牌', '選擇 新啟用被動',
       '選擇 紫牌', '冷卻前後值已顯示', '選擇 縮短冷卻', '選擇 一般首選',
     ]);
     console.log('Chromium fixture 通過：已知起手、紅橙、啟用、紫、冷卻及清單依序執行，不重抽；辨識實際冷卻前後值與新增欄。');
