@@ -11,6 +11,18 @@
   });
 
   const recommendations = Object.freeze({
+    箭神: [{
+      name: '疾風神射', movement: 'stationary-pickup',
+      openers: ['暴風神射', '疾風流派', '極速風暴', '鳳凰'],
+      skills: ['極速風暴', '暴風神射', '疾風流派', '鳳凰', '獵鷹之眼流派', '弱點標記', '箭雨', '集中流派', '萬箭齊發'],
+      removeSkills: ['炸彈箭', '四連箭'],
+    }],
+    夜使者: [{
+      name: '追星鎖定', movement: 'stationary-pickup',
+      openers: ['三飛閃', '追星流派', '鎖定', '影分身'],
+      skills: ['鎖定', '三飛閃', '追星流派', '影分身', '守影流派', '替身', '風魔手裏劍', '風暴流派', '撕裂'],
+      removeSkills: ['爆破鏢', '飛雷神'],
+    }],
     暗影神偷: [{
       name: '瞬步炸彈', movement: 'stationary-pickup',
       openers: ['瞬步連擊', '楓幣炸彈', '神偷流派', '震盪爆'],
@@ -32,7 +44,7 @@
 
   const clean = (text = '') => text.normalize('NFKC').replace(/[\s\u200b-\u200d]+/gu, ' ').trim();
   const jobs = Object.freeze(['英雄', '聖騎士', '黑騎士', '火毒', '冰雷', '主教', '箭神', '神射手',
-    '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者', '機甲戰神', '精靈遊俠']);
+    '夜使者', '暗影神偷', '拳霸', '槍神', '龍魔導', '影武者', '機甲戰神', '精靈遊俠', '煉獄巫師']);
   const difficulties = Object.freeze(['普通', '困難', '惡夢', '地獄', '煉獄']);
   const maps = Object.freeze([
     { name: '冒險者修練場3', area: '楓之島' },
@@ -55,6 +67,7 @@
     影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
     機甲戰神: ['加格林射擊', '火箭衝擊', '磁場', '巨人錘', '追蹤飛彈'],
     精靈遊俠: ['昇龍刺擊', '落葉旋風射擊', '獨角獸射擊', '光速雙擊', '閃電之鋒'],
+    煉獄巫師: ['神聖黑色鎖鏈', '三重之矛', '黑暗閃電', '颶風', '黑暗世紀'],
   });
   function skillName(value) {
     if (typeof value !== 'string') return '';
@@ -62,6 +75,26 @@
     return name === '舜步連擊' ? '瞬步連擊' : name;
   }
   const skillNames = values => [...new Set((Array.isArray(values) ? values : []).map(skillName).filter(Boolean))];
+  const raidSkillOwners = new Map(Object.entries({
+    火毒: ['毒霧', '末日烈焰', '致命毒霧', '火流星'],
+    英雄: ['無雙劍舞', '虎咆哮', '究極突刺', '進階鬥氣', '反射之盾'],
+    聖騎士: ['騎士衝擊波', '屬性攻擊', '降魔咒', '格擋', '鬼神之擊'],
+    黑騎士: ['連環攻擊', '龍咆哮', '黑暗力量', '絕對引力', '斷罪之槍'],
+    拳霸: ['魔龍降臨', '閃．連殺', '衝擊拳', '元氣彈', '鬥神降臨'],
+    槍神: ['瞬．迅雷', '砲台章魚王', '海鷗特戰隊', '海盜加農砲', '海盜魚雷'],
+    冰雷: ['電閃雷鳴', '落雷凝聚', '閃電連擊', '暴風雪'],
+    主教: ['魔靈彈', '聖光', '神聖之箭', '治癒術', '天怒'],
+    夜使者: ['爆破鏢', '飛雷神', '風魔手裏劍', '影分身', '三飛閃'],
+    箭神: ['鳳凰', '炸彈箭', '箭雨', '四連箭', '暴風神射'],
+    神射手: ['穿透之箭', '風雪箭', '升龍弩', '光速神弩', '必殺狙擊'],
+    暗影神偷: ['落葉斬', '迴旋斬', '楓幣炸彈', '致命暗殺', '瞬步連擊'],
+    影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
+    龍魔導: ['火輪舞', '閃電球', '龍神之怒', '四連殺', '烈焰爆擊'],
+    機甲戰神: ['加格林射擊', '火箭衝擊', '追蹤飛彈', '磁場', '巨人錘'],
+    精靈遊俠: ['光速雙擊', '昇龍刺擊', '落葉旋風射擊', '獨角獸射擊', '閃電之鋒'],
+    煉獄巫師: skillSuggestions.煉獄巫師,
+  }).flatMap(([job, names]) => names.map(name => [skillName(name), job])));
+  const raidSkillJobs = names => [...new Set(skillNames(names).map(name => raidSkillOwners.get(name)).filter(Boolean))];
   const compact = text => clean(text).replace(/\s/gu, '').replaceAll('台', '臺');
   const removalAliases = new Map([['楓葉斬', '落葉斬'], ['楓葉炸彈', '楓幣炸彈']]);
   const removalName = name => {
@@ -103,12 +136,41 @@
     return new Set([...plan.removeSkills, ...(build?.skipSkills ?? [])]);
   }
 
-  // 這兩個副本只接手戰鬥選卡。僅比對指定的 HUD 欄位，不掃描聊天、任務或道具說明。
+  // 三王共用選卡只採關卡專屬的文字。一般的「第 1 關」或「門開了」不能單獨確認炎魔。
+  const zakum = '殘暴炎魔';
   const horntail = '闇黑龍王';
+  const horntailTimedStatus = /(?:封印|暈眩|黑暗|虛弱|驅散|魅惑|怒氣) \d+/u.source;
+  const horntailBlessing = '(?:光明的加護|暗黑的契約)';
+  const horntailStatusTail = new RegExp(
+    ` (?:${horntailTimedStatus}(?:、${horntailTimedStatus})*(?:、${horntailBlessing})?|${horntailBlessing})$`, 'u');
+  const withoutHorntailStatus = value => value.replace(horntailStatusTail, '');
   const pinkBean = '皮卡啾';
+  const pinkBeanStatues = [
+    { name: '賢者所羅門', x: -1000, y: -150 }, { name: '賢者雷克斯', x: 1000, y: -150 },
+    { name: '輝沁', x: -540, y: -500 }, { name: '穆寧', x: 540, y: -500 }, { name: '艾莉爾', x: 0, y: -640 },
+  ];
+  const pinkStatus = /(?:封印|昏迷|黑暗|虛弱|緩慢|中毒|混亂|殭屍化|誘惑|怒氣) \d+/u.source;
+  const pinkStatusTail = new RegExp(' ' + pinkStatus + '(?:、' + pinkStatus + ')*$', 'u');
+  const bossName = label => clean(label).replace(/^(?:最終 )?BOSS\s*[・·]\s*/u, '').replace(/\s+Lv\.\s*[1-9]\d*$/u, '');
+
+  function pinkBeanCue(hint) {
+    const value = clean(hint);
+    const progress = value.replace(pinkStatusTail, '');
+    const controlled = /(?:昏迷|混亂|誘惑) \d+/u.test(value);
+    const ritual = progress.match(/^祭司的儀式(?: 第 ([1-3])\/3 波 剩 (\d+) 隻)?$/u);
+    if (ritual) return { phase: 'ritual', wave: Number(ritual[1] ?? 0), remaining: ritual[2] ? Number(ritual[2]) : null, controlled };
+    const statues = progress.match(/^第 ([1-5])\/5 階段 神像 (?:100|\d{1,2})% 倒 ([0-5])\/\1$/u);
+    if (statues && Number(statues[2]) <= Number(statues[1])) {
+      return { phase: 'statues', stage: Number(statues[1]), down: Number(statues[2]), controlled };
+    }
+    if (/^皮卡啾 (?:100|\d{1,2})%$/u.test(progress)) return { phase: 'bean', controlled };
+    if (/^(?:儀式完成了|封印解開中|皮卡啾)\.\.\.$/u.test(progress)) return { phase: 'transition', controlled };
+    return null;
+  }
 
   function cardRaidTitle(value) {
     const text = clean(value);
+    if (/^(?:殘暴炎魔(?:祭壇)?|炎魔祭壇)$/u.test(text)) return zakum;
     if (/^[闇暗]黑龍王(?:洞穴)?$/u.test(text)) return horntail;
     return text === pinkBean ? pinkBean : '';
   }
@@ -118,22 +180,20 @@
     if (title) return title;
     const banner = clean(announcement);
     const progress = clean(hint);
+    const dragonProgress = withoutHorntailStatus(progress);
     if (/^(?:第 1 關 迷宮室\(第[一二三]間\)|第 2 關 抉擇洞穴|第 3 關 試煉之穴I|第 4 關 試煉之穴II|龍王的最後怒火)$/u.test(banner) ||
-        /^(?:樹門亮了:走進去到下一間|走進左邊亮著的樹門,往光明洞穴|走進右邊亮著的樹門,往暗黑洞穴)$/u.test(progress) ||
-        /^迷宮室 [1-3]\/3 (?:鑰匙龍還在 )?剩 \d+ 隻(?: 增援 \d+)?$/u.test(progress) ||
-        /^(?:打碎一座龍像選路|化石龍長老 [0-3]\/3|(?:光明|暗黑)洞穴 (?:第 [1-3]\/3 波 )?剩 \d+ 隻)$/u.test(progress) ||
-        /^(?:門開了:往北進|樹門亮了:走進去,)[闇暗]黑龍王洞穴$/u.test(progress) ||
-        /^[闇暗]黑龍王(?:甦醒中\.\.\.|(?: (?:100|\d{1,2})%)? 部位 [0-8]\/8)$/u.test(progress) ||
-        /^三顆頭 [0-3]\/3(?: \d+ 秒內打倒其他的)?$/u.test(progress)) return horntail;
-    if (banner === '祭司的儀式' || banner === '五座神像都倒了' ||
-        /^祭司的儀式(?: 第 [1-3]\/3 波 剩 \d+ 隻)?$/u.test(progress) ||
-        /^第 [1-5]\/5 階段 神像 (?:100|\d{1,2})% 倒 [0-5]\/[1-5]$/u.test(progress) ||
-        /^皮卡啾(?:\.\.\.| (?:100|\d{1,2})%)$/u.test(progress)) return pinkBean;
+        /^(?:[闇暗]黑龍王甦醒中\.\.\.|門開了:往北進[闇暗]黑龍王洞穴|(?:光明|暗黑)洞穴 (?:第 [1-3]\/3 波 )?剩 \d+ 隻)$/u.test(dragonProgress) ||
+        horntailCue(progress)) return horntail;
+    if (banner === '祭司的儀式' || banner === '五座神像都倒了' || pinkBeanCue(progress) ||
+        pinkBeanStatues.some(({ name }, i) => banner === '第 ' + (i + 1) + ' 階段 ' + (i ? '+' : '') + name)) return pinkBean;
+    if (['totems', 'gate2', 'gate3', 'humanoid'].includes(zakumWave(progress, banner)) ||
+        /^(?:炎魔甦醒了|炎魔本體)$/u.test(banner)) return zakum;
 
     for (const label of bossLabels) {
-      const name = clean(label).replace(/^(?:最終 )?BOSS\s*[・·]\s*/u, '').replace(/\s+Lv\.\s*[1-9]\d*$/u, '');
-      if (/^[闇暗]黑龍王的(?:頭 [ABC]|左手|右手|翅膀|腿|尾巴)$/u.test(name)) return horntail;
-      if (/^(?:賢者所羅門|賢者雷克斯|輝沁|穆寧|艾莉爾)$/u.test(name)) return pinkBean;
+      const name = bossName(label);
+      if (/^(?:暴虐炎魔|(?:殘暴)?炎魔本體|炎魔的(?:重擊手|毒霧手|冰雷手|異常手|攻擊手))$/u.test(name)) return zakum;
+      if (/^[闇暗]黑龍王的(?:頭 [ABC]|左手|右手|翅膀|腿|尾巴|[左右]側頭顱)$/u.test(name)) return horntail;
+      if (pinkBeanStatues.some(site => site.name === name)) return pinkBean;
       const raid = cardRaidTitle(name);
       if (raid) return raid;
     }
@@ -893,7 +953,55 @@
   ];
   const zakumGates = [[2130, 1830, 1700], [1310, 1000, 865], [540, 230, 110]];
   const zakumPads = [[-470, -250], [470, -250], [-330, 20], [330, 20]].map(([x, y]) => ({ x, y }));
-  const challengeBounds = { shaolin: [0, 115, 3020, 1870], zakum: [0, 912.5, 1510, 4095] };
+  const pinkBeanGround = {
+    halls: [], ellipses: [[0, -300, 1350, 800]], boxes: [[0, 275, 1290, 515, 60]],
+    nodes: [[0, 0], [-1120, -370], [1120, -370], [-1130, 460], [1130, 460], [0, -760]]
+      .map(([x, y]) => ({ x, y })),
+  };
+  const pinkBeanPads = [[-650, 250], [650, 250], [-290, 590], [290, 590]].map(([x, y]) => ({ x, y }));
+  const pinkBeanThrone = { x: 0, y: -640 };
+  const horntailRooms = Object.fromEntries([
+    ['maze1', '迷宮室 1', [-2875, 2900, -1925, 2900, 575], [-2400, 2520], [-2400, 2740]],
+    ['maze2', '迷宮室 2', [-475, 2900, 475, 2900, 575], [0, 2520], [0, 2740]],
+    ['maze3', '迷宮室 3', [1925, 2900, 2875, 2900, 575], [2400, 2520], [2400, 2740]],
+    ['choice', '抉擇洞穴', [-325, 1350, 325, 1350, 575], null, [-330, 1110]],
+    ['light', '光明洞穴', [-2875, 1350, -1775, 1350, 575], [-3230, 1350], [-2350, 1350]],
+    ['dark', '暗黑洞穴', [1775, 1350, 2875, 1350, 575], [3230, 1350], [2325, 1350]],
+    ['leftTrial', '試煉之穴Ⅰ', [-1350, -250, -950, -250, 650], [-1150, -720], [-685, -400]],
+    ['rightTrial', '試煉之穴Ⅱ', [950, -250, 1350, -250, 650], [1150, -720], [685, -400]],
+  ].map(([room, name, hall, gate, target]) => [room, { name, halls: [hall], boxes: [], nodes: [],
+    gate: gate && { x: gate[0], y: gate[1] }, target: target && { x: target[0], y: target[1] } }]));
+  horntailRooms.boss = {
+    name: '闇黑龍王洞穴', boxes: [],
+    obstacles: [[0, -1690], [-760, -2040], [760, -2040], [-520, -1450], [520, -1450]].map(([x, y]) => ({ x, y })),
+    halls: [[-1000, -1800, 1000, -1800, 545], [-915, -3170, -915, -1920, 520],
+      [915, -3170, 915, -1920, 520], [-900, -3320, 900, -3320, 220]],
+    nodes: [[0, -1800], [-280, -1790], [280, -1790], [-915, -1800], [915, -1800], [-915, -2310], [915, -2310],
+      [-610, -2220], [610, -2220], [-915, -2910], [915, -2910], [-755, -3290], [755, -3290],
+      [-610, -3270], [610, -3270], [0, -3270]].map(([x, y]) => ({ x, y })),
+  };
+  // 各部位的中心與可站的位置。頭與手在兩側牆內，B 要從北面接近。
+  const horntailParts = [
+    ['頭 A', -300, -2900, -439, -2900], ['頭 B', 0, -3020, 0, -3175], ['頭 C', 300, -2900, 439, -2900],
+    ['左手', -225, -2660, -430, -2660], ['右手', 225, -2660, 430, -2660],
+    ['翅膀', 0, -2480, 0, -2310], ['腿', 0, -2375, 0, -2255], ['尾巴', 495, -2315, 545, -2280],
+  ].map(([label, x, y, standX, standY]) => ({ label, point: { x, y }, standing: { x: standX, y: standY } }));
+  const horntailGates = Object.fromEntries([
+    ...Object.entries(horntailRooms).filter(([, layout]) => layout.gate)
+      .map(([room, layout]) => [room, room, layout.name, layout.gate]),
+    ['choice:light', 'choice', '光明洞穴', { x: -700, y: 1350 }],
+    ['choice:dark', 'choice', '暗黑洞穴', { x: 700, y: 1350 }],
+  ].map(([exit, room, name, center]) => [exit, { room, center, label: `${name}的樹門` }]));
+  const horntailPoints = Object.freeze(Object.fromEntries([
+    ...Object.entries(horntailRooms).filter(([room]) => room !== 'boss')
+      .map(([room, layout]) => [`stand:${room}`, { room, label: `${layout.name}站位` }]),
+    ...Object.entries(horntailGates)
+      .map(([exit, gate]) => [`gate:${exit}`, { room: gate.room, gate, label: `${gate.label}前路點` }]),
+    ...horntailParts.map(part => [`stand:boss:${part.label}`, { room: 'boss', part, label: `龍王${part.label}站位` }]),
+  ].map(([key, point]) => [key, Object.freeze(point)])));
+  const horntailElders = [[-2750, 1220], [-2450, 1480], [-2150, 1220]].map(([x, y]) => ({ x, y }));
+  const challengeBounds = { shaolin: [0, 115, 3020, 1870], zakum: [0, 912.5, 1510, 4095],
+    horntail: [0, -107.5, 6900, 7165], pinkbean: [0, -125, 2700, 1950] };
   const challengeLayouts = new Map();
 
   function challengeProjection(kind, width, height, pixelRatio) {
@@ -929,6 +1037,30 @@
       ],
       gaps: [[570, 2030], [-570, 2010], [570, 1170], [-550, 1180], [500, 390], [-500, 430], [0, -630]],
     },
+    pinkbean: {
+      ground: [
+        [[-290, -960], [285, -940], [-375, -800], [340, -780], [0, -1010]],
+        ...[-1, 1].flatMap(side => [
+          [[850, -700], [575, -830], [1070, -465], [840, -510], [660, -619]].map(([x, y]) => [side * x, y]),
+          [[1020, 375], [920, 490], [760, 590], [620, 400], [410, 660]].map(([x, y]) => [side * x, y]),
+        ]),
+      ],
+      gaps: [-1, 1].flatMap(side => [[1000, -1020], [1235, -750], [1110, 715], [1220, 625]]
+        .map(([x, y]) => [side * x, y])),
+    },
+    horntail: {
+      ground: [
+        ...[-2400, 0, 2400].map(x => [[x - 410, 2900], [x + 410, 2900], [x, 3120], [x, 2660]]),
+        [[-430, 1345], [430, 1345], [0, 1500], [0, 1170]],
+        [[-2870, 1320], [-2280, 1330], [-1880, 1510], [-2500, 1490]],
+        [[2870, 1320], [2280, 1330], [1880, 1510], [2500, 1490]],
+        [[-1700, -270], [-930, -210], [-1300, -460], [-1250, 70]],
+        [[1700, -270], [930, -210], [1300, -460], [1250, 70]],
+        [[-880, -2570], [880, -2570], [-560, -1740], [560, -1740], [0, -3320]],
+      ],
+      gaps: [[-1190, 2910], [1190, 2910], [0, 2110], [-1040, 1580], [1040, 1580],
+        [-2600, -180], [2600, -180], [0, -560], [0, -2760]],
+    },
   };
 
   function challengeTerrainMatches(kind, { width, height, data }, pixelRatio) {
@@ -951,7 +1083,9 @@
       return count >= (ground ? 9 : 15);
     };
     // 每個區域都要有分開的地形證據，容許其餘位置被本人、怪物與隊友蓋住。
-    return locations.ground.every(region => region.filter(point => matches(point, true)).length >= 2) &&
+    const regions = locations.ground.filter(region => region.filter(point => matches(point, true)).length >= 2).length;
+    // 龍王全場共用一張小圖，允許當前房間被玩家、龍像及重疊的怪物蓋住。
+    return regions >= locations.ground.length - (kind === 'horntail' ? 2 : 0) &&
       locations.gaps.filter(point => matches(point, false)).length >= locations.gaps.length - 2;
   }
 
@@ -987,23 +1121,28 @@
   function challengeWalkable(layout, point, margin) {
     return layout.halls.some(hall => capsuleContains(hall, point, margin)) ||
       layout.boxes.some(([cx, cy, halfX, halfY, radius]) =>
-        Math.hypot(Math.max(0, Math.abs(point.x - cx) - halfX), Math.max(0, Math.abs(point.y - cy) - halfY)) <= radius - margin);
+        Math.hypot(Math.max(0, Math.abs(point.x - cx) - halfX), Math.max(0, Math.abs(point.y - cy) - halfY)) <= radius - margin) ||
+      Boolean(layout.ellipses?.some(([cx, cy, radiusX, radiusY]) =>
+        Math.hypot((point.x - cx) / (radiusX - margin), (point.y - cy) / (radiusY - margin)) <= 1));
   }
 
   function challengePassage(layout, from, to) {
     if (!layout || !challengeWalkable(layout, from, -36)) return false;
+    // 龍王部位倒下才會留下障礙，提前避開這些位置。已在附近時仍允許離開。
+    const obstacles = layout.obstacles?.map(point => ({ point, clearance: Math.min(94, distance(from, point)) }));
     const length = distance(from, to);
     const steps = Math.max(1, Math.ceil(length / 22));
     for (let step = 1; step <= steps; step += 1) {
       const t = step / steps;
       const point = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
-      if (!challengeWalkable(layout, point, Math.min(28, length * t - 36))) return false;
+      if (!challengeWalkable(layout, point, Math.min(28, length * t - 36)) ||
+          obstacles?.some(obstacle => distance(point, obstacle.point) < obstacle.clearance - 2)) return false;
     }
     return true;
   }
 
-  function challengeWaypoint(layout, position, goal) {
-    if (challengePassage(layout, position, goal)) return goal;
+  function challengeWaypoint(layout, position, goal, allowDirect = true) {
+    if (allowDirect && challengePassage(layout, position, goal)) return goal;
     layout.links ??= layout.nodes.map((node, index) => layout.nodes.flatMap((other, to) =>
       index !== to && challengePassage(layout, node, other) ? [{ to, length: distance(node, other) }] : []));
     const routes = layout.nodes.map((node, index) => ({
@@ -1025,6 +1164,93 @@
       for (const edge of layout.links[index]) routes[edge.to].cost = Math.min(routes[edge.to].cost, cost + edge.length);
     }
     return waypoint;
+  }
+
+  function pinkBeanMinimapSignals({ width, height, data }, projection, ratio) {
+    const ring = (anchor, color) => {
+      const point = projection.toMinimap(anchor);
+      const pixel = (dx, dy, radius) => {
+        const x = Math.floor(point.x * width + dx * radius * ratio);
+        const y = Math.floor(point.y * height + dy * radius * ratio);
+        return x >= 0 && x < width && y >= 0 && y < height ? 4 * (y * width + x) : -1;
+      };
+      let line = 0;
+      let interior = 0;
+      for (const [dx, dy] of ringAngles) {
+        // 小尺寸的「癒」會蓋住單一內圈取樣，沿同方向核對字形旁仍可見的深底。
+        if ([3.5, 4.2, 5.0].some(radius => {
+          const at = pixel(dx, dy, radius);
+          return at >= 0 && data[at + 3] >= 142 && data[at] <= 45 && data[at + 1] <= 50 && data[at + 2] <= 60;
+        })) interior += 1;
+        if ([6.05, 6.6, 7.15].some(radius => {
+          const at = pixel(dx, dy, radius);
+          return at >= 0 && data[at + 3] >= 210 && color.every((channel, i) => Math.abs(data[at + i] - channel) <= 12);
+        })) line += 1;
+      }
+      return line >= 8 && interior >= 5;
+    };
+    return {
+      mist: pinkBeanPads.some(pad => ring(pad, [108, 200, 255])),
+      healing: ring(pinkBeanThrone, [120, 255, 150]),
+      seated: ring(pinkBeanThrone, [255, 138, 196]),
+    };
+  }
+
+  function pinkBeanObjective(cue, position, enemies, signals = {}) {
+    const layout = pinkBeanGround;
+    if (!cue || cue.controlled || cue.phase === 'transition' || !challengeWalkable(layout, position, -36) ||
+        (cue.phase === 'ritual' && cue.remaining === 0) || (cue.phase === 'statues' && cue.down === cue.stage)) return null;
+
+    const approach = (goal, reason, details = {}, radius = 146) => {
+      const waypoint = challengeWaypoint(layout, position, goal);
+      return waypoint ? { layout, goal, waypoint, reason, ...details,
+        arrived: waypoint === goal && distance(position, goal) <= radius } : null;
+    };
+    if (signals.mist) {
+      const pads = pinkBeanPads.slice().sort((a, b) => distance(position, a) - distance(position, b));
+      for (const pad of pads) {
+        const route = approach(pad, 'mist');
+        if (route) return { ...route, arrived: Math.abs(position.x - pad.x) <= 148 && Math.abs(position.y - pad.y) <= 63 };
+      }
+      return null;
+    }
+    const attack = (target, reason, label) => {
+      if (!challengeWalkable(layout, target, -30)) return null;
+      const details = { target, label };
+      // 地圖邊的目標可在安全距離攻擊。進入射程後不再往邊界補步。
+      if (distance(position, target) <= 146) return { layout, goal: target, reason, ...details, arrived: true };
+      const route = approach(target, reason, details);
+      if (route) return route;
+      const flanks = compass.map(({ x, y }) => ({ x: target.x + x * 104, y: target.y + y * 104 }))
+        .filter(point => challengeWalkable(layout, point, 28))
+        .sort((a, b) => distance(position, a) - distance(position, b));
+      for (const flank of flanks) {
+        const approachFlank = approach(flank, reason, details, 38);
+        if (approachFlank) return approachFlank;
+      }
+      return null;
+    };
+    if (cue.phase === 'ritual') {
+      const guards = enemies.filter(enemy => enemy.kind === 8 || enemy.kind === 9)
+        .sort((a, b) => distance(position, a) - distance(position, b));
+      for (const guard of guards) {
+        const route = attack(guard, 'ritual');
+        if (route) return route;
+      }
+    } else if (cue.phase === 'statues') {
+      if (cue.stage === 5 && signals.healing) return attack(pinkBeanThrone, 'healing', '艾莉爾');
+      const stage = pinkBeanStatues.slice(0, cue.stage);
+      const hudTarget = stage.find(statue => statue.name === bossName(signals.boss));
+      // 王點可能被本人白點蓋住，同階段的主血條仍可確認目前存活的神像。
+      const statue = hudTarget ?? stage.filter(anchor => enemies.some(enemy => enemy.boss && distance(enemy, anchor) <= 115))
+        .sort((a, b) => distance(position, a) - distance(position, b))[0];
+      if (statue) return attack(statue, 'statue', statue.name);
+    } else if (cue.phase === 'bean') {
+      if (signals.seated) return attack(pinkBeanThrone, 'seated');
+      const bosses = enemies.filter(enemy => enemy.boss);
+      if (bosses.length === 1) return attack(bosses[0], 'bean');
+    }
+    return null;
   }
 
   function challengeObjective(kind, phase, position, enemies, lava = false, previous = null, selection = {}) {
@@ -1099,9 +1325,182 @@
       if (direction.keys.join(' ') === blocked) continue;
       const next = { x: position.x + direction.x * step, y: position.y + direction.y * step };
       const after = distance(next, waypoint);
-      if (after < best.remaining && challengePassage(layout, position, next)) best = { keys: direction.keys, remaining: after };
+      // 龍王的直線可達不一定能用八方向維持。短步之後還要能接上目前的路段，避免在轉角折返。
+      if (after < best.remaining && challengePassage(layout, position, next) &&
+          (layout !== horntailRooms.boss || challengePassage(layout, next, waypoint))) {
+        best = { keys: direction.keys, remaining: after };
+      }
     }
     return best.keys;
+  }
+
+  function horntailCue(text) {
+    const value = withoutHorntailStatus(clean(text));
+    const maze = value.match(/^迷宮室 ([1-3])\s*\/\s*3 (鑰匙龍還在 )?剩 \d+ 隻(?: 增援 \d+)?$/u);
+    if (maze) return { activity: 'maze', room: 'maze' + maze[1], keyAlive: Boolean(maze[2]) };
+    if (value === '樹門亮了:走進去到下一間') return { activity: 'gate', exit: 'next' };
+    if (/^樹門亮了:走進去,[闇暗]黑龍王洞穴$/u.test(value)) return { activity: 'gate', exit: 'boss', room: 'rightTrial' };
+    if (value === '打碎一座龍像選路') return { activity: 'statue', room: 'choice' };
+    if (value === '走進左邊亮著的樹門,往光明洞穴') return { activity: 'gate', room: 'choice', exit: 'light' };
+    if (value === '走進右邊亮著的樹門,往暗黑洞穴') return { activity: 'gate', room: 'choice', exit: 'dark' };
+    const elders = value.match(/^化石龍長老 ([0-3])\s*\/\s*3$/u);
+    if (elders) return { activity: 'elders', room: 'light', down: Number(elders[1]) };
+    const wave = value.match(/^暗黑洞穴 第 ([1-3])\s*\/\s*3 波 剩 (\d+) 隻$/u);
+    if (wave) return { activity: 'wave', room: 'dark', wave: Number(wave[1]), remaining: Number(wave[2]) };
+    const trial = value.match(/^[闇暗]黑龍王的([左右])側頭顱 (?:100|\d{1,2})%(?:\s*(?:物理|魔法)無效)?$/u);
+    if (trial) return { activity: 'trial', room: trial[1] === '左' ? 'leftTrial' : 'rightTrial' };
+    const parts = value.match(/^[闇暗]黑龍王(?: (100|\d{1,2})%)? 部位 ([0-8])\s*\/\s*8$/u);
+    if (parts) return { activity: 'parts', room: 'boss', down: Number(parts[2]), percent: parts[1] === undefined ? null : Number(parts[1]) };
+    const heads = value.match(/^三顆頭 ([0-3])\s*\/\s*3(?: \d+ 秒內打倒其他的)?$/u);
+    if (heads) return { activity: 'heads', room: 'boss', down: Number(heads[1]) };
+    return null;
+  }
+
+  function horntailRoom(position) {
+    return Object.keys(horntailRooms).find(room => challengeWalkable(horntailRooms[room], position, -34));
+  }
+
+  function horntailPoint(id, value) {
+    const definition = Object.hasOwn(horntailPoints, id) && horntailPoints[id];
+    if (!definition || !Number.isFinite(value?.x) || !Number.isFinite(value?.y)) return null;
+    const point = { x: value.x, y: value.y };
+    const layout = horntailRooms[definition.room];
+    if (!challengeWalkable(layout, point, 28) || layout.obstacles?.some(obstacle => distance(obstacle, point) < 94) ||
+        Object.values(horntailGates).some(gate => distance(point, gate.center) < 150)) return null;
+    const { gate, part } = definition;
+    if (gate && (distance(point, gate.center) > 500 || !challengePassage(layout, point, gate.center))) return null;
+    if (part && distance(point, part.point) > distance(part.standing, part.point) + 30) return null;
+    return point;
+  }
+
+  function horntailGatePoint(room, cue, gateLocked) {
+    if (gateLocked || cue.activity !== 'gate' || (cue.room && cue.room !== room)) return null;
+    if (cue.exit === 'next') return room !== 'rightTrial' && horntailGates[room] ? `gate:${room}` : null;
+    if (room === 'choice' && (cue.exit === 'light' || cue.exit === 'dark')) return `gate:choice:${cue.exit}`;
+    return room === 'rightTrial' && cue.exit === 'boss' ? 'gate:rightTrial' : null;
+  }
+
+  function horntailGateWaypoint(objective, position, point, following = false) {
+    const { recordKey, goal, layout } = objective;
+    if (objective.reason !== 'gate' || !horntailPoint(recordKey, point) || objective.arrived || distance(position, point) <= 65 ||
+        (!following && distance(position, goal) <= Math.max(210, distance(point, goal) + 25)) ||
+        capsuleContains([position.x, position.y, point.x, point.y, 125], goal, 0) ||
+        !challengePassage(layout, position, point)) return null;
+    const { gate, room } = horntailPoints[recordKey];
+    const segments = [[position, point], [point, goal]];
+    if (Object.values(horntailGates).some(other => other !== gate && other.room === room &&
+        segments.some(([from, to]) => capsuleContains([from.x, from.y, to.x, to.y, 130], other.center, 0)))) return null;
+    return { ...objective, waypoint: point, recorded: true };
+  }
+
+  function horntailApproach(layout, position, goal, radius, reason, label, target, previous) {
+    const sameDetour = previous?.goal === goal && previous.waypoint !== goal &&
+      distance(position, previous.waypoint) > 60 && challengePassage(layout, position, previous.waypoint) &&
+      challengeMovement(previous, position).length;
+    let waypoint = sameDetour ? previous.waypoint : challengeWaypoint(layout, position, goal);
+    if (layout === horntailRooms.boss && waypoint === goal && distance(position, goal) > radius &&
+        !challengeMovement({ layout, waypoint }, position).length) {
+      waypoint = challengeWaypoint(layout, position, goal, false);
+    }
+    if (!waypoint) return null;
+    return { layout, goal, reason, label, target, waypoint, arrived: waypoint === goal && distance(position, goal) <= radius };
+  }
+
+  function horntailRecordedStand(route, id, layout, position, label, target, previous) {
+    const standing = route?.points?.[id];
+    if (!standing || route.skipped.has(id) || !horntailPoint(id, standing)) return null;
+    const objective = horntailApproach(layout, position, standing, 33, 'enemy', label, target, previous);
+    return objective && { ...objective, recordKey: id, recorded: true };
+  }
+
+  function horntailRedCore({ width, height, data }, projection, point, ratio) {
+    const center = projection.toMinimap(point);
+    const cx = center.x * width;
+    const cy = center.y * height;
+    const radius = 2.6 * ratio;
+    let red = 0;
+    for (let y = Math.max(0, Math.floor(cy - radius)); y < Math.min(height, Math.ceil(cy + radius)); y += 1) {
+      for (let x = Math.max(0, Math.floor(cx - radius)); x < Math.min(width, Math.ceil(cx + radius)); x += 1) {
+        const at = (y * width + x) * 4;
+        if (Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= radius &&
+            data[at] === 255 && data[at + 1] === 59 && data[at + 2] === 59 && data[at + 3] === 255) red += 1;
+      }
+    }
+    return red >= Math.ceil(4 * ratio ** 2);
+  }
+
+  function horntailBossObjective(cue, position, enemies, map, names, focus, previous, route) {
+    const heads = cue.activity === 'heads';
+    if (cue.down === (heads ? 3 : 8)) return null;
+    const sites = heads ? horntailParts.slice(0, 3) : horntailParts;
+    const layout = horntailRooms.boss;
+    const known = new Set(names.map(label => clean(label).match(/^[闇暗]黑龍王的(頭 [ABC]|左手|右手|翅膀|腿|尾巴)$/u)?.[1]));
+    const marked = new Set();
+    for (const enemy of enemies) {
+      if (!enemy.boss) continue;
+      const closest = sites.slice().sort((a, b) => distance(enemy, a.point) - distance(enemy, b.point))[0];
+      if (distance(enemy, closest.point) <= 170) marked.add(closest.label);
+    }
+    const observed = sites.map(site => ({
+      ...site,
+      priority: known.has(site.label) ? 3 : marked.has(site.label) ? 2 :
+        Number(horntailRedCore(map.image, map.projection, site.point, map.ratio)),
+    }));
+    const clearlyAlive = observed.filter(site => site.priority >= 2);
+    const lastPartNamed = cue.down === (heads ? 2 : 7) && clearlyAlive.find(site => site.priority === 3);
+    const pool = lastPartNamed ? [lastPartNamed] : clearlyAlive.length ? clearlyAlive : observed;
+    const candidates = pool.filter(site => !focus.visited.has(site.label));
+    const current = candidates.find(site => site.label === focus.label);
+    const strongest = Math.max(...candidates.map(site => site.priority));
+    candidates.sort((a, b) => b.priority - a.priority || distance(position, a.standing) - distance(position, b.standing));
+    // 小圖的紅點可能合併或被本人遮住，已接近的部位保留一段站定施放時間。
+    if (current && (focus.arrivedAt !== null || current.priority >= strongest)) {
+      candidates.splice(candidates.indexOf(current), 1);
+      candidates.unshift(current);
+    }
+    for (const site of candidates) {
+      const recordKey = site.priority >= 2 ? `stand:boss:${site.label}` : null;
+      const recorded = recordKey && horntailRecordedStand(route, recordKey, layout, position, site.label, site.point, previous);
+      if (recorded) return recorded;
+      const objective = horntailApproach(layout, position, site.standing, 33, 'enemy', site.label, site.point, previous);
+      if (objective) return { ...objective, recordKey };
+    }
+    return null;
+  }
+
+  function horntailObjective(room, cue, position, enemies, gateLocked, map, route) {
+    const layout = horntailRooms[room];
+    if (!layout || (cue.room && cue.room !== room)) return null;
+    if (cue.activity === 'gate') {
+      const recordKey = horntailGatePoint(room, cue, gateLocked);
+      const gate = horntailPoints[recordKey]?.gate;
+      const objective = gate && horntailApproach(layout, position, gate.center, 18, 'gate', gate.label);
+      return objective ? { ...objective, recordKey } : null;
+    }
+    const nearby = enemies.filter(enemy => challengeWalkable(layout, enemy, -34));
+    let target;
+    let label = layout.name + '的敵人';
+    if (cue.keyAlive) {
+      target = nearby.filter(enemy => enemy.kind === 9).sort((a, b) => distance(layout.target, a) - distance(layout.target, b))[0] ??
+        layout.target;
+      label = layout.name + '的鑰匙龍';
+    } else if (cue.activity === 'statue' || cue.activity === 'trial') {
+      target = layout.target;
+      label = cue.activity === 'statue' ? '光明龍像' : layout.name + '的頭顱';
+    } else {
+      target = nearby.filter(enemy => cue.activity !== 'elders' || enemy.boss)
+        .sort((a, b) => distance(position, a) - distance(position, b))[0];
+      if (cue.activity === 'elders' && cue.down < 3) {
+        label = '化石龍長老';
+        target ??= horntailElders.filter(point => horntailRedCore(map.image, map.projection, point, map.ratio))
+          .sort((a, b) => distance(position, a) - distance(position, b))[0] ?? layout.target;
+      } else if (cue.activity === 'wave' && cue.remaining > 0) {
+        target ??= layout.target;
+      }
+    }
+    if (!target) return null;
+    return horntailRecordedStand(route, `stand:${room}`, layout, position, label, target) ??
+      horntailApproach(layout, position, target, 130, 'enemy', label, target);
   }
 
   function futureProjection(width, height, pixelRatio) {
@@ -1962,7 +2361,7 @@
 
   function analyzeMinimap(image, previous = { x: 0.5, y: 0.5 }, pixelRatio = 1, inspectNest = true,
     aquaPhase = undefined, work = {}, strictPlayer = false, gameMarkers = false, future = false, combat = false,
-    confirmedTemple = false, confirmedVillage = false) {
+    confirmedTemple = false, confirmedVillage = false, patrolPlayer = false) {
     const { width, height, data } = image;
     const size = width * height;
     if (work.groups?.length !== size) {
@@ -1971,6 +2370,7 @@
     }
     const { groups, stack } = work;
     const aquatic = aquaPhase !== undefined;
+    const raidPlayerCore = (combat === 'pinkbean' || combat === 'horntail') && previous === null && gameMarkers && strictPlayer;
     const scale = aquatic || gameMarkers || future || combat ? pixelRatio : Math.min(width, height) / 132;
     const playerMinSize = gameMarkers ? Math.max(2, Math.floor(3.5 * pixelRatio)) : 2;
     const playerMaxSize = strictPlayer ? Math.ceil(pixelRatio * 6 + 1) : scale * 8;
@@ -2065,10 +2465,13 @@
         const accepted = combat ? density >= 0.50 && playerOutline(image, point, pixelRatio, true) :
           density >= (strictPlayer ? 0.60 : 0.47) ||
             ((future || confirmedTemple || confirmedVillage) && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
+        // 皮卡啾的白點可能壓住多個藥水環。仍要求唯一的高密度圓心及原生黑描邊。
+        const overlappingRaidCore = raidPlayerCore && !accepted && playerSize && density >= 0.70 &&
+          w / h >= 0.8 && w / h <= 1.25 && nativePlayerCore(image, point, pixelRatio, length);
         const solidNative = gameMarkers && !combat && playerSize && density >= 0.50 &&
           nativePlayerCore(image, point, pixelRatio, length);
         if (solidNative) nativePlayerCores.add(point);
-        if (playerSize && accepted) {
+        if (playerSize && (accepted || overlappingRaidCore)) {
           players.push(point);
         } else if (gameMarkers && density >= 0.50 && Math.min(w, h) >= Math.max(2, Math.floor(1.75 * pixelRatio)) &&
             Math.max(w, h) >= playerMinSize && Math.max(w, h) <= playerMaxSize) {
@@ -2143,8 +2546,8 @@
       ...(future || confirmedVillage ? { bosses } : {}), ...(combat ? { enemies, signature } : {}) };
     const nearMarker = (point, lootRadius, potionRadius) => loot.some(drop => pixelDistance(drop, point) <= lootRadius * scale) ||
       potions.some(potion => pixelDistance(potion, point) <= potionRadius * scale);
-    // 同幀有可信的掉落環時，保留仍具實心和描邊的白點，含離掉落環較遠的半像素白點。
-    if (loot.length || potions.length) for (const point of nativePlayerCores) {
+    // 固定中心回程沒有掉落環時，仍接受具實心與暗色描邊的半像素白點。
+    if (patrolPlayer || loot.length || potions.length) for (const point of nativePlayerCores) {
       if (!players.includes(point)) players.push(point);
     }
     const couldBePlayer = point => !gameMarkers || combat || nativePlayerCores.has(point) || !nearMarker(point, 4.4, 2.1);
@@ -2268,13 +2671,14 @@
   const api = Object.freeze({ profile, jobs, maps, difficulties, skillSuggestions, clean, skillName, skillNames, skillPlan,
     recommendations, recommendedPlan, matchesRecommendedPlan, skippedSkills,
     openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills, isMapButton, isSelectedMap, isResultMap,
-    cardRaidTitle, identifyCardRaid, dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
+    cardRaidTitle, identifyCardRaid, raidSkillJobs, dropBonus, quality, isTalentActivationLevel, isNewTalent, isSkillLevel, chooseCard, chooseRemoval, cardAction, healthPercent, analyzeMinimap, minimapEnemyDistance, minimapWorldScale, movement, avoidWarning, distance, inPatrolArea,
     iceFieldName, iceCenter, iceFieldProjection, terraceFieldName, terraceFieldProjection,
     aquaBossPositions, aquaAttackRadius, aquaBossPhase, aquaProjection, aquaPassage, aquaBossWaypoint, aquaBossMovement,
     templeOpeningRoute, templeArrivalRadius, templeProjection, templeMinimapMatches, templeOpeningMovement, templeOpeningPassage,
     templeBosses, templeBossPhase, templeBossRoute, templePickupArea, templeLastGuard, templeFinalStop, templeBeyondFinalGate,
     shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
-    coveredZakumBoss,
+    coveredZakumBoss, pinkBeanCue, pinkBeanObjective, pinkBeanMinimapSignals, horntailCue, horntailRoom, horntailObjective, horntailBossObjective,
+    horntailPoints, horntailPoint, horntailGatePoint, horntailGateWaypoint, horntailRoomName: room => horntailRooms[room]?.name,
     futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,
     futurePassage, futureWaypoint, futureMovement,
     villageName, villageSites, villageProjection, villageMinimapMatches, villagePointerPhase, villageBossPhase,

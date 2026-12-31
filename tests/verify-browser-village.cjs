@@ -190,11 +190,12 @@ const cases = {
     settings: { movement: 'patrol' } }, async page => {
     await resume(page);
     await arrive(page, 262, 78);
+    const center = await page.evaluate(() => ({ x: window.villageReplay.x, y: window.villageReplay.y }));
     await page.evaluate(() => {
       window.villageReplay.loot = [{ x: 248, y: 77, kind: 'gear' }, { x: 300, y: 64, kind: 'far-gear' }];
     });
     await page.waitForFunction(() => window.villageReplay.taken.some(drop => drop.kind === 'gear'), undefined, { timeout: 6500 });
-    await arrive(page, 262, 78, 19);
+    await arrive(page, center.x, center.y, 7);
     await staysPut(page);
     assert.deepEqual(await page.evaluate(() => window.villageReplay.taken.map(drop => drop.kind)), ['gear']);
   }),

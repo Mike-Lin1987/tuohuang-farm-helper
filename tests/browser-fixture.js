@@ -7,6 +7,8 @@
   const talentActivation = fixtureOptions.get('talent-activation');
   const fixtureJob = fixtureOptions.get('job') || (talentActivation ? '英雄' : '暗影神偷');
   const jobCards = fixtureOptions.has('job-cards') && {
+    箭神: ['鳳凰', '暴風神射'],
+    夜使者: ['影分身', '三飛閃'],
     暗影神偷: ['楓幣炸彈', '瞬步連擊'],
     拳霸: ['元氣彈', '閃．連殺'],
     龍魔導: ['火輪舞', '閃電球'],
@@ -37,6 +39,7 @@
   const quickRounds = fixtureOptions.has('quick-rounds');
   const autoResumeTrial = fixtureOptions.get('auto-resume-trial');
   const presetTrial = fixtureOptions.get('preset-trial');
+  const presetMinimap = presetTrial && presetTrial !== 'no-map';
   const iceRegression = fixtureOptions.has('ice-regression');
   const terraceTrial = fixtureOptions.has('terrace-trial');
   const iceNative = fixtureOptions.has('ice-native');
@@ -369,18 +372,42 @@
     windows.append(dialog);
   }
 
-  function addPresetMinimap(battle) {
+  function addPresetMinimap(battle, canvas, mini) {
     const bar = node('div', '', 'ix-minibar');
     Object.assign(bar.style, { position: 'relative', zIndex: 1 });
-    let level = 3;
+    const zooms = [1, 1.6, 2.4, 3.3];
+    const cap = Number(fixtureOptions.get('zoom-cap') ?? 3.3);
+    const delay = Number(fixtureOptions.get('zoom-delay') ?? 0);
+    let level = Number(fixtureOptions.get('zoom-start') ?? 3);
+    let changing = false;
     const pop = node('div', '', 'pop');
     pop.hidden = true;
-    const smaller = button('小地圖縮小', () => {
-      record('小地圖:縮小');
-      smaller.disabled = --level === 0;
-    });
+    const smaller = button('小地圖縮小', () => changeZoom(-1, '縮小'));
     smaller.dataset.mz = '-1';
     smaller.setAttribute('aria-label', '小地圖縮小');
+    const larger = button('小地圖放大', () => changeZoom(1, '放大'));
+    larger.dataset.mz = '1';
+    larger.setAttribute('aria-label', '小地圖放大');
+    function updateZoom() {
+      sizeNativeMinimap(canvas, mini, Math.min(zooms[level], cap), false);
+      smaller.disabled = level === 0;
+      larger.disabled = level === zooms.length - 1;
+    }
+    function changeZoom(step, operation) {
+      record(`小地圖:${operation}`);
+      if (changing) return record('前次小地圖倍率尚未更新');
+      const apply = () => {
+        changing = false;
+        if (!canvas.isConnected) return;
+        level += step;
+        updateZoom();
+        draw();
+      };
+      changing = true;
+      if (delay) setTimeout(apply, delay);
+      else apply();
+    }
+    updateZoom();
     const filters = button('小地圖顯示哪些掉落', () => { pop.hidden = !pop.hidden; });
     filters.dataset.mf = '';
     filters.setAttribute('aria-label', '小地圖顯示哪些掉落');
@@ -390,7 +417,7 @@
       marker.dataset.mk = key;
       pop.append(marker);
     }
-    bar.append(pop, smaller, filters);
+    bar.append(smaller, larger, filters, pop);
     battle.prepend(bar);
   }
 
@@ -1229,6 +1256,12 @@
         [talent('爆破藝術'), talent('震盪爆')]);
     } else if (fixtureJob === '拳霸') {
       hands.push([talent('旋風連殺'), skill('元氣彈')]);
+    } else if (fixtureJob === '箭神') {
+      hands.push([skill('鳳凰'), talent('疾風流派')], [talent('追魂箭'), talent('極速風暴')],
+        [skill('箭雨'), skill('鳳凰')], [skill('箭雨'), talent('獵鷹之眼流派')], [talent('雙生鳳凰'), talent('弱點標記')]);
+    } else if (fixtureJob === '夜使者') {
+      hands.push([skill('影分身'), talent('追星流派')], [talent('追蹤'), talent('鎖定')],
+        [skill('風魔手裏劍'), skill('影分身')], [skill('風魔手裏劍'), talent('守影流派')], [skill('風魔手裏劍'), talent('替身')]);
     }
     let level = 7;
     function next(chosen) {
@@ -1245,7 +1278,7 @@
 
   function launch(reloading = false) {
     round += 1;
-    hidePlayer = false;
+    hidePlayer = fixtureOptions.has('zoom-hide-on-entry');
     extraWhiteDot = null;
     fixturePhase = 'fight';
     if (!reloading) record(`出發 ${difficulty} ${map.name}`);
@@ -1320,7 +1353,7 @@
       bar.append(zoom, potionIcon);
       battle.prepend(bar);
     }
-    if (presetTrial && presetTrial !== 'no-map') addPresetMinimap(battle);
+    if (presetMinimap) addPresetMinimap(battle, canvas, mini);
     if (autoResumeTrial) {
       if (fixtureOptions.has('start-map') && !iceRegression && !terraceTrial) {
         const announcement = node('div', '', 'ix-ann');
@@ -1427,6 +1460,11 @@
       const skillBar = node('div', '', 'ih-skills');
       const mode = castTrial === 'off' ? 'off' : castTrial === 'moving' ? 'mv' : '';
       const { slot, mask, cooldown } = castSlot(skillBar, name, mode, castTrial === 'no-feedback');
+      if (castTrial === 'no-feedback' && fixtureOptions.has('late-upgrade')) {
+        slot.addEventListener('click', () => setTimeout(() => {
+          cards('本局等級提升！Lv. 2', [['致命暗殺'], ['影舞流派'], ['楓幣炸彈']], () => {});
+        }, 2400), { once: true });
+      }
       battle.append(skillBar);
       gear = { x: 0.69, y: 0.50 };
       castPractice = { name, slot, mask, cooldown, firstWalkAt: 0, contactAt: 0, quietAt: 0, nextCast: 0,
@@ -2569,6 +2607,12 @@
     const canvas = battle?.querySelector('.ix-mini canvas');
     if (!canvas || !battle.isConnected) return;
     const ctx = canvas.getContext('2d');
+    if (presetMinimap) {
+      const factor = Number(canvas.closest('.ix-mini').style.transform.match(/^scale\(([\d.]+)\)$/u)?.[1] ?? 1);
+      drawNativeMinimap(ctx, currentMinimapRatio(factor));
+      drawScene(battle.querySelector('#gl'));
+      return;
+    }
     if (nativeMini && !terraceTrial) {
       drawNativeMinimap(ctx);
       drawScene(battle.querySelector('#gl'));
@@ -2666,9 +2710,8 @@
     mini.style.transform = zoom > 1 ? `scale(${zoom})` : '';
   }
 
-  function drawNativeMinimap(ctx) {
+  function drawNativeMinimap(ctx, ratio = nativeDpr()) {
     const { width, height } = ctx.canvas;
-    const ratio = nativeDpr();
     const mark = (p, radius, fill, stroke, lineWidth = 1.2) => {
       ctx.beginPath();
       ctx.arc(p.x * width, p.y * height, radius * ratio, 0, Math.PI * 2);
@@ -3090,10 +3133,6 @@
     if (aqua.stage === 'regular' && !aquaPriorityTrial && now - aqua.stageAt >= 1800) {
       setAquaStage(aquaTrial === 'blocked' ? 'blocked' : 'final');
     }
-    if ((dx || dy) && !aqua.stage && !aqua.earlyMove) {
-      aqua.earlyMove = true;
-      record('失敗：場上沒有存活的海怒斯時已移動');
-    }
     const from = aquaChartPoint(position);
     const norm = Math.hypot(dx, dy) || 1;
     const next = { x: from.x + 0.65 * dx / norm, y: from.y + 0.65 * dy / norm };
@@ -3107,6 +3146,10 @@
       record('失敗：碰到不可通行的海岸');
     }
     const actual = aquaChartPoint(position);
+    if (!aqua.stage && !aqua.earlyMove && Math.hypot(actual.x - 320, actual.y - 186) > 29) {
+      aqua.earlyMove = true;
+      record('失敗：場上沒有存活的海怒斯時已離開開場巡邏範圍');
+    }
     if (aquaPriorityTrial && aqua.stage === 'regular' && actual.x >= 335 &&
         Math.hypot(actual.x - aquaEast[0], actual.y - aquaEast[1]) <= 155) {
       record('倒數仍在時，確實向東靠近海怒斯');
@@ -3272,9 +3315,9 @@
       cast.blockLogged = true;
       record(`${cast.stage}遇到暫時封路，近怪持續存在`);
     }
-    if (blocked && dy) {
+    if (blocked && (heroCastTrial === 'blocked-local' ? !moving && now - cast.blockFrom >= 1750 : dy)) {
       cast.unblocked = true;
-      record(`${cast.stage}偵測到受阻，開始繞路`);
+      record(heroCastTrial === 'blocked-local' ? '回程受阻後已放鍵' : `${cast.stage}偵測到受阻，開始繞路`);
     }
     if (!blocked || cast.unblocked) {
       position.x += step * dx;
@@ -3294,9 +3337,9 @@
       record(`拾取掉落裝備，進入${cast.stage}`);
     }
     const homeDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
-    if (cast.stage === '當地巡走' && homeDistance <= 0.048 && !cast.retraced) {
+    if (cast.stage === '當地巡走' && homeDistance <= 0.018 && !cast.retraced) {
       cast.retraced = true;
-      record('失敗：拾取後回原位');
+      record('拾取後回到固定中心');
     }
     if (cast.nextCast && moving && cast.heldAfterCast) {
       cast.heldAfterCast = false;
@@ -3379,6 +3422,7 @@
     const passable = next.y >= 0.476 && next.x >= 0.47 && next.x <= 0.633 &&
       (next.y <= 0.524 || (next.x >= 0.575 && next.y <= 0.657));
     if (passable && !scenario.locked) position = next;
+    battle.dataset.corridorState = `${scenario.stage} (${position.x.toFixed(3)}, ${position.y.toFixed(3)}) [${[...keys].join(' ')}]`;
     if (scenario.stage === 'outbound' && openingQuietAt && now - openingQuietAt >= 700) {
       scenario.stage = 'corner';
       gear = { x: 0.60, y: 0.50 };
@@ -3422,13 +3466,18 @@
         scenario.cardShown = true;
         cards('本局等級提升！Lv. 3', [['反射之盾']], () => record('第 2 場封路期間完成升級選卡'));
       }
-      if (Math.hypot(position.x - 0.50, position.y - 0.50) <= 0.066) {
-        record('失敗：第 2 場拾取後折返回原位');
-        end();
-      } else if (!gear && now - scenario.pickedAt >= 1250) {
-        record('第 2 場拾取後留在通道末端附近');
+      if (!gear && position.x >= 0.575 && position.y <= 0.524 && !scenario.roundedCorner) {
+        scenario.roundedCorner = true;
+        record('第 2 場回程通過直角轉角');
+      }
+      if (!gear && Math.hypot(position.x - 0.50, position.y - 0.50) <= 0.018) {
+        record('第 2 場拾取後回到固定中心');
         end();
       }
+    }
+    if (scenario.stage === 'far-side' && Math.hypot(position.x - 0.50, position.y - 0.50) <= 0.027 && !scenario.earlyReturn) {
+      scenario.earlyReturn = true;
+      record('失敗：相鄰掉落還在時過早回程');
     }
     draw();
   }
@@ -3468,7 +3517,7 @@
     const step = pickupRouteTrial ? 0.00075 : 0.0021;
     position.x += step * dx;
     position.y += step * dy;
-    if (autoResumeTrial) battle.dataset.playerX = String(position.x);
+    if (autoResumeTrial) Object.assign(battle.dataset, { playerX: String(position.x), playerY: String(position.y) });
     if (pickupRouteTrial) {
       const now = performance.now();
       position.y = Math.max(0.47, Math.min(0.53, position.y));
@@ -3487,14 +3536,16 @@
     }
     if (nestTrial) {
       const now = performance.now();
+      const stationaryNest = nestTrial === 'stationary';
+      const centerDistance = Math.hypot(position.x - 0.5, position.y - 0.5);
       if (nestOnlyUntil) {
-        if (dx || dy) {
-          record('失敗：只有龍蛋時發出方向鍵');
+        if (stationaryNest ? dx || dy : centerDistance > 0.05) {
+          record(stationaryNest ? '失敗：只有龍蛋時發出方向鍵' : '失敗：為龍蛋走出固定中心的巡邏範圍');
           nestOnlyUntil = 0;
         } else if (now >= nestOnlyUntil) {
-          record('只有龍蛋時保持原位');
+          record(stationaryNest ? '只有龍蛋時保持原位' : '只有龍蛋時留在固定中心附近');
           nestOnlyUntil = 0;
-          gear = nestTrial === 'stationary' ? { x: 0.50, y: 0.548 } : { x: 0.58, y: 0.65 };
+          gear = stationaryNest ? { x: 0.50, y: 0.548 } : { x: 0.58, y: 0.65 };
           record('龍蛋仍在，另有真正裝備掉落');
         }
       }
@@ -3504,12 +3555,11 @@
         record('龍蛋仍在，已撿到真正裝備');
       }
       const atLoot = Math.hypot(position.x - 0.5, position.y - 0.548) <= 0.015;
-      if (nestLootAt && position.y < 0.519) {
+      if (stationaryNest && nestLootAt && position.y < 0.519) {
         record('失敗：撿到裝備後返回原位');
         end();
-      } else if (nestLootAt && now - nestLootAt >= 1100 &&
-          (nestTrial !== 'stationary' || (atLoot && !dx && !dy))) {
-        record(nestTrial === 'stationary' ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，拾取後留在當地附近');
+      } else if (nestLootAt && (stationaryNest ? now - nestLootAt >= 1100 && atLoot && !dx && !dy : centerDistance <= 0.018)) {
+        record(stationaryNest ? '龍蛋仍在，拾取後站樁' : '龍蛋仍在，拾取後回到固定中心');
         end();
       }
       draw();
@@ -3641,7 +3691,8 @@
       button('移除玩家白點', () => { hidePlayer = true; extraWhiteDot = null; draw(); }),
       button('顯示玩家白點', () => { hidePlayer = false; extraWhiteDot = null; draw(); }),
       button('模擬附近掉落', () => {
-        gear = { x: startPlayerX === 0.5 ? 0.65 : startPlayerX - 0.045, y: 0.50 };
+        gear = presetMinimap ? { x: position.x + 0.045, y: position.y } :
+          { x: startPlayerX === 0.5 ? 0.65 : startPlayerX - 0.045, y: 0.50 };
         draw();
       }),
       button('移除掉落裝備', () => { gear = null; draw(); }),

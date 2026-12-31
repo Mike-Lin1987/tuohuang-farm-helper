@@ -8,6 +8,24 @@ const talent = (name, level = '啟用 Lv. 1') => ({ ...card(name, '天賦'), lev
 const state = (changes = {}) => ({ opening: false, removing: false, canRemove: true, canReroll: true,
   remainingRemovals: 1, remainingRerolls: 1, ...changes });
 
+test('箭神與夜使者推薦依序保留主攻、流派、進階及副招，排除指定技能', () => {
+  for (const [job, openers, remove] of [
+    ['箭神', ['暴風神射', '疾風流派', '極速風暴', '鳳凰'], ['炸彈箭', '四連箭']],
+    ['夜使者', ['三飛閃', '追星流派', '鎖定', '影分身'], ['爆破鏢', '飛雷神']],
+  ]) {
+    assert.equal(rules.recommendations[job]?.length, 1, job);
+    const [build] = rules.recommendations[job];
+    const plan = rules.recommendedPlan(job, build);
+    assert.equal(build.movement, 'stationary-pickup');
+    assert.deepEqual(rules.openingSkills(plan), openers);
+    assert.ok(openers.every(name => plan.skills.includes(name)));
+    assert.deepEqual(plan.removeSkills, remove);
+    assert.deepEqual([...rules.skippedSkills(job, plan)], remove);
+    assert.deepEqual(rules.openingSkills(rules.skillPlan(job)), [], '未套用時不改預設');
+    assert.equal(rules.matchesRecommendedPlan(job, plan, build), true);
+  }
+});
+
 test('選卡副本的片頭只採正式王名或龍王洞穴別名', () => {
   for (const title of ['闇黑龍王', '　暗黑龍王洞穴　']) {
     assert.equal(rules.cardRaidTitle(title), '闇黑龍王', title);
@@ -15,7 +33,11 @@ test('選卡副本的片頭只採正式王名或龍王洞穴別名', () => {
   }
   assert.equal(rules.cardRaidTitle('皮卡啾'), '皮卡啾');
   assert.equal(rules.identifyCardRaid('皮卡啾', ''), '皮卡啾');
-  for (const title of ['龍之谷', '時間神殿', '殘暴炎魔', '皮卡丘', '皮卡啾幻影', '討伐闇黑龍王']) {
+  for (const title of ['殘暴炎魔', '殘暴炎魔祭壇', '炎魔祭壇']) {
+    assert.equal(rules.cardRaidTitle(title), '殘暴炎魔', title);
+    assert.equal(rules.identifyCardRaid(title, ''), '殘暴炎魔', title);
+  }
+  for (const title of ['龍之谷', '時間神殿', '殘暴炎魔裝備', '皮卡丘', '皮卡啾幻影', '討伐闇黑龍王']) {
     assert.equal(rules.cardRaidTitle(title), '', title);
     assert.equal(rules.identifyCardRaid(title, ''), '', title);
   }
@@ -34,7 +56,12 @@ test('選卡副本的公告及進度接受 NFKC 等價字元', () => {
     ['', '第 ３／５ 階段　神像 ７４％　倒 １／３', '皮卡啾'],
     ['', '皮卡啾 １００％', '皮卡啾'],
     ['', '第 １ 關：剩 ７ 隻　增援還有 １ 隻', ''],
-    ['', '封印圖騰 １／４', ''],
+    ['', '封印圖騰 １／４', '殘暴炎魔'],
+    ['', '門開了：往北到炎魔祭壇', '殘暴炎魔'],
+    ['', '門開了：往北到試煉洞窟', ''],
+    ['', '第 ３／５ 階段　神像 ７４％　倒 １／３　封印 2、混亂 1', '皮卡啾'],
+    ['', '第 ３／５ 階段　神像 ７４％　倒 １／２', ''],
+    ['', '皮卡啾 88%　怒氣 3', '皮卡啾'],
     ['', '第 ３／５ 階段', ''],
     ['', '第 ３／５ 階段　神像 １０１％　倒 １／３', ''],
     ['', '皮卡啾幻影 ７５％', ''],
@@ -50,7 +77,10 @@ test('選卡副本的血條辨識正式龍王部位和五座神像', () => {
   for (const name of ['賢者所羅門', '賢者雷克斯', '輝沁', '穆寧', '艾莉爾', '皮卡啾']) {
     assert.equal(rules.identifyCardRaid('', '', [`最終 ＢＯＳＳ・${name}　Ｌｖ．１８０`]), '皮卡啾', name);
   }
-  const similarLabels = ['最終 BOSS・殘暴炎魔　Lv.140', '炎魔的重擊手　Lv.140', '闇黑龍王的裝備　Lv.175',
+  for (const label of ['最終 BOSS・殘暴炎魔　Lv.140', '炎魔的重擊手　Lv.140', '暴虐炎魔　Lv.170']) {
+    assert.equal(rules.identifyCardRaid('', '', [label]), '殘暴炎魔');
+  }
+  const similarLabels = ['假炎魔的重擊手　Lv.140', '闇黑龍王的裝備　Lv.175',
     '闇黑龍王的頭 D　Lv.175', '賢者雷克斯的幻影　Lv.175', '最終 BOSS・皮卡丘　Lv.180'];
   assert.equal(rules.identifyCardRaid('', '', similarLabels), '');
   assert.equal(rules.identifyCardRaid('', '', [...similarLabels, '闇黑龍王的尾巴　Lv.175']), '闇黑龍王');
@@ -521,11 +551,13 @@ test('新增職業列出各自的正式卡名，起手、優先與移除依職�
     影武者: ['狂刃風暴', '翔空落葉斬', '短刀護佑', '幻影箭', '怪物大爆炸'],
     機甲戰神: ['加格林射擊', '火箭衝擊', '磁場', '巨人錘', '追蹤飛彈'],
     精靈遊俠: ['昇龍刺擊', '落葉旋風射擊', '獨角獸射擊', '光速雙擊', '閃電之鋒'],
+    煉獄巫師: ['神聖黑色鎖鏈', '三重之矛', '黑暗閃電', '颶風', '黑暗世紀'],
   };
-  assert.equal(rules.jobs.length, 16);
+  assert.equal(rules.jobs.length, 17);
   for (const [job, skills] of Object.entries(jobsWithSuggestions)) {
     assert.ok(rules.jobs.includes(job));
     assert.deepEqual(rules.skillSuggestions[job], skills);
+    assert.deepEqual(rules.raidSkillJobs(skills), [job]);
     assert.deepEqual(rules.skillPlan(job), {
       opening: '', secondOpening: '', thirdOpening: '', fourthOpening: '', skills: [], removeSkills: [],
     });

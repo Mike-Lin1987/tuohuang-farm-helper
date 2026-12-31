@@ -185,8 +185,96 @@ async function verifyRecommendations(browser) {
   }
 }
 
+async function verifyRaidPlanPreferences(browser) {
+  const context = await openContext(browser);
+  try {
+    const { page, errors } = await open(context, 'normal');
+    await page.evaluate(() => {
+      const key = 'tuohuang-farm-settings';
+      const before = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...before, movementByJob: {
+        shared: 'stationary-pickup', 暗影神偷: 'patrol', 箭神: 'stationary-no-pickup',
+      }, plans: { ...before.plans, 箭神: { opening: '暴風神射', skills: ['鳳凰'] }, 夜使者: { opening: '三飛閃' } } }));
+    });
+    await page.reload();
+    await showConfig(page);
+    const ui = panel(page);
+    const mode = ui.locator('#farm-mode');
+    const job = ui.locator('#farm-job');
+    const original = await preferences(page);
+    const before = { ...original, mode: 'raid-cards' };
+    await mode.selectOption('raid-cards');
+    assert.equal(await ui.getByLabel('配法職業', { exact: true }).count(), 1);
+    assert.equal(await job.inputValue(), original.job);
+    assert.match(await ui.locator('#farm-raid-help').textContent(), /自行走位/u);
+    assert.deepEqual(await preferences(page), before);
+    await job.selectOption('箭神');
+    assert.deepEqual(await preferences(page), { ...before, raidPlanJob: '箭神' });
+    await applyBuild(page).click();
+    const archer = (await preferences(page)).plans.箭神;
+    assert.notDeepEqual(archer, original.plans.箭神);
+    assert.deepEqual(await preferences(page), { ...before, raidPlanJob: '箭神', plans: { ...before.plans, 箭神: archer } });
+    await restoreBuild(page).click();
+    assert.deepEqual(await preferences(page), { ...before, raidPlanJob: '箭神' });
+    await applyBuild(page).click();
+    await mode.selectOption('pinkbean-battle');
+    assert.equal(await restoreBuild(page).isVisible(), false);
+    assert.equal(await job.inputValue(), '箭神');
+    assert.match(await ui.locator('#farm-raid-help').textContent(), /進場前.*一個人挑戰/u);
+    await job.selectOption('夜使者');
+    await applyBuild(page).click();
+    const night = (await preferences(page)).plans.夜使者;
+    assert.notDeepEqual(night, original.plans.夜使者);
+    const expected = { ...original, raidPlanJob: '夜使者', plans: { ...original.plans, 箭神: archer, 夜使者: night } };
+    assert.deepEqual(await preferences(page), { ...expected, mode: 'pinkbean-battle' });
+    await page.reload();
+    await showConfig(page);
+    assert.equal(await job.inputValue(), '夜使者');
+    assert.equal(await restoreBuild(page).isVisible(), false);
+    await mode.selectOption('raid-cards');
+    assert.equal(await job.inputValue(), '夜使者');
+    for (const value of ['normal', 'reboot']) {
+      await mode.selectOption(value);
+      assert.equal(await ui.getByLabel('掛機職業', { exact: true }).count(), 1);
+      assert.equal(await job.inputValue(), original.job);
+      assert.equal((await readBuild(page)).movement, 'patrol');
+      assert.equal(await ui.locator('#farm-map').inputValue(), value === 'normal' ? original.map : '冒險者修練場3');
+      assert.deepEqual(await preferences(page), { ...expected, mode: value });
+    }
+
+    await page.evaluate(() => {
+      const key = 'tuohuang-farm-settings';
+      const before = JSON.parse(localStorage.getItem(key));
+      localStorage.setItem(key, JSON.stringify({ ...before, mode: 'raid-cards', raidPlanJob: '無效職業' }));
+    });
+    await page.reload();
+    await showConfig(page);
+    assert.equal(await job.inputValue(), original.job);
+    assert.equal((await preferences(page)).raidPlanJob, '無效職業');
+    await job.selectOption('箭神');
+    await applyBuild(page).click();
+    assert.equal(await restoreBuild(page).isVisible(), true);
+    const { page: peer, errors: peerErrors } = await open(context, 'normal');
+    await showConfig(peer);
+    assert.equal(await panel(peer).locator('#farm-job').inputValue(), '箭神');
+    await panel(peer).locator('#farm-opening').selectOption('');
+    const latest = await preferences(peer);
+    await page.bringToFront();
+    await restoreBuild(page).waitFor({ state: 'hidden' });
+    assert.equal(await ui.locator('#farm-opening').inputValue(), '');
+    assert.deepEqual(await preferences(page), latest);
+    assert.deepEqual(latest.plans.夜使者, night);
+    assert.deepEqual([...errors, ...peerErrors], []);
+  } finally {
+    await context.close();
+  }
+  console.log('三王與普通皮卡啾共用配法職業，保留一般／Reboot 設定、合法移轉、套用與還原及跨頁失效');
+}
+
 async function verifyBuildHands(browser) {
   for (const [job, style, stationary, expected] of [
+    ['箭神', '', true, ['暴風神射', '疾風流派', '極速風暴', '鳳凰', '獵鷹之眼流派', '弱點標記']],
+    ['夜使者', '', true, ['三飛閃', '追星流派', '鎖定', '影分身', '守影流派', '替身']],
     ['暗影神偷', '', true, ['瞬步連擊', '楓幣炸彈', '神偷流派', '震盪爆']],
     ['拳霸', '巨彈打王', false, ['閃．連殺', '元氣彈', '巨彈碾壓']],
     ['拳霸', '彈躍續航', true, ['閃．連殺', '旋風連殺', '颱風眼', '元氣彈', '彈躍氣彈']],
@@ -199,6 +287,19 @@ async function verifyBuildHands(browser) {
       const jobSelect = ui.locator('#farm-job');
       await jobSelect.selectOption(job);
       if (style) await buildStyle(page).selectOption(style);
+      if (job === '箭神' || job === '夜使者') {
+        const before = await preferences(page);
+        const original = await readBuild(page);
+        const preview = ui.locator('#farm-build-preview');
+        assert.equal(await buildStyle(page).isVisible(), false);
+        assert.match(await preview.textContent(), /預覽.*原地站樁拾取/u);
+        assert.equal((await preview.textContent()).includes(expected.slice(0, 4).join(' → ')), true);
+        await applyBuild(page).click();
+        assert.deepEqual((await readBuild(page)).opening, expected.slice(0, 4));
+        await restoreBuild(page).click();
+        assert.deepEqual(await readBuild(page), original);
+        assert.deepEqual(await preferences(page), before);
+      }
       await applyBuild(page).click();
       // 面板停在別的職業時，接續仍須使用副本內角色的技能和走位。
       await jobSelect.selectOption('英雄');
@@ -286,8 +387,9 @@ async function verifyScopedPreset(browser) {
     const bar = a.locator('#hud .ix-minibar');
     const logged = await events(a).textContent();
     assert.match(logged, /選擇 迴旋斬[\s\S]*小地圖:縮小/u);
-    assert.equal(logged.match(/^小地圖:縮小$/gmu).length, 3);
-    assert.equal(await bar.locator('button[data-mz="-1"]').isDisabled(), true);
+    assert.deepEqual(logged.match(/^小地圖:(?:縮小|放大)$/gmu), ['小地圖:縮小', '小地圖:縮小']);
+    assert.equal(await a.locator('#hud .ix-mini').evaluate(mini => mini.style.transform), 'scale(1.6)');
+    assert.equal(await bar.locator('button[data-mz="-1"]').isEnabled(), true);
     assert.equal(await bar.locator('.pop[hidden]').count(), 1);
     assert.deepEqual(await bar.locator('[data-mk].on').evaluateAll(markers => markers.map(marker => marker.dataset.mk)),
       ['equip', 'potion', 'magnet', 'chest']);
@@ -395,8 +497,11 @@ async function verifyMinimapAfterDelayedOpening(browser) {
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined });
   try {
+    if (process.argv[2] === 'raid-plan') return await verifyRaidPlanPreferences(browser);
+    if (process.argv[2] === 'scoped-preset') return await verifyScopedPreset(browser);
     await verifyRecommendations(browser);
     await verifyBuildHands(browser);
+    await verifyRaidPlanPreferences(browser);
     console.log('職業推薦配法與走位、重載、還原、接續與連續選卡通過。');
     if (process.argv[2] === 'recommendations') return;
     await verifyScopedPreset(browser);

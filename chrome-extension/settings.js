@@ -3,14 +3,15 @@
 
   const { profile, jobs, maps, difficulties, clean, skillNames, skillPlan, skillSuggestions,
     openingKeys, openingSkills, legacyThirdOpening, removalName, retainedSkills,
-    recommendations, recommendedPlan, matchesRecommendedPlan } = globalThis.TuohuangRules;
+    recommendations, recommendedPlan, matchesRecommendedPlan, horntailPoints, horntailPoint } = globalThis.TuohuangRules;
   const { saleCeiling, saleCeilings, requiresRingAudit } = globalThis.TuohuangMerchant;
   const { campMode, commissionMode } = globalThis.TuohuangCommission;
   const storageKey = 'tuohuang-farm-settings';
   const presetKey = 'tuohuang-farm-preset-v1';
+  const horntailPointPrefix = 'tuohuang-horntail-point-v1:';
   const rebootMap = '冒險者修練場3';
   const movementModes = Object.freeze({
-    patrol: '一般走位',
+    patrol: '固定中心走位',
     'stationary-pickup': '原地站樁拾取',
     'stationary-no-pickup': '站樁不拾取',
   });
@@ -20,19 +21,79 @@
     return saved.stationary === true ? 'stationary-pickup' : 'patrol';
   }
 
-  function load() {
+  function parseSettings(value) {
     try {
-      return JSON.parse(localStorage.getItem(storageKey));
+      return JSON.parse(value);
     } catch {
       return null;
     }
   }
 
-  function mount(panel, report, signal) {
+  function load() {
+    try {
+      return parseSettings(localStorage.getItem(storageKey));
+    } catch {
+      return null;
+    }
+  }
+
+  function readHorntailPoint(id) {
+    const raw = localStorage.getItem(horntailPointPrefix + id);
+    if (!raw || raw.length > 120) return null;
+    try {
+      const value = JSON.parse(raw);
+      return value?.version === 1 ? horntailPoint(id, value) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function loadHorntailPoints() {
+    const points = {};
+    try {
+      for (const id of Object.keys(horntailPoints)) {
+        const point = readHorntailPoint(id);
+        if (point) points[id] = point;
+      }
+      return points;
+    } catch {
+      return null;
+    }
+  }
+
+  function saveHorntailPoint(id, position) {
+    const point = horntailPoint(id, position);
+    if (!point) return null;
+    try {
+      // 每個點使用獨立的儲存鍵，不覆寫另一個分頁保存的其他點。
+      const replaced = Boolean(readHorntailPoint(id));
+      localStorage.setItem(horntailPointPrefix + id, JSON.stringify({ version: 1, ...point }));
+      return { replaced };
+    } catch {
+      return null;
+    }
+  }
+
+  function restoreHorntailPoint(id) {
+    if (!Object.hasOwn(horntailPoints, id)) return false;
+    try {
+      localStorage.removeItem(horntailPointPrefix + id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function mount(panel, report, signal, onModeChange) {
     const field = id => panel.getElementById(id);
     const fields = field('settings-fields');
     const mode = field('farm-mode');
-    const challengeBattle = () => mode.value === 'challenge-battle';
+    const raidCards = () => mode.value === 'raid-cards';
+    const pinkBeanBattle = () => mode.value === 'pinkbean-battle';
+    const dragonBattle = () => mode.value === 'dragon-battle';
+    const raidPlanModes = ['raid-cards', 'pinkbean-battle', 'dragon-battle'];
+    const raidPlanMode = () => raidPlanModes.includes(mode.value);
+    const challengeBattle = () => mode.value === 'challenge-battle' || raidPlanMode();
     const sale = field('farm-sale-ceiling');
     const saleHelp = field('farm-sale-help');
     const checkCommission = field('farm-check-commission');
@@ -41,6 +102,7 @@
     const autoResume = field('farm-auto-resume');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
+    const jobLabel = field('farm-job-label');
     const jobChangeHint = field('farm-job-change-hint');
     const map = field('farm-map');
     const difficulty = field('farm-difficulty');
@@ -60,10 +122,13 @@
     ].map(list => ({ ...list, rows: field(list.id), add: field(list.id + '-add'), summary: field(list.id + '-summary') }));
     const initial = load() ?? {};
     const migratedChallenge = initial.mode === 'raid-skills';
+    const migratedHorntail = ['horntail-battle', 'horntail-cards'].includes(initial.mode);
     let migrationPaused = migratedChallenge || initial.challengeResumePaused === true;
     let preferences = initial;
     let commissionSaveFailed = false;
     let plan;
+    let regularJob = jobs.includes(initial.job) ? initial.job : profile.job;
+    const raidPlanJob = () => jobs.includes(preferences.raidPlanJob) ? preferences.raidPlanJob : regularJob;
     let normalMap = maps.some(stage => stage.name === initial.map) ? initial.map : profile.map;
     let presetTab = null;
     const preset = { autoResume: false, minimap: null };
@@ -166,6 +231,7 @@
       }
       const saved = save(update);
       showSkills();
+      showRaidHelp();
       return saved;
     }
 
@@ -246,7 +312,7 @@
     function previewBuild() {
       const build = selectedBuild();
       if (!build) return;
-      const walking = challengeBattle() ? '保留專用走位' : movementModes[build.movement];
+      const walking = raidCards() ? '自行走位' : challengeBattle() ? '保留專用走位' : movementModes[build.movement];
       const matches = (challengeBattle() || movement.value === build.movement) && matchesRecommendedPlan(job.value, plan, build);
       applyBuild.title = `替換四格起手、優先技能、自動移除${challengeBattle() ? '' : '及走位'}。不會開場。`;
       const skipped = build.skipSkills ? ` · 略過 ${build.skipSkills.join('、')}` : '';
@@ -259,9 +325,25 @@
       previewBuild();
     }
 
+    function showRaidHelp() {
+      const help = field('farm-raid-help');
+      help.hidden = !raidPlanMode();
+      if (pinkBeanBattle()) {
+        help.textContent = '進場前可在單人普通皮卡啾房按助手「開始」，或在遊戲按「一個人挑戰」。場中可確認本場，領獎與結算由你操作。';
+      } else if (dragonBattle()) {
+        const fallback = job.value === '拳霸' && !preferences.plans?.拳霸 ? '拳霸未設定配法時，暫用「巨彈打王」。' : '';
+        help.textContent = '在單人普通龍王房按助手「開始」或遊戲「一個人挑戰」。場中依本人職業選卡，領獎與結算由你操作。' + fallback;
+      } else if (raidCards()) {
+        const detail = job.value !== '拳霸' ? '依本場職業選卡。' : preferences.plans?.拳霸 ?
+          '沿用已儲存的拳霸配法。' : '拳霸單人普通龍王未設定配法時，暫用「巨彈打王」。';
+        help.textContent = `手動進場，自行走位。${detail}`;
+      }
+    }
+
     function showPlan() {
       plan = skillPlan(job.value, preferences.plans?.[job.value]);
-      jobChangeHint.hidden = !['機甲戰神', '精靈遊俠'].includes(job.value);
+      showRaidHelp();
+      jobChangeHint.hidden = !['機甲戰神', '精靈遊俠', '煉獄巫師'].includes(job.value);
       const choices = recommendations[job.value];
       recommendation.hidden = !choices;
       if (choices) {
@@ -290,9 +372,11 @@
       if (!challengeBattle()) movement.value = build.movement;
       if (job.value === '拳霸') options.buccaneerStyle = build.name;
       const saved = savePlan(recommendedPlan(job.value, build), options);
+      previousBuild.savedPlan = saved ? JSON.stringify(plan) : null;
+      previousBuild.savedStyle = preferences.buccaneerStyle;
       showSummary();
       restoreBuild.hidden = false;
-      const walking = challengeBattle() ? '保留專用走位' : movementModes[movement.value];
+      const walking = raidCards() ? '自行走位' : challengeBattle() ? '保留專用走位' : movementModes[movement.value];
       const skipped = build.skipSkills ? ` · 略過 ${build.skipSkills.join('、')}` : '';
       buildPreview.textContent = `${saved ? '已套用' : '僅本頁套用，儲存失敗'} · ${build.name} · ${walking}${skipped}`;
     });
@@ -301,10 +385,18 @@
       if (!event.isTrusted || fields.disabled || !previousBuild) return;
       const current = load() ?? preferences;
       const before = previousBuild;
-      movement.value = before.movement;
-      const saved = save({ plans: { ...current.plans, [job.value]: before.plan },
-        movement: before.movement, stationary: before.movement !== 'patrol',
-        movementByJob: before.movementByJob, buccaneerStyle: before.buccaneerStyle });
+      if (raidPlanMode() && before.savedPlan && (JSON.stringify(current.plans?.[job.value]) !== before.savedPlan ||
+          (job.value === '拳霸' && current.buccaneerStyle !== before.savedStyle))) {
+        preferences = current;
+        showPlan();
+        showSummary();
+        return;
+      }
+      if (!challengeBattle()) movement.value = before.movement;
+      const options = challengeBattle() ? {} : { movement: before.movement, stationary: before.movement !== 'patrol',
+        movementByJob: before.movementByJob };
+      if (job.value === '拳霸') options.buccaneerStyle = before.buccaneerStyle;
+      const saved = save({ ...options, plans: { ...current.plans, [job.value]: before.plan } });
       showPlan();
       showSummary();
       buildPreview.textContent = saved ? '已還原套用前設定。' : '僅本頁還原，儲存失敗。';
@@ -313,8 +405,13 @@
     function showSummary() {
       const summary = panel.getElementById('farm-summary');
       const detail = panel.getElementById('farm-summary-detail');
+      if (raidCards()) {
+        summary.textContent = `${job.value} · 炎魔／龍王／皮卡啾`;
+        detail.textContent = '自動選卡 · 手動進場、走位及領獎';
+        return;
+      }
       if (challengeBattle()) {
-        summary.textContent = `${job.value} · 少林寺／炎魔`;
+        summary.textContent = `${job.value} · ${pinkBeanBattle() ? '普通皮卡啾' : dragonBattle() ? '普通龍王' : '少林寺／炎魔'}`;
         detail.textContent = '自動戰鬥';
         return;
       }
@@ -328,43 +425,77 @@
         `從結算出售本場裝備。${ceiling === 'gold' ? '包含未上鎖的金色 R 戒。' : ''}`;
     }
 
-    function saveRunOptions() {
+    function saveRunOptions(event) {
+      if (raidPlanMode()) {
+        if (event?.target === continueWhenUnfocused) save({ continueWhenUnfocused: continueWhenUnfocused.checked });
+        showSummary();
+        return;
+      }
       if (mode.value === 'normal') normalMap = map.value;
-      save({ job: job.value, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
+      regularJob = job.value;
+      save({ job: regularJob, map: normalMap, difficulty: clean(difficulty.value), mode: mode.value,
         saleCeiling: saleCeiling(sale.value), movement: movement.value, stationary: movement.value !== 'patrol',
         continueWhenUnfocused: continueWhenUnfocused.checked });
       showSummary();
     }
 
-    function showRunMap() {
+    function showDifficulty() {
+      const saved = typeof preferences.difficulty === 'string' ? clean(preferences.difficulty) : profile.difficulty;
+      setOptions(difficulty, skillNames([...difficulties, saved]), saved, '使用遊戲目前難度');
+    }
+
+    function showRunMap(keepFarmOptions = false) {
       const reboot = mode.value === 'reboot';
+      const editingRaid = raidPlanMode();
+      const preserve = keepFarmOptions || editingRaid;
+      if (preserve) {
+        preferences = load() ?? preferences;
+        regularJob = jobs.includes(preferences.job) ? preferences.job : profile.job;
+        normalMap = maps.some(stage => stage.name === preferences.map) ? preferences.map : profile.map;
+        sale.value = saleCeiling(preferences.saleCeiling);
+        showDifficulty();
+      }
+      jobLabel.textContent = editingRaid ? '配法職業' : '掛機職業';
+      job.value = editingRaid ? raidPlanJob() : regularJob;
+      movement.value = savedMovement(preferences, regularJob);
       map.value = reboot ? rebootMap : normalMap;
       map.disabled = reboot || challengeBattle();
-      saveRunOptions();
+      if (preserve) {
+        save({ mode: mode.value });
+        showSummary();
+      } else saveRunOptions();
     }
 
     job.replaceChildren(...jobs.map(name => new Option(name, name)));
     map.replaceChildren(...maps.map(stage => new Option(stage.name, stage.name)));
-    job.value = jobs.includes(initial.job) ? initial.job : profile.job;
-    mode.value = migratedChallenge ? 'challenge-battle' :
-      ['normal', 'reboot', 'challenge-battle'].includes(initial.mode) ? initial.mode : 'normal';
+    mode.value = migratedChallenge ? 'challenge-battle' : migratedHorntail ? 'raid-cards' :
+      ['normal', 'reboot', 'challenge-battle', ...raidPlanModes].includes(initial.mode) ? initial.mode : 'normal';
+    let shownMode = mode.value;
     if (migratedChallenge) save({ mode: mode.value, challengeResumePaused: true });
     sale.replaceChildren(...Object.entries(saleCeilings).map(([value, name]) => new Option(name, value)));
     sale.value = saleCeiling(initial.saleCeiling);
     checkCommission.checked = commissionMode(initial.commissionMode) === campMode;
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
-    movement.value = savedMovement(initial, job.value);
     templeChase.checked = initial.templeChase !== false;
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
     syncAutoResume();
-    const savedDifficulty = typeof initial.difficulty === 'string' ? clean(initial.difficulty) : profile.difficulty;
-    setOptions(difficulty, skillNames([...difficulties, savedDifficulty]), savedDifficulty, '使用遊戲目前難度');
-    showPlan();
+    showDifficulty();
     showRunMap();
+    showPlan();
 
     job.addEventListener('change', () => {
       preferences = load() ?? preferences;
+      if (!jobs.includes(job.value)) {
+        job.value = raidPlanMode() ? raidPlanJob() : regularJob;
+        return;
+      }
       custom.value = '';
+      if (raidPlanMode()) {
+        save({ raidPlanJob: job.value });
+        showPlan();
+        showSummary();
+        return;
+      }
       movement.value = savedMovement(preferences, job.value);
       showPlan();
       saveRunOptions();
@@ -372,8 +503,12 @@
     map.addEventListener('change', saveRunOptions);
     difficulty.addEventListener('change', saveRunOptions);
     mode.addEventListener('change', () => {
-      forgetBuildUndo();
-      showRunMap();
+      const before = shownMode;
+      shownMode = mode.value;
+      if (shownMode !== before) onModeChange();
+      custom.value = '';
+      showRunMap(raidPlanModes.includes(before));
+      showPlan();
       syncAutoResume();
     });
     sale.addEventListener('change', saveRunOptions);
@@ -386,6 +521,7 @@
       showSummary();
     });
     movement.addEventListener('change', () => {
+      if (raidPlanMode()) return;
       save(movementUpdate(load() ?? preferences, movement.value));
       forgetBuildUndo();
       showSummary();
@@ -399,9 +535,14 @@
     });
     window.addEventListener('storage', event => {
       if (autoResume.isConnected && event.storageArea === localStorage && (event.key === storageKey || event.key === null)) {
-        if (previousBuild) forgetBuildUndo();
+        if (event.key === null || parseSettings(event.oldValue)?.mode !== parseSettings(event.newValue)?.mode) onModeChange();
+        if (raidPlanMode()) {
+          preferences = load() ?? preferences;
+          showPlan();
+        } else if (previousBuild) forgetBuildUndo();
         syncAutoResume();
         checkCommission.checked = currentCommissionMode() === campMode;
+        showRaidHelp();
         showSummary();
       }
     }, { signal });
@@ -447,17 +588,26 @@
 
     return {
       challengeBattle,
+      raidCards,
+      pinkBeanBattle,
+      dragonBattle,
+      raidPlanMode,
+      loadHorntailPoints,
+      saveHorntailPoint,
+      restoreHorntailPoint,
+      isHorntailPointStorage: key => key === null || key.startsWith(horntailPointPrefix),
+      displayedRaidJob: () => raidPlanMode() && jobs.includes(job.value) ? job.value : undefined,
       autoResume: () => autoResume.checked,
       commissionMode: currentCommissionMode,
       applyPreset,
       restorePreset,
       savePresetMinimap: minimap => savePreset({ minimap }),
-      retiredMode: !migratedChallenge && initial.mode !== undefined && initial.mode !== mode.value,
+      retiredMode: !migratedChallenge && !migratedHorntail && initial.mode !== undefined && initial.mode !== mode.value,
       runTiming: { mode: initial.runTimingMode, minutes: initial.runTimingMinutes },
       saveRunTiming: (mode, minutes) => save({ runTimingMode: mode, runTimingMinutes: minutes }),
-      getConfig(observedJob = job.value) {
+      getConfig(observedJob = raidPlanMode() ? regularJob : job.value, dragon = false) {
         const reboot = mode.value === 'reboot';
-        const other = observedJob === job.value ? null : load() ?? preferences;
+        const other = raidPlanMode() || observedJob !== job.value ? load() ?? preferences : null;
         const walking = other?.movementByJob ? savedMovement(other, observedJob) : movement.value;
         return { job: observedJob, map: maps.find(stage => stage.name === (reboot ? rebootMap : map.value)),
           difficulty: clean(difficulty.value), reboot, saleCeiling: saleCeiling(sale.value),
@@ -465,7 +615,8 @@
           stationary: walking !== 'patrol', noPickup: walking === 'stationary-no-pickup',
           templeChase: templeChase.checked,
           continueWhenUnfocused: continueWhenUnfocused.checked,
-          plan: other ? skillPlan(observedJob, other.plans?.[observedJob]) : plan };
+          plan: dragon && (raidCards() || dragonBattle()) && observedJob === '拳霸' && !(other ?? preferences).plans?.拳霸 ? recommendedPlan('拳霸', recommendations.拳霸[0]) :
+            other ? skillPlan(observedJob, other.plans?.[observedJob]) : plan };
       },
       lock(locked) {
         if (fields.disabled !== locked) fields.disabled = locked;

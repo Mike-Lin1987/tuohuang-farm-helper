@@ -9,6 +9,7 @@ const fixture = pathToFileURL(join(__dirname, 'browser-fixture.html')).href;
 const bosses = ['多多', '利里諾斯', '萊伊卡'];
 const modes = ['patrol', 'stationary-pickup', 'stationary-no-pickup'];
 const panel = page => page.locator('#tuohuang-farm-controls');
+const status = page => panel(page).locator('[role=status]');
 const chaseToggle = page => panel(page).getByRole('checkbox', { name: '時間神殿自動追王', exact: true });
 const resume = page => panel(page).getByRole('button', { name: '接續本場', exact: true }).click();
 const events = page => page.locator('#events').textContent();
@@ -247,6 +248,29 @@ async function verifyStill(page, before, message) {
   assert.deepEqual(await state(page), before, message);
 }
 
+async function verifyPatrolNear(page, center, message) {
+  const stayedNear = await page.locator('#hud .ih').evaluate(async (hud, origin) => {
+    const status = document.getElementById('tuohuang-farm-controls').shadowRoot.querySelector('[role=status]');
+    for (let index = 0; index < 18; index++) {
+      if (/沿時間神殿走廊前往|等待可通行路線前往/u.test(status.textContent) ||
+          Math.hypot(Number(hud.dataset.templeX) - origin.x, Number(hud.dataset.templeY) - origin.y) > 250) return false;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return true;
+  }, center);
+  assert.equal(stayedNear, true, message);
+}
+
+async function waitForPatrolReturn(page, center) {
+  await page.waitForFunction(({ x, y }) => {
+    const { templeX, templeY, templeDirections } = document.querySelector('#hud .ih').dataset;
+    const status = document.getElementById('tuohuang-farm-controls').shadowRoot.querySelector('[role=status]');
+    return templeDirections === '' && status.textContent.includes('已回到固定中心') &&
+      Math.hypot(Number(templeX) - x, Number(templeY) - y) <= 145;
+  }, center, { timeout: 5500 });
+  return state(page);
+}
+
 async function waitForPickupStop(page) {
   return page.locator('#hud .ih').evaluate(async hud => {
     const status = document.getElementById('tuohuang-farm-controls').shadowRoot.querySelector('[role=status]');
@@ -278,18 +302,18 @@ async function verifyChaseOff(page, movement) {
   await waitForEvent(page, '多多出現', 10000);
   assert.match(await events(page), /起手已取得，選卡已關閉\n時間神殿第一個方向鍵 ArrowUp\n轉彎停鍵/u);
   const turn = await state(page);
-  await verifyStill(page, turn, '關閉追王時在開場定位點等待');
+  if (movement === 'patrol') await verifyPatrolNear(page, turn, '關閉追王時在開場定位點附近巡邏');
+  else await verifyStill(page, turn, '關閉追王時在開場定位點等待');
   if (movement === 'patrol') {
     await page.keyboard.press('F8');
     await chaseToggle(page).setChecked(true);
     await resume(page);
-    await movedAfter(page, turn.presses);
+    await status(page).filter({ hasText: '沿時間神殿走廊前往' }).waitFor({ timeout: 6500 });
     await page.keyboard.press('F8');
     await page.waitForFunction(() => document.querySelector('#hud .ih')?.dataset.templeDirections === '');
-    const stopped = await state(page);
     await chaseToggle(page).setChecked(false);
     await resume(page);
-    await verifyStill(page, stopped, '追王中按 F8 並關閉後，接續不延續舊的追擊');
+    await verifyPatrolNear(page, turn, '追王中按 F8 並關閉後，接續只在原定位點附近活動');
   }
 
   await dispatch(page, 'upgrade');
@@ -299,16 +323,22 @@ async function verifyChaseOff(page, movement) {
   if (movement === 'stationary-no-pickup') await verifyStill(page, beforeDrop, '站樁不拾取繼續在當地等待');
   else {
     await waitForEvent(page, '拾取神殿附近裝備');
-    await waitForPickupStop(page);
+    if (movement === 'patrol') await waitForPatrolReturn(page, turn);
+    else await waitForPickupStop(page);
   }
   for (const boss of bosses.slice(1)) {
     const before = await state(page);
     await dispatch(page, 'next-encounter');
     await waitForEvent(page, `${boss}出現`);
-    await verifyStill(page, before, `關閉追王時不前往${boss}`);
+    if (movement === 'patrol') await verifyPatrolNear(page, turn, `關閉追王時留在原區域且不前往${boss}`);
+    else await verifyStill(page, before, `關閉追王時不前往${boss}`);
   }
-  const beforeFinal = await state(page);
+  let beforeFinal = await state(page);
   await dispatch(page, 'final-announcement');
+  if (movement === 'patrol') {
+    await waitForReleasedKeys(page);
+    beforeFinal = await state(page);
+  }
   await verifyStill(page, beforeFinal, '守護者再臨後留在當地');
   await dispatch(page, 'next-encounter');
   await waitForEvent(page, `末段原地停鍵 (${beforeFinal.x},${beforeFinal.y})，新增 0 鍵`);
@@ -340,10 +370,10 @@ async function verifyPickup(page, movement) {
   await waitForEvent(page, '拾取神殿小地圖藥水', 5600);
   await waitForEvent(page, '拾取神殿附近裝備', 5600);
   assert.match(await events(page), /拾取神殿小地圖藥水\n拾取神殿附近裝備/u);
-  const afterPickup = await waitForPickupStop(page);
+  const afterPickup = movement === 'patrol' ? await waitForPatrolReturn(page, arrived) : await waitForPickupStop(page);
   for (let index = 0; index < 3; index += 1) {
     await dispatch(page, 'boss-hit');
-    await verifyStill(page, afterPickup, '守關王仍受傷害時留在拾取處');
+    await verifyStill(page, afterPickup, movement === 'patrol' ? '守關王仍受傷害時停在該區中心' : '守關王仍受傷害時留在拾取處');
   }
   if (movement !== 'patrol') return;
   await dispatch(page, 'resume-attack');
@@ -357,18 +387,20 @@ async function verifyPickup(page, movement) {
   await waitForEvent(page, '拾取神殿場景藥水', 6500);
 }
 
-async function verifyPlazaPickups(page) {
+async function verifyPlazaPickups(page, movement) {
   await waitForEvent(page, '萊伊卡出現');
   await pickupItems(page, { equipment: [100, -350] });
-  await verifyStill(page, await state(page), '第三廣場不可為拾取前往王座');
+  const plaza = await state(page);
+  await verifyStill(page, plaza, '第三廣場不可為拾取前往王座');
   await pickupItems(page, { equipment: [-335, 0] });
   await waitForEvent(page, '拾取神殿附近裝備', 5600);
-  await waitForPickupStop(page);
+  if (movement === 'patrol') await waitForPatrolReturn(page, plaza);
+  else await waitForPickupStop(page);
   await dispatch(page, 'next-encounter');
   await waitForEvent(page, '最終萊伊卡出現');
   await pickupItems(page, { heal: [0, 270], source: 'scene' });
   await waitForEvent(page, '拾取神殿場景藥水', 6500);
-  const afterPickup = await waitForPickupStop(page);
+  const afterPickup = movement === 'patrol' ? await waitForPatrolReturn(page, plaza) : await waitForPickupStop(page);
   await verifyStill(page, afterPickup, '第三廣場拾取後無新增移動');
 }
 
@@ -418,7 +450,9 @@ async function verify() {
     }
     if (!only || only === 'pickup') {
       for (const movement of modes) await replay(browser, movement, 'boss-pickup', page => verifyPickup(page, movement));
-      for (const movement of modes.slice(0, 2)) await replay(browser, movement, 'boss-pickup-plaza', verifyPlazaPickups);
+      for (const movement of modes.slice(0, 2)) {
+        await replay(browser, movement, 'boss-pickup-plaza', page => verifyPlazaPickups(page, movement));
+      }
       await replay(browser, 'stationary-pickup', 'boss-pickup-opening', verifyOpeningPickup);
       await replay(browser, 'patrol', 'boss-pickup-throne', verifyBeyondFinalGate);
     }

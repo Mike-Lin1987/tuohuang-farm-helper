@@ -230,6 +230,7 @@ async function verifyVaultModes(browser) {
         return { x, y, presses, directions };
       });
       const atVault = await snapshot();
+      const traceStart = await page.evaluate(() => window.futureReplay.trace.length);
       await page.waitForTimeout(600);
       assert.deepEqual(await snapshot(), atVault, '應持續停在藍圈等待遊戲確認');
       await page.evaluate(noPickup => {
@@ -238,12 +239,20 @@ async function verifyVaultModes(browser) {
       }, noPickup);
       await status(page).filter({ hasNotText: '等待遊戲確認開庫' }).waitFor({ timeout: 4000 });
       if (noPickup) await status(page).filter({ hasText: '站樁不拾取' }).waitFor({ timeout: 3000 });
-      await page.waitForTimeout(1000);
-      assert.deepEqual(await snapshot(), atVault, `${movement} 開庫後留在當地`);
+      if (movement === 'patrol') {
+        await page.waitForFunction(presses => window.futureReplay.presses >= presses + 2, atVault.presses, { timeout: 4500 });
+        const distances = await page.evaluate(({ traceStart, x, y }) => window.futureReplay.trace.slice(traceStart)
+          .map(([px, py]) => Math.hypot(px - x, py - y)), { traceStart, x: atVault.x, y: atVault.y });
+        assert.ok(distances.some(distance => distance >= 2) && distances.every(distance => distance <= 24),
+          '開庫後在新中心附近巡邏');
+      } else {
+        await page.waitForTimeout(1000);
+        assert.deepEqual(await snapshot(), atVault, `${movement} 開庫後留在當地`);
+      }
       await page.keyboard.press('F8');
       assert.deepEqual((await snapshot()).directions, []);
     });
-    console.log(`${movement} 抵達守衛、藍圈及開庫後在當地停鍵`);
+    console.log(`${movement} 抵達守衛及藍圈，開庫後套用對應走位`);
   }
 }
 

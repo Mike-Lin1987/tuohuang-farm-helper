@@ -169,6 +169,20 @@ async function expectStandingHere(page, expectedX) {
   assert.equal(await battleControls(page).getAttribute('data-directions'), '');
 }
 
+async function expectCentralPatrol(page, x, y) {
+  await wait(page, '[role=status]', /固定中心附近小範圍走位/u);
+  const distances = await page.locator('#hud .ih').evaluate(async (hud, center) => {
+    const samples = [];
+    for (let index = 0; index < 20; index++) {
+      samples.push(Math.hypot(Number(hud.dataset.playerX) - center.x, Number(hud.dataset.playerY) - center.y));
+      await new Promise(resolve => setTimeout(resolve, 55));
+    }
+    return samples;
+  }, { x, y });
+  assert.ok(distances.some(distance => distance >= 0.012) && distances.every(distance => distance <= 0.05),
+    `移動應留在安全區內的固定中心附近 ${JSON.stringify(distances)}`);
+}
+
 async function verifyStationaryPickup(browser) {
   const { page, context, errors } = await open(browser, 'auto-resume-trial=hud&start-player-x=0.76');
   const autoResume = panel(page).getByLabel('自動接續本場');
@@ -224,7 +238,7 @@ async function verifyIceField(browser) {
   try {
     await launchManually(edge.page);
     await launchManually(center.page);
-    await wait(center.page, '[role=status]', /接續位置|冰原中央/u);
+    await wait(center.page, '[role=status]', /冰原中央|固定中心/u);
     await click(center.page, '冰原延遲顯示升級');
     const cards = wait(center.page, '#events', /底欄顯示 迴旋斬[\s\S]*選擇 迴旋斬/u);
     const outside = wait(edge.page, '[role=status]', /冰原安全拾取區外/u);
@@ -235,14 +249,13 @@ async function verifyIceField(browser) {
     await expectStandingHere(edge.page, 0.79);
     assert.equal(await directionPresses(edge.page), 0);
     await click(edge.page, '模擬玩家進入安全拾取區');
-    await wait(edge.page, '[role=status]', /在冰原中央等待掉落/u);
+    await wait(edge.page, '[role=status]', /固定中心附近小範圍走位/u);
     await click(edge.page, '冰原邊緣裝備');
-    const before = await directionPresses(edge.page);
-    await edge.page.waitForTimeout(1000);
-    assert.equal(await directionPresses(edge.page), before, '安全區內不追外圍掉落');
+    await expectCentralPatrol(edge.page, 0.5, 0.5);
+    assert.doesNotMatch(await text(events(edge.page)), /走到裝備/u);
     await click(edge.page, '冰原近處裝備');
     await wait(edge.page, '#events', /走到裝備/u);
-    await wait(edge.page, '[role=status]', /在冰原中央等待掉落/u);
+    await wait(edge.page, '[role=status]', /已回到固定中心/u);
     assert.deepEqual([...edge.errors, ...center.errors], []);
     console.log('冰原接續在外圍時停步，進入安全區後可撿近物，並等待指定牌的等級欄。');
   } finally {
@@ -325,14 +338,13 @@ async function verifyTerrace(browser) {
     for (const sample of [center, bridge, outer]) {
       for (const name of ['出發拓荒', '出發']) await gameButton(sample.page, name).evaluate(button => button.click());
     }
-    await wait(center.page, '[role=status]', /接續位置|在露臺中央島等待/u);
+    await wait(center.page, '[role=status]', /在露臺中央島|固定中心/u);
     await click(center.page, '露臺外圍掉落');
-    const before = await directionPresses(center.page);
-    await center.page.waitForTimeout(1100);
-    assert.equal(await directionPresses(center.page), before, '斜對面超出中央島的掉落不能觸發方向鍵');
+    await expectCentralPatrol(center.page, 0.504, 0.514);
+    assert.doesNotMatch(await text(events(center.page)), /走到裝備/u);
     await click(center.page, '露臺中央掉落');
     await wait(center.page, '#events', /走到裝備/u);
-    await wait(center.page, '[role=status]', /在露臺中央島等待/u);
+    await wait(center.page, '[role=status]', /已回到固定中心/u);
     await wait(bridge.page, '[role=status]', /露臺安全拾取區外/u);
     await expectStandingHere(bridge.page, 0.704);
     assert.equal(await directionPresses(bridge.page), 0, '從中央橋上接手保持放鍵');
@@ -549,7 +561,7 @@ async function verify() {
     await quiet(optOut.page);
     assert.equal(await panel(optOut.page).locator('#start').isEnabled(), true);
     await toggle.check();
-    await wait(optOut.page, '[role=status]', /0\/3 場 · 在冰原中央/u);
+    await wait(optOut.page, '[role=status]', /0\/3 場 · (?:在冰原中央|在固定中心)/u);
     await click(optOut.page, '模擬附近掉落');
     await optOut.page.waitForFunction(() => /ArrowRight/u.test(document.querySelector('.fixture-battle-controls').dataset.directions));
     await click(optOut.page, '移除玩家白點');
@@ -573,7 +585,7 @@ async function verify() {
     await click(optOut.page, '移除玩家白點');
     await wait(optOut.page, '[role=status]', missingPosition);
     await click(optOut.page, '模擬結算');
-    await wait(optOut.page, '[role=status]', /1\/3 場 · (?:開場在中央|在出生點)/u, 25000);
+    await wait(optOut.page, '[role=status]', /1\/3 場 · (?:開場在中央|在出生點|在固定中心)/u, 25000);
     await click(optOut.page, '移除玩家白點');
     await wait(optOut.page, '[role=status]', missingPosition);
     await optOut.page.keyboard.press('F8');

@@ -30,7 +30,9 @@
     frame.insertAdjacentHTML('beforeend', '<div class="ix-ann"><div class="ix-ann-in intro"><b><span></span></b></div></div>' +
       '<div class="ih-next"></div><button aria-label="開啟寶箱" data-log="開啟寶箱">開啟寶箱</button>' +
       '<div class="ix-minibar"><button data-mz="xl" data-log="更改地圖">更改地圖</button></div>' +
-      '<div class="ih-skills"><button class="ih-slot tog off" data-log="更改施放"><img class="ih-ico" alt="瞬步連擊"></button></div>');
+      '<div class="ih-skills"></div>');
+    if (job === '暗影神偷') frame.querySelector('.ih-skills').innerHTML =
+      '<button class="ih-slot tog off" data-log="更改施放"><img class="ih-ico" alt="瞬步連擊"></button>';
     setHint(hint);
     frame.querySelector('.ix-ann').hidden = !(intro || announcement);
     frame.querySelector('.ix-ann-in').classList.toggle('intro', Boolean(intro));
@@ -67,8 +69,8 @@
     windows.querySelector('.cv-banner > b').textContent = stage;
     windows.querySelector('.pc-tab').textContent = job;
   }
-  function loading(stage = '殘暴炎魔・困難', job = '英雄') {
-    room();
+  function loading(stage = '殘暴炎魔・困難', job = '英雄', keepRoom = false) {
+    if (!keepRoom) room();
     windows.querySelector('.crm').insertAdjacentHTML('beforeend', '<div class="cv-load"><div class="cv-lhead">' +
       '<div class="cv-banner"><b></b></div></div><div class="cv-lcards">' +
       '<div class="pc"><span class="pc-tab">暗影神偷</span></div><div class="pc"><span class="pc-tab"></span>' +
