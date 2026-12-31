@@ -819,7 +819,7 @@ async function verifyManualBoundary(browser, scenario, { mode = 'normal', progre
     assert.ok((await status(page).textContent()).includes(expectedStatus));
     assert.equal(await events(page), '');
     assert.deepEqual(await panel(page).locator('#farm-mode option').evaluateAll(options => options.map(option => option.value)),
-      ['normal', 'reboot', 'challenge-battle', 'raid-cards', 'pinkbean-battle', 'dragon-battle']);
+      ['normal', 'reboot', 'challenge-battle', 'zakum-battle', 'raid-cards', 'pinkbean-battle', 'dragon-battle']);
     assert.ok(!(await panel(page).locator('#farm-map').textContent()).includes('炎魔'));
     assert.equal(await panel(page).locator('#farm-map').inputValue(), prefs.map);
     assert.equal(await panel(page).locator('#farm-opening').inputValue(), prefs.plans.暗影神偷.opening);

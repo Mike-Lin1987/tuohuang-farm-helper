@@ -91,7 +91,8 @@
     const raidCards = () => mode.value === 'raid-cards';
     const pinkBeanBattle = () => mode.value === 'pinkbean-battle';
     const dragonBattle = () => mode.value === 'dragon-battle';
-    const raidPlanModes = ['raid-cards', 'pinkbean-battle', 'dragon-battle'];
+    const zakumBattle = () => mode.value === 'zakum-battle';
+    const raidPlanModes = ['raid-cards', 'pinkbean-battle', 'dragon-battle', 'zakum-battle'];
     const raidPlanMode = () => raidPlanModes.includes(mode.value);
     const challengeBattle = () => mode.value === 'challenge-battle' || raidPlanMode();
     const sale = field('farm-sale-ceiling');
@@ -100,6 +101,7 @@
     const movement = field('farm-movement');
     const templeChase = field('farm-temple-chase');
     const autoResume = field('farm-auto-resume');
+    const soloRounds = field('farm-solo-rounds');
     const continueWhenUnfocused = field('farm-unfocused');
     const job = field('farm-job');
     const jobLabel = field('farm-job-label');
@@ -327,12 +329,18 @@
 
     function showRaidHelp() {
       const help = field('farm-raid-help');
+      field('farm-solo-series').hidden = !(pinkBeanBattle() || dragonBattle() || zakumBattle());
+      field('farm-solo-series-help').textContent = (zakumBattle() ?
+        '在單人炎魔房選好難度，再按「開始」。每場核對同一難度及倍率。' : '在單人普通房按「開始」。') +
+        '實際進場算一場，勝敗都計。助手會選首個可選的通關寶箱並按「收下」，只用免費場次。';
       help.hidden = !raidPlanMode();
       if (pinkBeanBattle()) {
-        help.textContent = '進場前可在單人普通皮卡啾房按助手「開始」，或在遊戲按「一個人挑戰」。場中可確認本場，領獎與結算由你操作。';
+        help.textContent = '進場前可在單人普通皮卡啾房按助手「開始」打指定場次。在遊戲按「一個人挑戰」或場中確認後，可接續本場戰鬥。';
       } else if (dragonBattle()) {
         const fallback = job.value === '拳霸' && !preferences.plans?.拳霸 ? '拳霸未設定配法時，暫用「巨彈打王」。' : '';
-        help.textContent = '在單人普通龍王房按助手「開始」或遊戲「一個人挑戰」。場中依本人職業選卡，領獎與結算由你操作。' + fallback;
+        help.textContent = '進場前可在單人普通龍王房按助手「開始」打指定場次。在遊戲按「一個人挑戰」或場中確認後，可接續本場戰鬥。' + fallback;
+      } else if (zakumBattle()) {
+        help.textContent = '連打請在已有難度及倍率的單人炎魔房按助手「開始」。直接接手炎魔走位可使用「少林寺／炎魔自動戰鬥」。';
       } else if (raidCards()) {
         const detail = job.value !== '拳霸' ? '依本場職業選卡。' : preferences.plans?.拳霸 ?
           '沿用已儲存的拳霸配法。' : '拳霸單人普通龍王未設定配法時，暫用「巨彈打王」。';
@@ -411,7 +419,8 @@
         return;
       }
       if (challengeBattle()) {
-        summary.textContent = `${job.value} · ${pinkBeanBattle() ? '普通皮卡啾' : dragonBattle() ? '普通龍王' : '少林寺／炎魔'}`;
+        summary.textContent = `${job.value} · ${pinkBeanBattle() ? '普通皮卡啾' : dragonBattle() ? '普通龍王' :
+          zakumBattle() ? '單人炎魔' : '少林寺／炎魔'}`;
         detail.textContent = '自動戰鬥';
         return;
       }
@@ -478,6 +487,8 @@
     movement.replaceChildren(...Object.entries(movementModes).map(([value, name]) => new Option(name, value)));
     templeChase.checked = initial.templeChase !== false;
     continueWhenUnfocused.checked = initial.continueWhenUnfocused !== false;
+    const normalizeSoloRounds = value => Number.isFinite(value) ? Math.min(20, Math.max(1, Math.trunc(value))) : 1;
+    soloRounds.value = normalizeSoloRounds(initial.soloRounds);
     syncAutoResume();
     showDifficulty();
     showRunMap();
@@ -528,6 +539,11 @@
     });
     templeChase.addEventListener('change', () => save({ templeChase: templeChase.checked }));
     continueWhenUnfocused.addEventListener('change', saveRunOptions);
+    soloRounds.addEventListener('change', () => {
+      const rounds = normalizeSoloRounds(soloRounds.valueAsNumber);
+      soloRounds.value = rounds;
+      save({ soloRounds: rounds });
+    });
     autoResume.addEventListener('change', () => {
       if (preset.autoResume) savePreset({ autoResume: false });
       if (challengeBattle()) migrationPaused = false;
@@ -591,6 +607,7 @@
       raidCards,
       pinkBeanBattle,
       dragonBattle,
+      zakumBattle,
       raidPlanMode,
       loadHorntailPoints,
       saveHorntailPoint,
@@ -598,6 +615,7 @@
       isHorntailPointStorage: key => key === null || key.startsWith(horntailPointPrefix),
       displayedRaidJob: () => raidPlanMode() && jobs.includes(job.value) ? job.value : undefined,
       autoResume: () => autoResume.checked,
+      soloRounds: () => normalizeSoloRounds(soloRounds.valueAsNumber),
       commissionMode: currentCommissionMode,
       applyPreset,
       restorePreset,
@@ -620,6 +638,7 @@
       },
       lock(locked) {
         if (fields.disabled !== locked) fields.disabled = locked;
+        if (soloRounds.disabled !== locked) soloRounds.disabled = locked;
       },
       remember,
     };

@@ -81,6 +81,8 @@
       .run-timing label { display: flex; align-items: center; gap: 5px; }
       #round-limit { width: 47px; }
       #farm-run-hours { width: 56px; }
+      .solo-series label { display: flex; align-items: center; gap: 5px; }
+      #farm-solo-rounds { width: 47px; }
       .session-options { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px 8px; }
       .auto-resume, fieldset .toggle { display: flex; align-items: center; gap: 7px; }
       #farm-preset { font-weight: 700; color: var(--accent); }
@@ -138,6 +140,11 @@
       @media (max-width: 315px) {
         .identity strong { display: none; }
       }
+      @media (520px < height <= 650px) {
+        .panel-body:has(#farm-solo-series:not([hidden])) { overflow: auto; overscroll-behavior: contain; scrollbar-color: #6b9988 #112925; }
+        .panel-body:has(#farm-solo-series:not([hidden])) .config { flex-shrink: 0; }
+        .panel-body:has(#farm-solo-series:not([hidden])) .config-scroll { max-block-size: none; overflow: visible; }
+      }
       @media (max-height: 520px) {
         .panel-body { overflow: auto; overscroll-behavior: contain; scrollbar-color: #6b9988 #112925; }
         .panel-body:has(#update-result:not([hidden])) { overflow-anchor: none; }
@@ -186,6 +193,11 @@
             <label id="farm-round-field" data-farm-only>場次 <input id="round-limit" type="number" min="1" max="20" value="1" inputmode="numeric"></label>
             <label id="farm-time-field" data-farm-only hidden>掛網時間（小時） <input id="farm-run-hours" type="number" min="0.25" max="12" step="any" value="1" inputmode="decimal"></label>
           </div>
+          <div class="solo-series" id="farm-solo-series" hidden>
+            <label>單人場次 <input id="farm-solo-rounds" type="number" min="1" max="20" value="1" inputmode="numeric"
+              aria-describedby="farm-solo-series-help"></label>
+            <small id="farm-solo-series-help"></small>
+          </div>
           <div class="session-options">
             <label class="auto-resume"><input type="checkbox" id="farm-auto-resume">自動接續本場</label>
             <button type="button" id="farm-preset" aria-describedby="farm-preset-status"
@@ -221,6 +233,7 @@
                 <option value="normal">一般刷圖</option>
                 <option value="reboot">刷 Reboot 戒指</option>
                 <option value="challenge-battle">少林寺／炎魔自動戰鬥</option>
+                <option value="zakum-battle">單人炎魔自動戰鬥</option>
                 <option value="raid-cards">炎魔／龍王／皮卡啾自動選卡</option>
                 <option value="pinkbean-battle">普通皮卡啾自動戰鬥</option>
                 <option value="dragon-battle">普通龍王自動戰鬥</option>
@@ -304,7 +317,8 @@
   const cardsRunningStatus = () => {
     const running = raidBattle.party ? '組隊自動選卡中' : '自動選卡中';
     const ending = settings.dragonBattle() ? `。${dragonCardsOnlyReason()}` :
-      selectedSoloRaid() ? '。未確認單人普通場，請自行走位。' : '，請自行走位。';
+      settings.zakumBattle() ? `。${zakumUnverifiedStatus}` :
+        selectedSoloRaid() ? '。未確認單人普通場，請自行走位。' : '，請自行走位。';
     return `${running}${ending}${!raidBattle.observedJob && raidBattle.manualJob ? `採用面板「${raidBattle.manualJob}」配法。` : ''}`;
   };
   const cardsStoppedStatus = '本場自動選卡已停止。可按「接續本場」再啟用。';
@@ -313,7 +327,8 @@
   const futureTeamCheckStatus = '正在核對副本畫面，請稍候再按「接續本場」。';
   const horntailRaid = '闇黑龍王';
   const pinkBeanRaid = '皮卡啾';
-  const soloRaidKinds = { [horntailRaid]: 'horntail', [pinkBeanRaid]: 'pinkbean' };
+  const zakumRaid = '殘暴炎魔';
+  const soloRaidKinds = { [horntailRaid]: 'horntail', [pinkBeanRaid]: 'pinkbean', [zakumRaid]: 'zakum' };
   const soloRaidBlock = {
     party: '已辨識組隊，本場請自行走位。',
     difficulty: '本場難度或倍率與單人普通不符，請自行走位。',
@@ -321,17 +336,21 @@
     raid: '本場副本資訊矛盾，請自行走位。',
     loading: '本場讀取資訊矛盾，請自行走位。',
   };
-  const selectedSoloRaid = () => settings.dragonBattle() ? horntailRaid : settings.pinkBeanBattle() ? pinkBeanRaid : '';
+  const selectedSoloRaid = () => settings.dragonBattle() ? horntailRaid : settings.pinkBeanBattle() ? pinkBeanRaid :
+    settings.zakumBattle() ? zakumRaid : '';
   const isSoloRaidBattle = battle => Boolean(battle?.kind && soloRaidKinds[battle.cardRaid] === battle.kind);
   const cardsWaitingStatus = '請手動進入炎魔、龍王或皮卡啾。走位、領獎與結算由你操作。';
   const pinkBeanWaitingStatus = '進入單人普通皮卡啾房後，可按助手「開始」或遊戲「一個人挑戰」。';
   const dragonWaitingStatus = '進入單人普通龍王房後，可按助手「開始」或遊戲「一個人挑戰」。';
+  const zakumWaitingStatus = '在單人炎魔房選好難度及倍率後，按助手「開始」打指定場次。';
+  const zakumUnverifiedStatus = '未核對本場單人炎魔出發。可切換「少林寺／炎魔自動戰鬥」接手走位。';
   const raidJobStatus = '等待辨識本場職業，請保持遊戲戰鬥畫面可見。';
   const raidWaitingStatus = '請手動進入少林寺或炎魔。等待辨識副本，領獎與結算由你操作。';
   const raidEnableStatus = '已辨識特殊副本。可選「少林寺／炎魔自動戰鬥」接續，領獎與結算由你操作。';
   const raidRunningStatus = '本場自動戰鬥中。';
   const raidStoppedStatus = '本場自動戰鬥已停止。可按「接續本場」再啟用。';
   const raidEndedStatus = '戰鬥已結束，請手動處理獎勵與結算。';
+  const soloSeriesEntryStatus = '已按「出發」，正在讀取，等待本場戰鬥畫面。';
   const saleReviewStatus = '請核對背包與本次販售結果，再關閉商店。';
   const resultSaleReviewStatus = '請核對本場販售結果，再手動處理結算。';
   const commissionReviewStatus = '請核對拓荒委託及背包，在營地按「開始」重新出發。';
@@ -339,11 +358,14 @@
   const commissionLoadGraceMs = 2000;
   const resultScreenSelector = '#app .u2-scr-result .ir2';
   const raidRoomSelector = '.crm.crm-st[data-phase]';
+  const soloRewardSelector = '#app #modal > .modal-layer.ic-dim .rc-wrap > .rc-win';
+  const soloResultTitles = { win: '討伐成功', dead: '倒下了', timeout: '時間到' };
   const raidName = /^(?:殘暴炎魔(?:祭壇)?|炎魔祭壇)$/u;
   const shaolinName = '少林寺・百僧陣';
   const raidBossName = /^(?:殘暴)?炎魔(?:本體)?$/u;
   const raidBossPart = /^(?:(?:殘暴)?炎魔(?:本體)?|炎魔的(?:重擊手|毒霧手|冰雷手|異常手|攻擊手))\s+Lv\.\s*[1-9]\d*$/u;
   const raidEntryTtlMs = 12000;
+  const soloRaidPositionHoldMs = 385;
   const settlementWaitMs = 60_000;
   const resultSaleStableMs = 750;
   const markedUntieredResult = '無品階物品已選取或已售出，請手動核對。';
@@ -444,6 +466,8 @@
   let soloRaidEvidence = null;
   let offeredSoloRaidDeparture = null;
   let offeredSoloRaidConfirmation = null;
+  let soloSeries = null;
+  let soloSeriesNotice = null;
   const requestedSoloRaidRooms = new WeakSet();
   let nonRaidBattle = null;
   let futureBattle = null;
@@ -542,13 +566,17 @@
   }
 
   function report(message, attention = false) {
+    if (soloSeriesNotice && soloSeriesNotice.raid === selectedSoloRaid()) {
+      ({ message, attention } = soloSeriesNotice);
+    }
     const challengeJob = raidBattle?.running && raidBattle.cards?.config.job;
     const challengeName = raidBattle?.cardsOnly
       ? [raidBattle.party && '組隊', raidBattle.cardRaid].filter(Boolean).join(' · ')
       : raidBattle?.kind === 'shaolin' ? '少林寺' : raidBattle?.kind === 'pinkbean' ? '普通皮卡啾' :
         raidBattle?.kind === 'horntail' ? '普通龍王' : '殘暴炎魔';
-    const progress = run?.deadline ? `已完成 ${run.done} 場` : run ? `${run.done}/${run.limit} 場` :
-      challengeJob ? `${challengeName} · ${challengeJob}` : '';
+    const battle = challengeJob ? `${challengeName} · ${challengeJob}` : '';
+    const progress = soloSeries ? [soloSeriesProgress(soloSeries), battle].filter(Boolean).join(' · ') :
+      run?.deadline ? `已完成 ${run.done} 場` : run ? `${run.done}/${run.limit} 場` : battle;
     const text = progress ? `${progress} · ${message}` : message;
     if (status.textContent !== text) status.textContent = text;
     needsAttention = attention;
@@ -565,14 +593,16 @@
     const selling = Boolean(run?.result?.sale || run?.phase === 'merchant' || run?.phase === 'sale-return');
     const saleReview = !run && (visible(document.querySelector(merchantScreen)) || visible(document.querySelector(bulkSaleScreen)) ||
       status.textContent === resultSaleReviewStatus);
-    const caption = selling ? `販售 · ${merchant.saleCeilings[run.config.saleCeiling]}` :
+    const caption = soloSeries ? soloSeriesProgress(soloSeries) :
+      soloSeriesNotice && soloSeriesNotice.raid === selectedSoloRaid() ? soloSeriesNotice.caption :
+      selling ? `販售 · ${merchant.saleCeilings[run.config.saleCeiling]}` :
       saleReview ? '核對販售' : needsAttention ? '需手動' : run?.phase === 'commission' ? '委託中' :
       run?.rest ? `休息 ${run.rest.seconds} 秒` :
       run ? '刷圖中' : raidBattle?.running ? (!horntailGate.hidden ? '樹門指示' : raidBattle.cardsOnly ? '選卡中' : '戰鬥中') :
       campPreset ? '設定中' : start.hidden ? '刷圖助手' : '';
     if (compactStatus.textContent !== caption) compactStatus.textContent = caption;
     compactStatus.hidden = !caption;
-    if (needsAttention || selling || saleReview) panelToggle.setAttribute('aria-describedby', status.id);
+    if (soloSeries || soloSeriesNotice || needsAttention || selling || saleReview) panelToggle.setAttribute('aria-describedby', status.id);
     else panelToggle.removeAttribute('aria-describedby');
   }
 
@@ -620,12 +650,12 @@
   }
 
   function updateControls(minimap = battleMinimap(), screen) {
-    const active = Boolean(run || raidBattle?.running);
+    const active = Boolean(run || raidBattle?.running || soloSeries);
     const challengeMode = settings.challengeBattle();
     const raidAvailable = (challengeMode || raidBattle?.cardsOnly) && !challengeEnded && visible(document.querySelector('#hud .ih'));
     host.toggleAttribute('data-challenge-battle', challengeMode);
     const blockedStart = Boolean(run || campPreset) || !checkpointReady;
-    const departure = !blockedStart && soloRaidRoomDeparture();
+    const departure = !blockedStart && !soloSeries && soloRaidRoomDeparture();
     const compactResume = minimized && !active && !blockedStart && (Boolean(departure) || canCompactResume(minimap, screen));
     const startDisabled = blockedStart || (minimized && !compactResume);
     const stopDisabled = !(active || campPreset || minimapPreset || (raidAvailable && !checkpoint?.blocked) ||
@@ -906,39 +936,72 @@
   const normalRaid = banner => normalRaidName(visibleText(banner));
   function soloRaidBanner(text) {
     const raid = rules.cardRaidTitle(text.split(/[・‧·]/u, 1)[0]);
-    return Object.hasOwn(soloRaidKinds, raid) ? raid : '';
+    return Object.hasOwn(soloRaidKinds, raid) && (raid !== zakumRaid || settings.zakumBattle()) ? raid : '';
   }
-  const otherSoloDifficulty = (raid, text) => soloRaidBanner(text) === raid && !rules.cardRaidTitle(text) && normalRaidName(text) !== raid;
+
+  function readZakumBanner(text) {
+    if (rules.cardRaidTitle(text) === zakumRaid) return { label: '', multiplier: '' };
+    const match = /^(.+?)\s*[・‧·]\s*(\S+?)(?:\s*×\s*(\d+)(?:\.(\d+))?)?$/u.exec(text);
+    if (!match || rules.cardRaidTitle(match[1]) !== zakumRaid || !rules.difficulties.includes(match[2])) return null;
+    const integer = match[3]?.replace(/^0+(?=\d)/u, '');
+    const fraction = match[4]?.replace(/0+$/u, '');
+    if (integer === '0' && !fraction) return null;
+    return { label: match[2], multiplier: fraction ? `${integer}.${fraction}` : integer ?? '' };
+  }
+
+  function zakumDifficultyMatches(text, locked, full = false) {
+    const shown = readZakumBanner(text);
+    if (!shown) return false;
+    if (full) return Boolean(shown.multiplier && shown.label === locked?.label && shown.multiplier === locked?.multiplier);
+    return (!shown.label || shown.label === locked?.label) && (!shown.multiplier || shown.multiplier === locked?.multiplier);
+  }
+
+  function otherSoloDifficulty(raid, text, difficulty) {
+    if (soloRaidBanner(text) !== raid || rules.cardRaidTitle(text)) return false;
+    return raid === zakumRaid ? !zakumDifficultyMatches(text, difficulty) : normalRaidName(text) !== raid;
+  }
   const roomNormalRaid = text => {
     const raid = normalRaidName(text);
     return raid === horntailRaid && !/×\s*1(?:\.0+)?$/u.test(text) ? '' : raid;
   };
   const roomHasTeammates = room => room?.querySelector('.cv-cards [data-who]:not(.me)');
   const soloRaidButton = button => visibleText(exactControl(button, 'small')) === '一個人挑戰';
+  const zakumRoomRecruiting = room => /組隊房間|等待隊友|配對中|招募中/u.test(visibleText(exactControl(room, '.cv-top .cv-ttl > b'))) ||
+    [...(room?.querySelectorAll('button.cv-go[data-act="start"] small') ?? [])].some(small => /等待隊友|組隊挑戰|招募中/u.test(visibleText(small)));
   const raidRooms = () => [...document.querySelectorAll(raidRoomSelector)].filter(displayed);
-  const roomJobName = room => observedJob(exactControl(exactControl(room, '.cv-cards button.me[data-who]'), '.pc-tab'));
+  const roomSelf = room => exactControl(room, '.cv-cards button.me[data-who]');
+  const roomJobName = room => observedJob(exactControl(roomSelf(room), '.pc-tab'));
+  const raidIsCleared = (announcement, dragonProgress) => /^(?:百僧陣全破|挑戰結束|討伐成功)$/u.test(announcement) ||
+    (dragonProgress?.activity === 'heads' && dragonProgress.down === 3);
 
-  function soloRoomBlock(room, raid, title) {
+  function soloRoomBlock(room, raid, title, difficulty) {
     if (roomHasTeammates(room)) return soloRaidBlock.party;
+    if (raid === zakumRaid) {
+      if (zakumRoomRecruiting(room)) return soloRaidBlock.party;
+      return zakumDifficultyMatches(title, difficulty, true) ? '' : '房間難度或倍率無法核對。';
+    }
     return raid && otherSoloDifficulty(raid, title) ? soloRaidBlock.difficulty : '';
   }
 
-  function soloRaidRoomDeparture() {
+  function soloRaidRoomDeparture(expectedEntry) {
     const raid = selectedSoloRaid();
     if (!raid || checkpoint?.requiresCamp || document.hidden) return null;
     const rooms = raidRooms();
     const room = rooms[0];
     if (rooms.length !== 1 || !room.matches('[data-phase="search"][data-sologo="1"]') || requestedSoloRaidRooms.has(room) ||
-        (raidEntry?.room === room && raidEntry.soloEncounter) || roomHasTeammates(room)) return null;
+        (raidEntry !== expectedEntry && raidEntry?.room === room && raidEntry.soloEncounter) || roomHasTeammates(room)) return null;
+    const who = roomSelf(room)?.dataset.who;
     const job = roomJobName(room);
-    if (!job || !allowsFocus(settings.getConfig(job)) ||
-        roomNormalRaid(visibleText(exactControl(room, '.cv-where .cv-banner > b'))) !== raid) return null;
+    const title = visibleText(exactControl(room, '.cv-where .cv-banner > b'));
+    const difficulty = raid === zakumRaid ? readZakumBanner(title) : null;
+    const matches = raid === zakumRaid ? Boolean(difficulty?.multiplier) : roomNormalRaid(title) === raid;
+    if (!job || !matches || (raid === zakumRaid && (!who || zakumRoomRecruiting(room))) || !allowsFocus(settings.getConfig(job))) return null;
     const buttons = [...room.querySelectorAll('button.cv-go[data-act="start"]')].filter(visible);
     const button = buttons[0];
     if (buttons.length !== 1 || !enabled(button) || !/^出發(?:\s*一個人挑戰)?$/u.test(label(button)) || !soloRaidButton(button) ||
         raidCardLayers().some(layer => !layer.contains(room) && !room.contains(layer)) ||
         [...document.querySelectorAll('.cv-load')].some(displayed) || !exposedCard(button)) return null;
-    return { room, button, raid };
+    return { room, button, raid, job, difficulty, who };
   }
 
   function raidModeAllows() {
@@ -974,15 +1037,15 @@
     const banner = exactControl(room, '.cv-where .cv-banner > b');
     const job = roomJobName(room);
     const text = visibleText(banner);
-    const raid = roomNormalRaid(text);
     const soloEncounter = soloRaidBanner(text);
+    const difficulty = soloEncounter === zakumRaid ? readZakumBanner(text) : null;
     const teamStart = /^(?:等待隊友|組隊挑戰)$/u.test(visibleText(exactControl(button, 'small')));
-    const soloBlocked = soloEncounter && (soloRoomBlock(room, soloEncounter, text) || (teamStart ? soloRaidBlock.party : ''));
+    const soloBlocked = soloEncounter && (soloRoomBlock(room, soloEncounter, text, difficulty) || (teamStart ? soloRaidBlock.party : ''));
     const eligible = (settings.raidCards() && normalRaid(banner) === horntailRaid && job === '拳霸') ||
       (selectedSoloRaid() && soloRaidRoomDeparture()?.button === button);
     const soloRaid = eligible && room.dataset.phase === 'search' && room.dataset.sologo === '1' &&
       soloRaidButton(button) && !roomHasTeammates(room) ? soloEncounter : '';
-    takeChallengeEntry(soloEncounter || roomStage(banner), { room, job, jobSource: '出發房間本人', soloRaid, soloEncounter,
+    takeChallengeEntry(soloEncounter || roomStage(banner), { room, job, jobSource: '出發房間本人', soloRaid, soloEncounter, difficulty,
       soloBlocked, manualStart }, performance.now());
     if (departingBattleHud === undefined) departingBattleHud = exactControl(document, '#hud .ih') ?? null;
     return raidEntry;
@@ -1127,7 +1190,7 @@
     const cardsMode = settings.raidCards();
     const soloMode = selectedSoloRaid();
     raidBoundaryStatus = cardsMode ? cardsWaitingStatus : soloMode === pinkBeanRaid ? pinkBeanWaitingStatus :
-      soloMode === horntailRaid ? dragonWaitingStatus :
+      soloMode === horntailRaid ? dragonWaitingStatus : soloMode === zakumRaid ? zakumWaitingStatus :
       challengeMode ? raidWaitingStatus : manualBattleStatus;
     const rooms = raidRooms();
     const room = rooms.length === 1 ? rooms[0] : null;
@@ -1155,14 +1218,17 @@
       const roomSolo = soloRaidBanner(roomText);
       const roomJob = roomJobName(room);
       const verified = raidEntry?.soloRaid;
+      const lockedDifficulty = raidEntry?.difficulty;
       const roomJobChanged = roomJob && raidEntry?.job && roomJob !== raidEntry.job;
       const dragonRoom = raidEntry?.soloEncounter === horntailRaid;
       const roomJobConflict = dragonRoom && roomJobChanged ?
         namedRaidJobConflict(raidEntry.jobSource ?? '出發紀錄本人', raidEntry.job, '目前房間本人', [roomJob]) : '';
-      const roomSoloBlocked = soloRoomBlock(room, roomSolo, roomText) ||
+      const roomSoloBlocked = soloRoomBlock(room, roomSolo, roomText, lockedDifficulty) ||
         (!dragonRoom && roomJobChanged ? soloRaidBlock.job : '');
+      const roomMatches = verified === zakumRaid ? zakumDifficultyMatches(roomText, lockedDifficulty, true) :
+        normalRaid(roomBanner) === verified;
       const contradictsSolo = (verified !== soloMode && !(cardsMode && verified === horntailRaid)) ||
-        (roomText && normalRaid(roomBanner) !== verified) || roomHasTeammates(room) ||
+        (roomText && !roomMatches) || roomHasTeammates(room) ||
         (roomJob && roomJob !== raidEntry?.job);
       const [load] = loads;
       if (loads.length > 1 || visible(load)) {
@@ -1187,12 +1253,13 @@
         const sameDeparture = room && room === previous?.room && (!previous.load || previous.load === load);
         const sameLoad = !rooms.length && load && load === previous?.load;
         const nativeLoad = loadRoot || previous?.loadRoot;
+        const loadMatches = verified === zakumRaid ? zakumDifficultyMatches(loadText, lockedDifficulty) : normalRaid(banner) === verified;
         const sameNativeLoad = loadRoot && (previous?.loadRoot ? previous.loadRoot === loadRoot : !previous?.load) &&
-          (!rooms.length || room === previous?.room) && normalRaid(banner) === verified &&
+          (!rooms.length || room === previous?.room) && loadMatches &&
           roster.length === 1 && roster[0] === selfCard && selfJob === previous?.job;
         const soloRaid = verified && (nativeLoad ? sameNativeLoad : sameDeparture || sameLoad) &&
           loads.length === 1 && !contradictsSolo &&
-          !party && (!title || normalRaid(banner) === verified) && (!selfJob || selfJob === previous.job) &&
+          !party && (!(verified === zakumRaid ? loadText : title) || loadMatches) && (!selfJob || selfJob === previous.job) &&
           (!roster.length || roster.every(card => card === selfCard)) ? verified : '';
         const loadJobChanged = sameSolo && selfJob && previous.job && selfJob !== previous.job;
         const dragonLoad = loadSolo === horntailRaid || previous?.soloEncounter === horntailRaid;
@@ -1202,7 +1269,8 @@
         const previouslyBlocked = sameSolo && (previous.soloBlocked || roomSoloBlocked ||
           (loads.length !== 1 ? soloRaidBlock.loading : '') || (!dragonLoad && loadJobChanged ? soloRaidBlock.job : ''));
         const soloBlocked = otherLoad ? soloRaidBlock.raid : loadSolo &&
-          ((party ? soloRaidBlock.party : '') || (otherSoloDifficulty(loadSolo, loadText) ? soloRaidBlock.difficulty : '') || previouslyBlocked);
+          ((party ? soloRaidBlock.party : '') || (otherSoloDifficulty(loadSolo, loadText, lockedDifficulty) ?
+            (loadSolo === zakumRaid ? '讀取難度或倍率不符，單人場次已停止。' : soloRaidBlock.difficulty) : '') || previouslyBlocked);
         raidEntry = title || party || soloRaid || loadSolo ? {
           title: loadSolo || (soloRaid && !title ? previous.title : title),
           room: soloRaid || sameSolo ? previous.room : room,
@@ -1213,8 +1281,10 @@
           jobConflict,
           soloEncounter: otherLoad ? previous.soloEncounter : loadSolo,
           soloBlocked,
+          difficulty: sameSolo ? lockedDifficulty : undefined,
           soloStopped: sameSolo && previous.soloStopped,
           manualStart: Boolean(soloRaid && previous.manualStart),
+          seriesRound: sameSolo ? previous.seriesRound : undefined,
         } : null;
       } else if (!load || raidEntry?.load !== load) {
         if (roomTitle && !isSpecialRaid(roomTitle)) raidEntry = { title: roomTitle, room, expires: now + raidEntryTtlMs };
@@ -1226,10 +1296,17 @@
           if (verified && (contradictsSolo || raidEntry.soloBlocked || raidEntry.jobConflict)) raidEntry.soloRaid = '';
         } else if (verified && contradictsSolo) raidEntry.soloRaid = '';
       }
+      const soloRoomSelection = soloMode === zakumRaid ? Boolean(readZakumBanner(roomText)?.multiplier) : roomNormalRaid(roomText) === soloMode;
+      const roomAccessBlock = soloMode && soloRoomSelection && room?.dataset.sologo === '1'
+        ? soloSeriesAccessBlock(room) : '';
       if (loads.length && isSpecialRaid(raidEntry?.title)) raidBoundaryStatus = '特殊副本正在讀取，等待本人戰鬥畫面。';
       else if (loads.length && challengeMode) raidBoundaryStatus = '副本讀取中，等待進入戰鬥。';
+      else if (roomAccessBlock) raidBoundaryStatus = roomAccessBlock;
       else if (soloRaidRoomDeparture()) raidBoundaryStatus = '按助手「開始」，將代按遊戲「出發」。';
-      else if (isSpecialRaid(roomTitle)) raidBoundaryStatus = '已辨識特殊副本房間，請在遊戲手動出發。';
+      else if (soloMode === zakumRaid && room) {
+        raidBoundaryStatus = soloSeriesRoomBlock({ raid: zakumRaid, job: roomJob, difficulty: readZakumBanner(roomText) }, room) ||
+          zakumWaitingStatus;
+      } else if (isSpecialRaid(roomTitle)) raidBoundaryStatus = '已辨識特殊副本房間，請在遊戲手動出發。';
       return true;
     }
 
@@ -1255,13 +1332,13 @@
     const hint = eligibleHud ? visibleText(hud.querySelector('.ih-next')) : '';
     const liveRaid = eligibleHud ? readLiveCardRaid(hud, announcement, hint) : '';
     const detected = eligibleHud ? introCardRaid || currentCardRaid(hud, liveRaid, intro) : '';
-    // 少林寺／炎魔原有的戰鬥模式保留專用走位。只有共用選卡模式把單人炎魔視為純選卡。
-    const cardRaid = detected === '殘暴炎魔' && !cardsMode ? '' : detected;
+    // 舊模式仍使用原有的炎魔辨識與專用走位。
+    const cardRaid = detected === zakumRaid && !cardsMode && soloMode !== zakumRaid ? '' : detected;
     const wasWalkingSolo = isSoloRaidBattle(raidBattle) && raidBattle.hud === hud;
     if (inBattle && soloRaidEvidence?.hud !== hud) soloRaidEvidence = null;
     if (inBattle && soloRaidEvidence && contradictoryRaidIntro(hud, soloRaidEvidence.raid)) soloRaidEvidence.blocked ||= soloRaidBlock.raid;
     const soloEntry = raidEntry?.soloEncounter && raidEntry.soloEncounter === cardRaid && departingBattleHud !== hud ? raidEntry : null;
-    const soloIdentity = Object.hasOwn(soloRaidKinds, cardRaid) && departingBattleHud !== hud
+    const soloIdentity = Object.hasOwn(soloRaidKinds, cardRaid) && (cardRaid !== zakumRaid || soloMode === zakumRaid) && departingBattleHud !== hud
       ? observeSoloRaidEvidence(hud, cardRaid, soloEntry, partyHud, intro || announcement) : null;
     const soloJob = wasWalkingSolo && raidBattle.cardRaid === cardRaid ? raidBattle.job : soloEntry?.soloRaid ? soloEntry.job : null;
     const walkSolo = soloMode && soloMode === cardRaid && soloIdentity && soloJob && !soloRaidBlockReason() &&
@@ -1273,8 +1350,7 @@
       isSpecialRaid(visibleText(result.querySelector('.ttl > i'))));
     const spectator = isSpectating(hud);
     const dragonProgress = cardRaid === horntailRaid && rules.horntailCue(hint);
-    const cleared = challengeWave === 'cleared' || /^(?:百僧陣全破|挑戰結束|討伐成功)$/u.test(announcement) ||
-      (dragonProgress?.activity === 'heads' && dragonProgress.down === 3);
+    const cleared = challengeWave === 'cleared' || raidIsCleared(announcement, dragonProgress);
     if (reward || raidResult || spectator ||
         (cleared && (cardsOnly || challengeMode || raidBattle || challengeWave || announcement === '百僧陣全破'))) {
       minimapZoomByHud.delete(hud);
@@ -1368,19 +1444,24 @@
       setOtherBattle(true);
       suspendOrdinaryBattle();
       raidBoundaryStatus = soloMode === horntailRaid ? `${dragonCardsOnlyReason()}按「接續本場」啟用自動選卡。` :
-        soloMode ? '未確認單人普通場，請自行走位。按「接續本場」啟用自動選卡。' :
+        soloMode === zakumRaid ? `${zakumUnverifiedStatus}按「接續本場」啟用自動選卡。` :
+          soloMode ? '未確認單人普通場，請自行走位。按「接續本場」啟用自動選卡。' :
         partyHud ? partyReadyStatus : `已辨識${cardRaid}。按「接續本場」啟用自動選卡。`;
       return true;
     }
     if (walkSolo) {
       raidBattle ??= { hud, kind: soloRaidKinds[cardRaid], cardRaid, job: soloJob, observedJob: soloIdentity.job,
-        stopped: Boolean(checkpoint?.blocked || soloEntry?.soloStopped), startRequested: soloEntry?.manualStart };
+        stopped: Boolean(checkpoint?.blocked || soloEntry?.soloStopped), startRequested: soloEntry?.manualStart,
+        seriesRound: soloEntry?.seriesRound };
       if (cardRaid === pinkBeanRaid) {
         const cue = readPinkBeanCue(hud);
         const phase = pinkBeanMovementPhase(cue);
         const down = cue?.down ?? null;
         if (raidBattle.phase !== phase || raidBattle.progressCue !== down) pauseChallengeMovement();
         Object.assign(raidBattle, { cue, phase, progressCue: down });
+      } else if (cardRaid === zakumRaid) {
+        const boss = visibleRaidBoss(hud);
+        updateZakumPhase(raidBattle, rules.zakumWave(hint, announcement, boss), hint, announcement, boss);
       } else Object.assign(raidBattle, { phase: 'horntail', soloDragon: true, dragonCore: raidBattle.dragonCore ?? readDragonHudCore(hud) });
       raidEntry = nonRaidBattle = futureBattle = cardsOnlyHud = null;
       observedBattleMap = observedBattleDifficulty = null;
@@ -1457,13 +1538,11 @@
       const job = gameJob() ?? (entryKind === kind ? raidEntry?.job : undefined);
       raidBattle ??= { hud, kind, stopped: Boolean(checkpoint?.blocked) };
       if (job) raidBattle.job = job;
-      raidBattle.phase = kind === 'shaolin' ? challengeWave ?? (announcement === '武林妖僧' ? 'boss' : null) : raidPhase;
-      raidBattle.progressCue = rules.challengeProgress(kind, kind === 'shaolin' ? challengeText : wave);
-      raidBattle.bodyCue = kind === 'zakum' && raidPhase === 'altar' && (announcement === '炎魔本體' || raidBoss === 'body');
-      const lava = kind === 'zakum' && announcement === '熔岩上漲';
-      if (lava && !raidBattle.lavaAnnounced) raidBattle.lavaRemaining = 9700;
-      raidBattle.lavaAnnounced = lava;
-      if (raidBattle.phase === 'humanoid') raidBattle.lavaRemaining = 0;
+      if (kind === 'zakum') updateZakumPhase(raidBattle, raidPhase, wave, announcement, raidBoss);
+      else {
+        raidBattle.phase = challengeWave ?? (announcement === '武林妖僧' ? 'boss' : null);
+        raidBattle.progressCue = rules.challengeProgress(kind, challengeText);
+      }
       raidEntry = null;
       setOtherBattle(true);
     }
@@ -1471,6 +1550,16 @@
     if (raidBattle && !challengeMode) raidBoundaryStatus = raidEnableStatus;
     else if (otherBattle && !raidBattle && !challengeMode) raidBoundaryStatus = '等待辨識副本與可選的技能牌，請手動操作目前畫面。';
     return otherBattle;
+  }
+
+  function updateZakumPhase(battle, phase, hint, announcement, boss) {
+    battle.phase = phase;
+    battle.progressCue = rules.challengeProgress('zakum', hint);
+    battle.bodyCue = phase === 'altar' && (announcement === '炎魔本體' || boss === 'body');
+    const lava = announcement === '熔岩上漲';
+    if (lava && !battle.lavaAnnounced) battle.lavaRemaining = 9700;
+    battle.lavaAnnounced = lava;
+    if (phase === 'humanoid') battle.lavaRemaining = 0;
   }
 
   function battleIntroMap() {
@@ -1559,10 +1648,11 @@
     if (soloRaidEvidence?.hud !== hud || soloRaidEvidence.raid !== raid) {
       const blocked = entry?.soloBlocked || (soloRaidEvidence?.hud === hud && soloRaidEvidence.blocked);
       soloRaidEvidence = { hud, raid, job: entry?.job, blocked, entryJob: entry?.job, entryJobSource: entry?.jobSource,
-        entryJobConflict: entry?.jobConflict, jobBlocked: entry?.jobConflict && soloRaidBlock.job };
+        entryJobConflict: entry?.jobConflict, difficulty: entry?.difficulty, jobBlocked: entry?.jobConflict && soloRaidBlock.job };
     }
     soloRaidEvidence.blocked ||= (party ? soloRaidBlock.party : '') ||
-      (otherSoloDifficulty(raid, title) ? soloRaidBlock.difficulty : '') || (contradictoryRaidIntro(hud, raid) ? soloRaidBlock.raid : '');
+      (otherSoloDifficulty(raid, title, soloRaidEvidence.difficulty) ? soloRaidBlock.difficulty : '') ||
+      (contradictoryRaidIntro(hud, raid) ? soloRaidBlock.raid : '');
     if (raid === horntailRaid && settings.dragonBattle()) {
       return (soloRaidEvidence.dragonIdentity = readDragonIdentity(hud, soloRaidEvidence));
     }
@@ -1622,6 +1712,7 @@
       raidBattle.motion.objective = null;
       raidBattle.motion.target = null;
       raidBattle.motion.pulse = null;
+      raidBattle.motion.soloWalk = null;
     }
   }
 
@@ -1637,6 +1728,8 @@
   }
 
   function revokeSoloRaidWalking() {
+    if (soloSeries) finishSoloSeries('刷圖模式已變更，單人場次已停止。');
+    soloSeriesNotice = null;
     if (raidEntry?.soloRaid && raidEntry.soloEncounter) {
       raidEntry.soloRaid = '';
       raidEntry.manualStart = false;
@@ -1717,7 +1810,7 @@
 
   function soloRaidConfirmationOffer() {
     const raid = selectedSoloRaid();
-    if (!raid || !checkpointReady || checkpoint?.requiresCamp || document.hidden ||
+    if (!raid || raid === zakumRaid || !checkpointReady || checkpoint?.requiresCamp || document.hidden ||
         !raidBattle?.cardsOnly || raidBattle.cardRaid !== raid) return null;
     const { hud } = raidBattle;
     if (soloRaidEvidence?.hud !== hud || soloRaidEvidence.raid !== raid || soloRaidBlockReason() ||
@@ -1785,6 +1878,11 @@
     const { hud, kind, phase, progressCue } = raidBattle;
     if (!soloRaidCombatVerified(raidBattle) || !phase) return false;
     if (kind === 'horntail') return Boolean(rules.horntailCue(visibleText(exactControl(hud, '.ih-next'))));
+    if (kind === 'zakum') {
+      const hint = visibleText(exactControl(hud, '.ih-next'));
+      const announcement = visibleText(exactControl(hud, '.ix-ann .ix-ann-in > b > span'));
+      return rules.zakumWave(hint, announcement, visibleRaidBoss(hud)) === phase && rules.challengeProgress(kind, hint) === progressCue;
+    }
     const cue = readPinkBeanCue(hud);
     return pinkBeanMovementPhase(cue) === phase && (cue?.down ?? null) === progressCue;
   }
@@ -1830,9 +1928,369 @@
     report(message);
   }
 
-  function tickRaid(now, manual = false, panelJob) {
+  const soloSeriesProgress = series => `${series.done}/${series.limit} 場` +
+    (series.difficulty ? ` · ${series.difficulty.label} × ${series.difficulty.multiplier}` : '');
+
+  function soloSeriesAccessBlock(room) {
+    const badge = visibleText(exactControl(room, '.cv-top .cv-ttl > i'));
+    const dialogs = [...document.querySelectorAll('#app #modal > *, #app [role="alertdialog"]')]
+      .filter(layer => !layer.querySelector('.rc-win,.ic-win'));
+    const roomNotice = room?.matches('[data-phase="search"]')
+      ? visibleText(exactControl(room, '.cv-bot .cv-lobby .lb-tx.msg > b')) : '';
+    const departureNotice = visibleText(exactControl(room, '.cv-gowrap button.cv-go[data-act="start"] > small.rl'));
+    const texts = [badge, roomNotice, departureNotice, ...dialogs.map(visibleText)];
+    if (texts.some(text => /今天(?:的\s*\d+\s*場已經打完|場數用完|(?:剩|還可以(?:通關)?)\s*0\s*場)/u.test(text))) {
+      return '今天免費場次已用完。';
+    }
+    if (texts.some(text => /今天助戰|助戰\s*\(沒有獎勵\)/u.test(text))) {
+      return '目前是助戰場，無法領取單人通關獎勵。';
+    }
+    if (texts.some(text => /(?:買\s*入場券|(?:使用|消耗|需用|用一張).{0,30}入場券)/u.test(text)) ||
+        [...(room?.querySelectorAll('.cv-bot .cv-lobby button[data-act="tkbuy"]') ?? [])].some(visible) ||
+        [...(room?.querySelectorAll('button.cv-go, .cv-top button') ?? [])].some(button => /^買入場券/u.test(visibleText(button)))) {
+      return '遊戲要求使用或購買入場券，單人場次已停止。';
+    }
+    return '';
+  }
+
+  function finishSoloSeries(message, stopped = true) {
+    const series = soloSeries;
+    if (!series) return;
+    soloSeries = null;
+    if (series.round) {
+      if (raidEntry?.seriesRound === series.round) stopSoloRaidDeparture(message);
+      else if (raidBattle?.seriesRound === series.round && stopped) stopRaid(message, true);
+    }
+    hold([]);
+    const count = soloSeriesProgress(series);
+    soloSeriesNotice = { raid: series.raid, room: raidRooms()[0] ?? series.round?.room,
+      hud: series.round?.hud ?? document.querySelector('#hud .ih'), round: series.round,
+      caption: count, message: `${count} · ${message}`, attention: stopped };
+    updateControls();
+    report(message, stopped);
+  }
+
+  function clearOldSoloSeriesNotice() {
+    const notice = soloSeriesNotice;
+    if (!notice) return;
+    const room = soloRaidRoomDeparture()?.room;
+    if (room && room !== notice.room) {
+      soloSeriesNotice = null;
+      return;
+    }
+    const hud = exactControl(document, '#hud .ih');
+    if (!visible(hud) || hud === notice.hud || raidTransitionPresent()) return;
+    if (!notice.hud && notice.round && raidEntry?.seriesRound === notice.round) notice.hud = hud;
+    else soloSeriesNotice = null;
+  }
+
+  function departSoloSeries(series, departure, now) {
+    const round = { room: departure.room, who: departure.who, previousHud: document.querySelector('#hud .ih') };
+    const entry = rememberRaidDeparture(departure.button, true);
+    Object.assign(series, { round, phase: 'entering', deadline: now + raidEntryTtlMs });
+    if (entry) entry.seriesRound = round;
+    if (entry?.soloRaid !== series.raid || entry.job !== series.job) {
+      return finishSoloSeries('無法核對本次單人出發，已停止。');
+    }
+    const current = soloRaidRoomDeparture(entry);
+    const block = soloSeriesAccessBlock(departure.room) || soloSeriesRoomBlock(series, departure.room);
+    if (block || soloSeries !== series || series.raid !== selectedSoloRaid() || current?.room !== departure.room ||
+        current.button !== departure.button || current.job !== departure.job || current.who !== departure.who) {
+      return finishSoloSeries(block || '出發前房間資訊已變更，未計入場次。');
+    }
+    requestedSoloRaidRooms.add(departure.room);
+    departure.button.click();
+    updateControls();
+    report(soloSeriesEntryStatus);
+  }
+
+  function beginSoloSeries(departure, now) {
+    const { raid, job, room, difficulty } = departure;
+    soloSeriesNotice = null;
+    soloSeries = { raid, job, difficulty, limit: settings.soloRounds(), done: 0, url: location.href,
+      huds: new WeakSet(), results: new WeakSet(), rewards: new WeakSet() };
+    const block = soloSeriesAccessBlock(room) || soloSeriesRoomBlock(soloSeries, room);
+    if (block) return finishSoloSeries(block);
+    departSoloSeries(soloSeries, departure, now);
+  }
+
+  function soloSeriesRoomBlock(series, room) {
+    const banner = visibleText(exactControl(room, '.cv-where .cv-banner > b'));
+    const heading = visibleText(exactControl(room, '.cv-top .cv-ttl > b'));
+    if (roomHasTeammates(room) || /組隊房間|等待隊友|配對中/u.test(heading) ||
+        (room?.matches('[data-phase="search"]') && room.dataset.sologo !== '1')) {
+      return '房間出現組隊資訊，單人場次已停止。';
+    }
+    const job = roomJobName(room);
+    const self = roomSelf(room);
+    if (series.raid === zakumRaid && room) {
+      if (zakumRoomRecruiting(room)) return '房間出現組隊或招募資訊，單人場次已停止。';
+      const connecting = room.matches('[data-phase="idle"], [data-phase="conn"]');
+      if ((!connecting || banner) && !zakumDifficultyMatches(banner, series.difficulty, !connecting)) {
+        return '無法核對房間副本、難度或倍率，單人場次已停止。';
+      }
+      if (!connecting && (!job || !self?.dataset.who)) return '無法核對房間本人職業，單人場次已停止。';
+    } else if (banner && roomNormalRaid(banner) !== series.raid) return '房間副本、難度或倍率已變更，單人場次已停止。';
+    if (job && job !== series.job) return '房間本人職業已變更，單人場次已停止。';
+    if (room && series.phase === 'entering' && room === series.round.room &&
+        self && self.dataset.who !== series.round.who) {
+      return '房間本人資訊已變更，單人場次已停止。';
+    }
+    return '';
+  }
+
+  function readSoloSeriesBattle(series, hud) {
+    const title = visibleText(exactControl(hud, '.ix-ann .ix-ann-in.intro > b > span'));
+    const announcement = visibleText(exactControl(hud, '.ix-ann .ix-ann-in:not(.intro) > b > span'));
+    const liveRaid = readLiveCardRaid(hud, announcement, visibleText(exactControl(hud, '.ih-next')));
+    if (isPartyHud(hud) || isSpectating(hud)) return { block: '戰鬥出現組隊或觀戰資訊，單人場次已停止。' };
+    const introRaid = soloRaidBanner(title);
+    const announcementRaid = series.raid === zakumRaid ? soloRaidBanner(announcement) : '';
+    if (contradictoryRaidIntro(hud, series.raid) || liveRaid && liveRaid !== series.raid ||
+        (series.raid === zakumRaid && ((title && introRaid !== zakumRaid) || (announcementRaid && announcementRaid !== zakumRaid)))) {
+      return { block: '戰鬥副本不符，單人場次已停止。' };
+    }
+    const announcedZakum = announcementRaid === zakumRaid;
+    if (otherSoloDifficulty(series.raid, title, series.difficulty) ||
+        announcedZakum && !zakumDifficultyMatches(announcement, series.difficulty)) {
+      return { block: '戰鬥難度或倍率不符，單人場次已停止。' };
+    }
+    const changedJob = series.raid === horntailRaid
+      ? !dragonJobUsable(readDragonIdentity(hud, { entryJob: series.job }), series.job)
+      : readRaidIdentity(hud, series.job).conflict;
+    if (changedJob) return { block: '戰鬥本人職業資訊矛盾，單人場次已停止。' };
+    return { title, matches: introRaid === series.raid || liveRaid === series.raid || announcedZakum };
+  }
+
+  function nativeSoloOpening(screen) {
+    return screen.type === 'cards' && screen.heading === '選一個起手技能' && visible(screen.chooser) &&
+      screen.chooser.matches('#app #modal > .ic-dim .ic-win');
+  }
+
+  function soloSeriesOpeningAllowed(active, screen, now) {
+    const series = soloSeries;
+    const battle = raidBattle;
+    if (series?.phase !== 'entering' || !isSoloRaidBattle(battle) || battle.stopped ||
+        battle.seriesRound !== series.round || battle.hud !== series.round.openingHud || active !== battle.cards ||
+        series.raid !== battle.cardRaid || series.job !== battle.job || series.job !== active.config.job ||
+        series.raid !== selectedSoloRaid() || series.url !== location.href || now >= series.deadline ||
+        checkpoint?.blocked || checkpoint?.requiresCamp || !checkpointReady || lifecycle.signal.aborted || !host.isConnected ||
+        !allowsFocus(active.config) || !raidInputScreen(battle.hud) || !nativeSoloOpening(screen)) return false;
+    return !readSoloSeriesBattle(series, battle.hud).block;
+  }
+
+  function advanceSoloSeriesOpening(series, hud, now) {
+    // 單人原生流程先選起手才播放片頭。這裡只沿用原有選牌，等片頭或進度確認後才開始戰鬥。
+    const config = raidBattle.cards?.config ?? settings.getConfig(series.job, raidBattle.soloDragon);
+    const screen = readRaidCards(config, hud);
+    if (!nativeSoloOpening(screen)) return report(soloSeriesEntryStatus);
+    series.round.openingHud ??= hud;
+    const active = raidBattle.cards ??= { nextAt: 0, openingPicked: new Set(), config,
+      soloDragon: raidBattle.soloDragon, openingTargets: rules.openingSkills(config.plan) };
+    if (soloSeriesOpeningAllowed(active, screen, now)) advanceRaidCards(active, hud, now, screen);
+  }
+
+  function processSoloSeriesReward(series, reward) {
+    const { round } = series;
+    if (!reward.matches(soloRewardSelector) || !visible(reward) ||
+        visibleText(exactControl(reward, ':scope > .rc-plate')) !== '通關寶箱') {
+      return report('等待核對本場通關寶箱。');
+    }
+    if (series.rewards.has(reward) && round.reward !== reward) return report('等待本場新的通關寶箱。');
+    series.rewards.add(reward);
+    round.reward = reward;
+    if (raidCardLayers().some(layer => !layer.contains(reward) && !reward.contains(layer) &&
+        !layer.querySelector(resultScreenSelector))) return report('等待遊戲視窗關閉後處理通關寶箱。');
+    const info = visibleText(exactControl(reward, ':scope > .rc-foot > .rc-info'));
+    if (/助戰|沒有獎勵/u.test(info)) return finishSoloSeries('本場為助戰或沒有獎勵，單人場次已停止。');
+    const row = exactControl(reward, ':scope > .rc-row');
+    const seats = [...(row?.querySelectorAll(':scope > button.rc-seat') ?? [])];
+    const mine = seats.filter(seat => seat.classList.contains('mine'));
+    if (mine.length > 1 || seats.some(seat => seat.matches('.taken:not(.mine)'))) {
+      return finishSoloSeries('通關寶箱出現其他領取者，單人場次已停止。');
+    }
+    const actions = [...reward.querySelectorAll(':scope > .rc-foot > button.rc-ok')].filter(visible);
+    if (actions.some(button => /^(?:再試一次|離開)$/u.test(label(button)))) {
+      return finishSoloSeries('遊戲顯示開箱異常，請手動處理本場獎勵。');
+    }
+    if (seats.length !== 4) return report('等待核對四格通關寶箱。');
+    const clock = visibleText(exactControl(reward, ':scope > .rc-clock'));
+    if (clock === '開獎' && mine[0]?.matches('.open') && /^你開到\s*[:：]\s*\S/u.test(info)) {
+      const collect = actions.filter(button => label(button) === '收下');
+      if (!round.collected && collect.length === 1 && enabled(collect[0]) && exposedCard(collect[0])) {
+        round.collected = true;
+        collect[0].click();
+      }
+      return report(round.collected ? '已按「收下」，等待本場結算。' : '等待可操作的「收下」。');
+    }
+    if (!round.picked && !mine.length && /^剩\s*[1-9]\d*\s*秒$/u.test(clock) &&
+        !seats.some(seat => seat.matches('.flip,.open'))) {
+      const first = seats.find(seat => enabled(seat) && !seat.matches('.taken,.mine,.idle,.empty') && exposedCard(seat) &&
+        visibleText(exactControl(seat, ':scope > .rc-who')) === '選這個');
+      if (first) {
+        round.picked = true;
+        first.click();
+      }
+    }
+    report(round.picked || mine.length || !clock || clock === '開獎' ? '等待寶箱開獎。' : '等待可選的通關寶箱。');
+  }
+
+  function processSoloSeriesResult(series, result, now) {
+    if (!visible(result) || series.results.has(result)) return report('等待本場新的結算畫面。');
+    const { block, ready } = readSoloSeriesResult(series, result);
+    if (block) return finishSoloSeries(block);
+    if (!ready) return report('等待核對本場結算。');
+    if (raidCardLayers().some(layer => !layer.contains(result) && !result.contains(layer))) {
+      return report('等待遊戲視窗關閉後處理結算。');
+    }
+    if (series.done === series.limit) return finishSoloSeries('已達指定場次，留在本場結算。', false);
+    const lobby = exactControl(result, ':scope > .ft > .gos > button.u2-go.two.lb[data-act="lobby"]');
+    if (!enabled(lobby) || visibleText(exactControl(lobby, ':scope > b')) !== '回到房間' || !exposedCard(lobby)) {
+      return report('等待可操作的「回到房間」。');
+    }
+    series.results.add(result);
+    Object.assign(series, { phase: 'returning', deadline: now + raidEntryTtlMs });
+    lobby.click();
+    report('已按「回到房間」，等待下一場單人房間。');
+  }
+
+  function readSoloSeriesResult(series, result) {
+    if (result.querySelector('.tmr')) return { block: '結算出現隊伍資訊，單人場次已停止。' };
+    const title = visibleText(exactControl(result, ':scope > .ttl > b > span'));
+    const field = visibleText(exactControl(result, ':scope > .ttl > i'));
+    if (!title || !field) return { ready: false };
+    const fieldMatches = series.raid === zakumRaid ? zakumDifficultyMatches(field, series.difficulty) :
+      rules.cardRaidTitle(field) === series.raid || normalRaidName(field) === series.raid || field === series.round.field;
+    if (!fieldMatches) return { block: '結算副本或難度不符，單人場次已停止。' };
+    const outcome = Object.keys(soloResultTitles).filter(kind => result.classList.contains(kind));
+    if (outcome.length !== 1 || soloResultTitles[outcome[0]] !== title) {
+      return { block: `本場結算顯示「${title}」，單人場次已停止。` };
+    }
+    return { ready: true };
+  }
+
+  function advanceSoloSeries(now) {
+    const series = soloSeries;
+    const { round, phase } = series;
+    if (series.url !== location.href || series.raid !== selectedSoloRaid()) {
+      return finishSoloSeries('頁面或刷圖模式已變更，單人場次已停止。');
+    }
+    if (series.deadline && now >= series.deadline) {
+      const waiting = phase === 'entering' ? '本場戰鬥' : phase === 'returning' ? '回到單人房間' :
+        phase === 'battle' ? '本場可操作的遊戲畫面' : round.collected ? '領獎後的結算' : '本場寶箱或結算';
+      return finishSoloSeries(`等待${waiting}逾時，單人場次已停止。`);
+    }
+    if (!allowsFocus(settings.getConfig(series.job))) {
+      pauseChallengeMovement();
+      return report('等待遊戲畫面可見並取得焦點。');
+    }
+    const rooms = raidRooms();
+    const room = rooms[0];
+    const accessBlock = soloSeriesAccessBlock(room);
+    if (accessBlock) return finishSoloSeries(accessBlock);
+    const results = [...document.querySelectorAll(resultScreenSelector)].filter(displayed);
+    const rewards = [...document.querySelectorAll('#app #modal .rc-win')].filter(displayed);
+    if (rooms.length > 1 || results.length > 1 || rewards.length > 1) {
+      return finishSoloSeries('目前有多個房間、寶箱或結算畫面，單人場次已停止。');
+    }
+    if (phase === 'returning') {
+      if (results.length || rewards.length) {
+        results.forEach(result => series.results.add(result));
+        rewards.forEach(reward => series.rewards.add(reward));
+        return report('等待原本的結算畫面關閉。');
+      }
+      const block = soloSeriesRoomBlock(series, room);
+      if (block) return finishSoloSeries(block);
+      const departure = soloRaidRoomDeparture();
+      return departure ? departSoloSeries(series, departure, now) : report('等待下一場單人房間。');
+    }
+    const hud = exactControl(document, '#hud .ih');
+    const liveHud = visible(hud);
+    const zakumLoading = series.raid === zakumRaid && [...document.querySelectorAll('.cv-load')].some(displayed);
+    const battle = liveHud && hud !== round.previousHud && (!series.huds.has(hud) || hud === round.hud)
+      ? readSoloSeriesBattle(series, hud) : null;
+    if (battle?.block) return finishSoloSeries(battle.block);
+    if (phase === 'entering') {
+      const block = soloSeriesRoomBlock(series, room);
+      if (block) return finishSoloSeries(block);
+      if (room?.matches('[data-phase="search"]') && room !== round.room) {
+        return finishSoloSeries('本次出發的單人房間已更換，未計入場次。');
+      }
+      if (liveHud && round.openingHud && hud !== round.openingHud) {
+        return finishSoloSeries('起手選卡後的戰鬥畫面已更換，未計入場次。');
+      }
+      if (zakumLoading) {
+        raidScreenOwnsBattle(now);
+        if (raidEntry?.seriesRound !== round || raidEntry.soloBlocked || raidEntry.jobConflict || !raidEntry.soloRaid) {
+          return finishSoloSeries(raidEntry?.soloBlocked || raidEntry?.jobConflict || '讀取畫面無法核對本次單人出發。');
+        }
+        return report(soloSeriesEntryStatus);
+      }
+      if (results.length || rewards.length) {
+        results.forEach(result => series.results.add(result));
+        rewards.forEach(reward => series.rewards.add(reward));
+        return report('未確認本場戰鬥，等待新的戰鬥畫面。');
+      }
+      if (liveHud && !battle && !room && ![...document.querySelectorAll('.cv-load')].some(displayed)) {
+        return report(soloSeriesEntryStatus);
+      }
+      const ownsBattle = raidScreenOwnsBattle(now);
+      if (raidEntry?.seriesRound === round && (raidEntry.soloBlocked || raidEntry.jobConflict || !raidEntry.soloRaid)) {
+        return finishSoloSeries(raidEntry.soloBlocked || raidEntry.jobConflict || '讀取畫面無法核對本次單人出發。');
+      }
+      if (raidBattle?.seriesRound !== round || !battle || !raidInputScreen(hud) ||
+          !isSoloRaidBattle(raidBattle) || checkpoint?.requiresCamp) return report(soloSeriesEntryStatus);
+      if (raidBattle.stopped) return finishSoloSeries(raidBattle.message || '本場自動戰鬥已停止。');
+      if (!battle.matches) return advanceSoloSeriesOpening(series, hud, now);
+      round.hud = hud;
+      round.field = battle.title;
+      series.huds.add(hud);
+      series.done += 1;
+      Object.assign(series, { phase: 'battle', deadline: 0 });
+      report('已進場，準備本場自動戰鬥。');
+      return tickRaid(now, false, undefined, ownsBattle);
+    }
+    if (room || zakumLoading || liveHud && hud !== round.hud) {
+      return finishSoloSeries('本場房間或戰鬥畫面已更換，單人場次已停止。');
+    }
+    if (phase === 'battle') {
+      const announcement = visibleText(exactControl(hud, '.ix-ann .ix-ann-in > b > span'));
+      const dragonProgress = series.raid === horntailRaid && rules.horntailCue(visibleText(exactControl(hud, '.ih-next')));
+      const ended = battleHealth() === 0 || raidIsCleared(announcement, dragonProgress);
+      const currentReward = rewards.length && !series.rewards.has(rewards[0]);
+      const currentResult = results.length && !series.results.has(results[0]);
+      if (currentReward || ended || (!liveHud && currentResult)) {
+        discardChallenge();
+        setChallengeEnded(true);
+        Object.assign(series, { phase: 'settlement', deadline: now + settlementWaitMs });
+      } else if (!liveHud || results.length || rewards.length) {
+        pauseChallengeMovement();
+        series.deadline ||= now + settlementWaitMs;
+        return report(liveHud ? '等待本場戰鬥結束後核對結算。' : '等待本場戰鬥畫面或結算。');
+      } else {
+        const ownsBattle = raidScreenOwnsBattle(now);
+        if (raidBattle?.seriesRound !== round || !isSoloRaidBattle(raidBattle)) {
+          return finishSoloSeries('無法繼續核對本場單人戰鬥，已停止。');
+        }
+        if (raidBattle.stopped) return finishSoloSeries(raidBattle.message || '本場自動戰鬥已停止。');
+        const unknown = readRaidCards(settings.getConfig(series.job), hud).type === 'unknown';
+        series.deadline = unknown ? series.deadline || now + settlementWaitMs : 0;
+        return tickRaid(now, false, undefined, ownsBattle);
+      }
+    }
+    if (rewards.length) {
+      if (series.raid === zakumRaid && results.length && !series.results.has(results[0]) && visible(results[0])) {
+        const { block } = readSoloSeriesResult(series, results[0]);
+        if (block) return finishSoloSeries(block);
+      }
+      return processSoloSeriesReward(series, rewards[0]);
+    }
+    if (results.length) return processSoloSeriesResult(series, results[0], now);
+    report('等待本場通關寶箱或結算。');
+  }
+
+  function tickRaid(now, manual = false, panelJob, ownsBattle = raidScreenOwnsBattle(now)) {
     const challengeMode = settings.challengeBattle();
-    const ownsBattle = raidScreenOwnsBattle(now);
     if (!ownsBattle && !challengeMode) return false;
     if (futureBattle?.waitingForTeam) {
       hold([]);
@@ -1976,8 +2434,7 @@
     return { type: 'stored-upgrades', key: `${kind}:${pending}`, button, buff: kind === 'stored-buff' };
   }
 
-  function advanceRaidCards(active, hud, now) {
-    const screen = readRaidCards(active.config, hud);
+  function advanceRaidCards(active, hud, now, screen = readRaidCards(active.config, hud)) {
     if (screen.type !== 'battle') pauseChallengeMovement();
     const stable = observeCardView(screen, now, active);
     const pending = active.pending;
@@ -2035,7 +2492,7 @@
       motion.copy.height = height;
       motion.context ??= motion.copy.getContext('2d', { willReadFrequently: true });
       Object.assign(motion, { canvas, width, height, pixelRatio, zoom, terrain: false, probedAt: -Infinity,
-        position: null, sample: null, progress: null, objective: null, target: null, pulse: null, stalled: null });
+        position: null, sample: null, progress: null, objective: null, target: null, pulse: null, soloWalk: null, stalled: null });
     }
     const context = motion.context;
     if (!context) return null;
@@ -2129,7 +2586,7 @@
     return true;
   }
 
-  function challengeTarget(motion, enemies, position, markerWorld, progressCue, now) {
+  function challengeTarget(motion, enemies, position, markerWorld, progressCue, now, zakumWalk = null) {
     const tracked = motion.target;
     if (!tracked) return {};
     let nearest = Math.max(55, Math.min(108, 2.4 * markerWorld));
@@ -2143,13 +2600,19 @@
       }
     }
     if (matched) {
-      const remainsClose = tracked.engaged && nearest <= 58 &&
-        distance(position, matched) <= Math.min(168, 146 + 0.6 * markerWorld);
+      const approached = zakumWalk && motion.objective?.reason === 'enemy' &&
+        zakumWalk.startedAt !== null && zakumWalk.at > zakumWalk.startedAt;
+      const engaged = tracked.engaged || approached;
+      // 紅點被白點蓋住時重心可能偏移。仍有同一首領且位移不超過一格時，沿用原中心確認站位。
+      const anchor = zakumWalk && engaged && matched.boss && tracked.bossReference &&
+        distance(position, matched) <= 5 * markerWorld && distance(matched, tracked.bossReference) <= markerWorld
+        ? tracked.bossReference : matched;
+      const remainsClose = engaged && nearest <= 58 && distance(position, anchor) <= Math.min(168, 146 + 0.6 * markerWorld);
       tracked.point = matched;
-      if (matched.boss && !matched.obscured) tracked.bossReference = matched;
+      if (matched.boss && !matched.obscured && (!remainsClose || anchor === matched)) tracked.bossReference = matched;
       tracked.missingAt = null;
       if (progressCue !== null) tracked.progressCue = progressCue;
-      return remainsClose ? { covered: matched } : { preferred: matched };
+      return remainsClose ? { covered: anchor } : { preferred: matched };
     }
     if (progressCue !== null && tracked.progressCue !== null && progressCue > tracked.progressCue) {
       motion.target = null;
@@ -2179,6 +2642,110 @@
     if (prior.retried || now - prior.at < 285 || close) return 0;
     prior.retried = true;
     return Math.min(duration, 66);
+  }
+
+  function observeSoloRaidWalk(motion, position, now, worldPerPixel) {
+    const walk = motion.soloWalk ??= { position, at: now, startedAt: null, speed: 0, correctionAt: null, retried: false };
+    const moved = distance(walk.position, position);
+    if (moved < Math.max(5, worldPerPixel / 3)) return walk;
+    const elapsed = now - Math.max(walk.at, walk.startedAt ?? walk.at);
+    walk.speed = walk.startedAt !== null && elapsed > 0 ? Math.min(1.3, moved / elapsed) : 0;
+    Object.assign(walk, { position, at: now, correctionAt: null, retried: false });
+    return walk;
+  }
+
+  function holdSoloRaidWalk(walk, objective, desired, position, now, casting) {
+    if (!desired.length) {
+      if ((objective.arrived || casting) && walk.startedAt !== null && walk.at > walk.startedAt &&
+          now - walk.at < soloRaidPositionHoldMs) {
+        Object.assign(walk, { startedAt: null, speed: 0, correctionAt: null, retried: false });
+      }
+      hold([]);
+      return true;
+    }
+    walk.startedAt ??= now;
+    // 原生小圖約每 200ms 才更新一次。只用本人位移續期，怪物像素改變不算。
+    const expiresIn = Math.max(walk.startedAt, walk.at) + soloRaidPositionHoldMs - performance.now();
+    if (expiresIn <= 0) {
+      hold([]);
+      return false;
+    }
+    const retry = walk.correctionAt !== null;
+    if (retry) {
+      if (held.size && (desired.length !== held.size || !desired.every(key => held.has(key)))) hold([]);
+      // 小倍率的一次短步可能未跨過半像素，等下一張小圖再容許一次補正。
+      if (walk.retried || now - walk.correctionAt < 235) return true;
+    }
+    const dx = Number(desired.includes('ArrowRight')) - Number(desired.includes('ArrowLeft'));
+    const dy = Number(desired.includes('ArrowDown')) - Number(desired.includes('ArrowUp'));
+    const length = Math.hypot(dx, dy);
+    const speed = Math.max(0.76, walk.speed);
+    const travel = speed * soloRaidPositionHoldMs;
+    const ahead = ((objective.waypoint.x - position.x) * dx + (objective.waypoint.y - position.y) * dy) / length;
+    const projected = { x: position.x + travel * dx / length, y: position.y + travel * dy / length };
+    const approachingGate = objective.reason === 'gate' && distance(position, objective.goal) < travel + 45;
+    if (!retry && !approachingGate && ahead > travel + 24 && rules.challengePassage(objective.layout, position, projected)) {
+      hold(desired, expiresIn);
+    } else {
+      // 轉角及終點只走短步，等本人位置更新再調整方向。
+      if (retry) walk.retried = true;
+      else walk.correctionAt = now;
+      const duration = Math.max(32, Math.min(approachingGate ? 70 : 88, (ahead - 8) / speed));
+      hold(desired, Math.min(expiresIn, duration));
+    }
+    return true;
+  }
+
+  function holdZakumWalk(walk, objective, desired, position, now, casting, markerWorld) {
+    const awaitingPosition = walk.waitPosition === walk.position;
+    if (!desired.length) {
+      const arrived = objective.arrived && objective.reason !== 'waiting';
+      if (!awaitingPosition && (arrived || casting)) {
+        if (arrived) walk.zakumStep = null;
+        return holdSoloRaidWalk(walk, objective, desired, position, now, casting);
+      }
+      // 敵點暫時消失並不代表已到站。曾放鍵的同一個白點不能因怪物刷新重新起步。
+      if (walk.startedAt !== null) walk.waitPosition ??= walk.position;
+      hold([]);
+      return true;
+    }
+    walk.startedAt ??= now;
+    const expiresIn = Math.max(walk.startedAt, walk.at) + soloRaidPositionHoldMs - performance.now();
+    if (awaitingPosition || expiresIn <= 0) {
+      hold([]);
+      return false;
+    }
+    walk.waitPosition = null;
+    const lastStep = walk.zakumStep;
+    if (lastStep?.reason === objective.reason && (now < lastStep.recheckAt || walk.position === lastStep.position)) {
+      if (held.size && (desired.length !== held.size || !desired.every(key => held.has(key)))) hold([]);
+      return true;
+    }
+    const dx = Number(desired.includes('ArrowRight')) - Number(desired.includes('ArrowLeft'));
+    const dy = Number(desired.includes('ArrowDown')) - Number(desired.includes('ArrowUp'));
+    const length = Math.hypot(dx, dy);
+    const x = objective.waypoint.x - position.x;
+    const y = objective.waypoint.y - position.y;
+    const ahead = (x * dx + y * dy) / length;
+    const across = (x * dy - y * dx) / length;
+    const attack = objective.target && objective.waypoint === objective.target;
+    const radius = attack ? (objective.target.obscured ? 156 : 146) - Math.min(18, markerWorld * 0.5) :
+      objective.reason === 'lava' && objective.waypoint === objective.goal ? 42 : 8;
+    const remaining = ahead - Math.sqrt(Math.max(0, radius ** 2 - across ** 2));
+    const speed = Math.max(0.82, walk.speed);
+    const travel = speed * soloRaidPositionHoldMs;
+    const projected = { x: position.x + travel * dx / length, y: position.y + travel * dy / length };
+    if (!objective.target?.obscured && remaining > travel + 24 && rules.challengePassage(objective.layout, position, projected)) {
+      walk.zakumStep = null;
+      hold(desired, expiresIn);
+    } else {
+      // 終點只走短步。放鍵後等一張原生小圖，免得用短步尚未結束的位置再補按。
+      const limit = objective.reason === 'gate' ? 76 : objective.reason === 'lava' || objective.target?.obscured ? 86 : 120;
+      const duration = Math.min(expiresIn, Math.max(38, Math.min(limit, remaining / speed)));
+      hold(desired, duration);
+      walk.zakumStep = { recheckAt: performance.now() + duration + 215, position: walk.position, reason: objective.reason };
+    }
+    return true;
   }
 
   function walkHorntailBoss(motion, battle, cue, frame, position, enemies, now) {
@@ -2431,6 +2998,7 @@
     const canvas = exactControl(battle.hud, '.ix-mini canvas');
     const bean = battle.kind === 'pinkbean';
     const dragon = battle.kind === 'horntail';
+    const zakum = battle.kind === 'zakum';
     const hint = dragon ? visibleText(battle.hud.querySelector('.ih-next')) : '';
     const cue = dragon ? rules.horntailCue(hint) : null;
     const phase = dragon ? cue?.activity : battle.phase;
@@ -2474,9 +3042,12 @@
       motion.progress = null;
       motion.target = null;
       motion.pulse = null;
+      motion.soloWalk = null;
       return report('等待辨識本人的小地圖位置，已停步。');
     }
     motion.position = position;
+    const worldPerPixel = 1 / frame.projection.scale;
+    const walk = (bean || dragon || zakum) && observeSoloRaidWalk(motion, position, now, worldPerPixel);
     const enemies = challengeEnemies(frame);
     let objective;
     if (dragon) {
@@ -2499,13 +3070,17 @@
       }
     } else {
       const markerWorld = motion.pixelRatio / frame.projection.scale;
-      const selection = challengeTarget(motion, enemies, position, markerWorld, battle.progressCue, now);
+      const selection = challengeTarget(motion, enemies, position, markerWorld, battle.progressCue, now, zakum ? walk : null);
       objective = rules.challengeObjective(battle.kind, battle.phase, position, selection.waiting ? [] : enemies,
         battle.lavaRemaining > 0, motion.objective, selection);
+      if (zakum && selection.covered && objective?.reason === 'enemy' && objective.goal === selection.covered) {
+        motion.target.engaged = true;
+      }
     }
     motion.objective = objective;
     if (!objective) {
       if (dragon) clearHorntailGate();
+      if (zakum && walk.startedAt !== null) walk.waitPosition ??= walk.position;
       hold([]);
       motion.progress = null;
       if (dragon && cue.exit === 'next' && battle.dragonGateLocked) return report('等待傳送後的新房進度，已停步。');
@@ -2536,8 +3111,17 @@
       }
       return report('走位受阻，已停步等待安全路線。');
     }
-    const pulse = challengePulse(motion, frame.marks.signature, objective, desired, position, now);
-    hold(pulse ? desired : [], pulse);
+    if (walk) {
+      const walking = zakum ? holdZakumWalk(walk, objective, desired, position, now, cast, motion.pixelRatio * worldPerPixel) :
+        holdSoloRaidWalk(walk, objective, desired, position, now, cast);
+      if (!walking) {
+        if (dragon) clearHorntailGate();
+        return report('等待小地圖中的本人位置更新，已停步。');
+      }
+    } else {
+      const pulse = challengePulse(motion, frame.marks.signature, objective, desired, position, now);
+      hold(pulse ? desired : [], pulse);
+    }
     if (dragon) {
       if (objective.reason === 'gate' && !motion.stalled && (objective.arrived || desired.length) && !movementBlocked()) {
         markHorntailGate(canvas, frame.projection, motion.pixelRatio, objective.goal, position);
@@ -2962,7 +3546,8 @@
         (skipBuff || button.matches('button.ic-card, button.ic-btn.remove, button.ic-btn.reroll')) &&
         layers.every(layer => layer.contains(screen.chooser));
       const stored = screen.type === 'stored-upgrades' && button === screen.button && !layers.length;
-      if ((!card && !stored) || !challengeInputAllowed(active) || !exposedCard(button)) return report('等待可操作的技能牌。');
+      const inputAllowed = challengeInputAllowed(active) || (card && soloSeriesOpeningAllowed(active, screen, now));
+      if ((!card && !stored) || !inputAllowed || !exposedCard(button)) return report('等待可操作的技能牌。');
     }
     const timeout = active.phase === 'launch' || active.phase === 'merchant' ? 12000 : 5500;
     const pending = { type: screen.type, key: screen.key, chooser: screen.chooser,
@@ -3816,8 +4401,13 @@
   const patrolReturnAttemptLimit = 3;
   const patrolReturnStopped = '返回固定中心的路線受阻，已停步。';
   const patrolReturnRetry = '返回固定中心的路線受阻，停步後再試。';
+  const templeOpeningProgress = 45;
+  const templeOpeningRetryMs = 1400;
+  const templeOpeningRetryMaxMs = 12000;
+  const templeOpeningBlocked = '時間神殿開場走位受阻，已停步，稍後再試。';
   const templeOpeningPickupMaxMs = 4500;
   const templeGuardSettleMs = 1200;
+  const templeGuardAttackRadius = 158;
 
   function sceneTarget(scene, position, now, kind, worldWidth, worldHeight) {
     if (!scene) return null;
@@ -4096,22 +4686,48 @@
       return null;
     }
     const inRange = starting ? atSpawn : position && rules.templeOpeningPassage(position);
-    if (!inRange) {
-      hold([]);
-      opening.progressAt = 0;
-      opening.waitingAt ||= now;
-      if (now - opening.waitingAt > 2800) {
-        if (run.resumed && starting && !projection) {
+    if (position && run.config.templeChase && (opening.retry || !inRange)) {
+      const boss = readTempleBoss();
+      if (boss) {
+        const phase = Math.min(boss.phase, rules.templeLastGuard);
+        const route = rules.templeBossRoute(position, phase, phase, templeGuardAttackRadius);
+        if (route?.arrived || route?.keys.length) {
           run.templeOpening = null;
           return false;
         }
-        halt('未辨識時間神殿的走廊或玩家白點，開場定位已停止。');
-      } else report('核對時間神殿的小地圖與玩家位置。');
+      }
+    }
+    if (!inRange) {
+      hold([]);
+      opening.progressAt = 0;
+      report(!projection ? '等待核對時間神殿的小地圖地形，已停步。' :
+        !position ? '時間神殿開場，等待重新辨識小地圖白點。' : '等待確認時間神殿的開場走廊位置，已停步。');
       return null;
     }
     if (starting) Object.assign(opening, { phase: 'walking', segment: 1, progressAt: 0 });
-    opening.waitingAt = 0;
     return position;
+  }
+
+  function retryTempleOpeningStep(motion, remaining, keys, pulse, now) {
+    const retry = motion.retry;
+    if (!retry) return false;
+    retry.remaining ??= remaining;
+    if (retry.remaining - remaining >= templeOpeningProgress) {
+      motion.retry = null;
+      motion.progressAt = null;
+      return false;
+    }
+    if (now >= retry.nextAt && keys.length) {
+      // 只沿現在核實的路段短按一次，持續受阻就延長停步時間。
+      retry.delay = Math.min(retry.delay * 2, templeOpeningRetryMaxMs);
+      retry.nextAt = now + retry.delay;
+      hold(keys, pulse);
+      report('時間神殿開場走位受阻，正在短步試走。');
+    } else {
+      hold([]);
+      report(templeOpeningBlocked);
+    }
+    return true;
   }
 
   function walkToTempleTurn(position, minimapPosition, now) {
@@ -4129,19 +4745,24 @@
       }
       opening.segment += 1;
       opening.progressAt = 0;
+      opening.retry = null;
       remaining = distance(position, rules.templeOpeningRoute[opening.segment]);
     }
     startPatrolRoute();
 
     const keys = rules.templeOpeningMovement(position, opening.segment);
     const pulse = remaining < 220 ? 55 : 105;
-    hold(keys, pulse);
-    if (!opening.progressAt || opening.remaining - remaining >= 45) {
+    if (retryTempleOpeningStep(opening, remaining, keys, pulse, now)) return;
+    if (!opening.progressAt || opening.remaining - remaining >= templeOpeningProgress) {
       opening.progressAt = now;
       opening.remaining = remaining;
     } else if (now - opening.progressAt > 2200) {
-      return halt('時間神殿開場走位沒有進展，已放開方向鍵。');
+      hold([]);
+      opening.retry = { remaining, delay: templeOpeningRetryMs, nextAt: now + templeOpeningRetryMs };
+      run.playerRecovery = { sample: null };
+      return report(templeOpeningBlocked);
     }
+    hold(keys, pulse);
     report('沿回憶之路前往時間神殿第一個轉彎。');
   }
 
@@ -4206,6 +4827,7 @@
     }
     const motion = state.motion;
     if (path?.arrived) {
+      motion.retry = null;
       if (state.finalSeen) {
         state.finalStopped = true;
         hold([]);
@@ -4227,6 +4849,8 @@
       hold([]);
       return report(`等待可通行路線前往${destination}。`);
     }
+    const pulse = distance(position, target) < 280 ? 65 : 105;
+    if (retryTempleOpeningStep(motion, path.remaining, path.keys, pulse, now)) return;
     if (motion.progressAt === null || motion.remaining - path.remaining >= 62) {
       motion.progressAt = now;
       motion.remaining = path.remaining;
@@ -4234,7 +4858,7 @@
       hold([]);
       return report(`前往${destination}時走位沒有進展，已放開方向鍵。`);
     }
-    hold(path.keys, distance(position, target) < 280 ? 65 : 105);
+    hold(path.keys, pulse);
     return report(`沿時間神殿走廊前往${destination}。`);
   }
 
@@ -4246,7 +4870,7 @@
     hold([]);
   }
 
-  function walkTempleBattle(position, minimapPosition, now) {
+  function walkTempleBattle(position, minimapPosition, now, openingRetry) {
     const state = run.templeState ??= { motion: null, openedPhase: 0, finalSeen: false, gateClosed: false, notices: new WeakMap() };
     const closed = observeTempleGate(state);
     const boss = readTempleBoss(state);
@@ -4288,7 +4912,8 @@
       run.templeOpeningReachedAt = null;
       if (state.motion?.phase !== phase || state.motion.toPlaza !== state.finalSeen) {
         clearPickup();
-        state.motion = { phase, toPlaza: state.finalSeen, attackRadius: 158, progressAt: null, standingAt: null };
+        state.motion = { phase, toPlaza: state.finalSeen, attackRadius: templeGuardAttackRadius, progressAt: null, standingAt: null,
+          retry: openingRetry && { ...openingRetry, remaining: null } };
       }
       const motion = state.motion;
       const reachedBoss = !noPickup && motion.arrived;
@@ -4297,13 +4922,14 @@
         if (!reachedBoss) {
           motion.arrived = true;
           motion.standingAt = null;
+          motion.retry = null;
           state.finalStopped ||= phase === rules.templeLastGuard;
           resetTemplePickup(minimapPosition);
           setPatrolCenter(minimapPosition, now, `temple-${phase}`);
         }
         if (boss?.percent < motion.percent) {
           motion.standingAt = now;
-          motion.attackRadius = 158;
+          motion.attackRadius = templeGuardAttackRadius;
         }
         motion.percent = boss?.percent;
         return false;
@@ -4687,11 +5313,11 @@
     const villageCandidate = village || (!temple && !templeCandidate && !future && unconfirmedMap);
     if (noPickup && !temple && !templeCandidate && !future && !villageCandidate) return standWithoutPickup();
     const aquaHud = noPickup ? null : readAquaBoss();
-    const recoverPlayer = !run.templeOpening;
+    const opening = run.templeOpening;
     const initializingPlayer = run.position == null;
-    const requireUniquePlayer = recoverPlayer && (initializingPlayer || run.playerRecovery !== null ||
-      (run.missingAt && now - run.missingAt >= minimapRecoveryDelayMs));
-    const marks = readMinimap(canvas, aquaHud?.phase ?? null, true, requireUniquePlayer || (!stationary && recoverPlayer),
+    const requireUniquePlayer = initializingPlayer || run.playerRecovery !== null ||
+      (run.missingAt && now - run.missingAt >= minimapRecoveryDelayMs);
+    const marks = readMinimap(canvas, aquaHud?.phase ?? null, true, requireUniquePlayer || !stationary || Boolean(opening),
       templeCandidate, villageCandidate);
     const observeLocation = identified => observeMinimapLocation(run.battleHud, canvas, identified, 1.6, performance.now());
     const boss = run.aquaBoss = updateAquaBoss(aquaHud, marks, now);
@@ -4708,6 +5334,7 @@
     if (noPickup && !temple && !templeCandidate && !future && !village) return standWithoutPickup();
     if (!marks) {
       observeLocation(null);
+      if (opening) opening.progressAt = 0;
       run.playerRecovery = { sample: null };
       return waitForMinimapPlayer(now);
     }
@@ -4752,15 +5379,15 @@
     const expectedRide = villageAttempt && position && marks.villageProjection &&
       villageRideSample(villageAttempt, marks.villageProjection.toChart(position), now) !== null;
     if (requireUniquePlayer || run.playerRecovery) position = confirmMinimapPlayer(position, now);
-    else if (!expectedRide && recoverPlayer && (!stationary || run.missingAt || field || future || temple || village) && position && run.position &&
+    else if (!expectedRide && (!stationary || run.missingAt || field || future || temple || village) && position && run.position &&
         distance(position, run.position) > minimapContinuityDistance) {
       // 舊座標只用於連續追蹤；較大的跳點必須從下一幀起重新核對是否唯一。
       run.playerRecovery = { sample: null };
       position = null;
     }
-    if ((marks.geometry.native || future) && run.position && !position) run.playerRecovery ??= { sample: null };
-    if (run.playerRecovery && !position) return waitForMinimapPlayer(now);
-    const templePosition = run.templeOpening ? prepareTempleOpening({ ...marks, player: position }, now) : false;
+    if (!position && (opening || ((native || future) && run.position))) run.playerRecovery ??= { sample: null };
+    if (run.playerRecovery && !position && !opening) return waitForMinimapPlayer(now);
+    const templePosition = opening ? prepareTempleOpening({ ...marks, player: position }, now) : false;
     if (templePosition === null) return;
     if (!position) return waitForMinimapPlayer(now);
     run.missingAt = 0;
@@ -4775,7 +5402,7 @@
       hold([]);
       return report('等待核對時間神殿的小地圖地形，已停步。');
     }
-    if (temple && walkTempleBattle(templeWorld, position, now)) return;
+    if (temple && walkTempleBattle(templeWorld, position, now, opening?.retry)) return;
     const templePickup = !noPickup && templeWorld ? rules.templePickupArea(templeWorld) : null;
     if (village && (!stationary || run.villageMotion) && !villageProjection) {
       return waitForMinimapPlayer(now, '等待核對黃昏的勇士之村小地圖。');
@@ -5745,6 +6372,11 @@
 
   function tick() {
     const time = performance.now();
+    if (soloSeries) {
+      advanceSoloSeries(time);
+      return updateHorntailCoordinates(time);
+    }
+    if (!document.hidden && soloSeriesNotice) clearOldSoloSeriesNotice();
     if (run?.commissionUrl && run.commissionUrl !== location.href) {
       return halt('已離開原遊戲頁面，已停止委託及販售。');
     }
@@ -5822,10 +6454,7 @@
       return halt('一鍵賣的二次確認逾時或視窗已變更，已停止販售。');
     }
     observeTempleOpening(screen);
-    if (run.templeOpening && screen.type !== 'battle') {
-      run.templeOpening.progressAt = 0;
-      run.templeOpening.waitingAt = 0;
-    }
+    if (run.templeOpening && screen.type !== 'battle') run.templeOpening.progressAt = 0;
     if (run.aquaBoss && screen.type !== 'battle') {
       if (!battleMinimap()) run.aquaBoss = null;
       else {
@@ -6028,10 +6657,7 @@
       resetTempleMovement();
       resetVillageMovement();
       if (run.futureMotion) Object.assign(run.futureMotion, { attempts: 0, insideMs: 0 });
-      if (run.templeOpening) {
-        run.templeOpening.waitingAt = 0;
-        run.templeOpening.progressAt = 0;
-      }
+      if (run.templeOpening) run.templeOpening.progressAt = 0;
       const elapsed = performance.now() - run.pausedTime;
       if (run.pending && elapsed >= run.pending.expires) {
         if (run.pending.type === 'cards' && sameCardView(run.pending, screen)) {
@@ -6135,8 +6761,8 @@
     updateControls();
   });
   start.addEventListener('click', event => {
-    if (run || campPreset || document.hidden || !checkpointReady) return;
-    if (settings.dragonBattle() && !event.isTrusted) return;
+    if (run || soloSeries || campPreset || document.hidden || !checkpointReady) return;
+    if ((settings.dragonBattle() || settings.zakumBattle()) && !event.isTrusted) return;
     if (event.isTrusted) cancelHorntailRecording('已按下接續，座標未儲存。');
     if (offeredSoloRaidDeparture) {
       if (!event.isTrusted) return;
@@ -6144,13 +6770,13 @@
       if (departure?.room !== offeredSoloRaidDeparture.room || departure.button !== offeredSoloRaidDeparture.button) {
         return updateControls();
       }
-      if (departure.raid !== offeredSoloRaidDeparture.raid ||
-          rememberRaidDeparture(departure.button, true)?.soloRaid !== departure.raid) return updateControls();
-      requestedSoloRaidRooms.add(departure.room);
-      departure.button.click();
-      updateControls();
-      return report('已按「出發」，等待本場戰鬥畫面。');
+      const offeredDifficulty = offeredSoloRaidDeparture.difficulty;
+      if (departure.raid !== offeredSoloRaidDeparture.raid || departure.job !== offeredSoloRaidDeparture.job ||
+          departure.difficulty?.label !== offeredDifficulty?.label || departure.difficulty?.multiplier !== offeredDifficulty?.multiplier ||
+          departure.who !== offeredSoloRaidDeparture.who) return updateControls();
+      return beginSoloSeries(departure, performance.now());
     }
+    if (event.isTrusted && visible(document.querySelector('#hud .ih'))) soloSeriesNotice = null;
     if (raidBattle?.running) return report(raidBattle.cardsOnly ? cardsRunningStatus() : raidRunningStatus);
     if (tickRaid(performance.now(), true, event.isTrusted ? settings.displayedRaidJob() : undefined)) return;
     if (gamePaused()) return report('請關閉遊戲選單，再接續本場。', true);
@@ -6221,6 +6847,7 @@
   });
   autoResume.addEventListener('change', () => {
     candidate = null;
+    if (soloSeries) return;
     if (!settings.autoResume() && raidBattle && !raidBattle.ended && !raidBattle.stopped &&
         (raidBattle.cardsOnly ? raidBattle.automatic : settings.challengeBattle())) {
       stopRaid('已關閉本場自動接續。可按「接續本場」再啟用。');
@@ -6235,6 +6862,7 @@
   timingMode.addEventListener('change', saveTimingPreferences);
   hours.addEventListener('change', saveTimingPreferences);
   stop.addEventListener('click', () => {
+    if (soloSeries) return finishSoloSeries('已手動停止單人場次。');
     if (raidEntry?.soloEncounter) return stopSoloRaidDeparture(raidStoppedStatus);
     if (raidBattle?.cardsOnly) return stopRaid(cardsStoppedStatus);
     if (settings.raidCards()) {
@@ -6267,6 +6895,7 @@
     if (!run) updateControls();
   }, { signal: lifecycle.signal });
   window.addEventListener('pagehide', () => {
+    if (soloSeries) finishSoloSeries('已離開遊戲頁面，單人場次已停止。');
     cancelHorntailRecording('已離開遊戲畫面，座標未儲存。');
     cancelPresets('遊戲頁面已離開', false);
     pauseRun();
@@ -6321,6 +6950,10 @@
       if (active.pendingCastToggle?.name === skill) active.pendingCastToggle = null;
     }
     const button = event.target.closest?.('button,[role=button]');
+    if (soloSeries && button?.closest(`${raidRoomSelector}, #modal .rc-win, ${resultScreenSelector}`)) {
+      finishSoloSeries('已偵測到手動操作房間、寶箱或結算，單人場次已停止。');
+    }
+    if (!soloSeries && button?.matches('button.cv-go[data-act=start]')) soloSeriesNotice = null;
     if (button?.matches('button.cv-go[data-act=start]')) {
       const entry = rememberRaidDeparture(button);
       // 真人已出發，下一次助手點擊需重新辨識畫面，不能沿用房間的代按選項。
@@ -6359,6 +6992,14 @@
   }, { capture: true, signal: lifecycle.signal });
   window.addEventListener('keydown', event => {
     if (!event.isTrusted) return;
+    if (soloSeries && event.code === 'F8') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return finishSoloSeries('已按 F8 停止單人場次。');
+    }
+    if (soloSeries && event.key === 'Escape' && ['entering', 'returning'].includes(soloSeries.phase)) {
+      finishSoloSeries('已取消過場，單人場次已停止。');
+    }
     if (raidEntry?.soloEncounter) {
       if (event.code === 'F8') {
         event.preventDefault();
@@ -6376,9 +7017,13 @@
     const path = event.composedPath();
     const movementKey = direction && !path[0]?.closest?.('input,select,textarea,[contenteditable=true]');
     if (event.code === 'F8' || movementKey) cancelHorntailRecording('已中斷取樣，座標未儲存。');
-    const focusedSoloControl = raidBattle?.running && isSoloRaidBattle(raidBattle) && [start, stop, panelToggle, confirmPinkBean].includes(path[0]);
-    const manualDirection = movementKey && (!path.includes(host) || focusedSoloControl);
+    const focusedRaidControl = raidBattle?.running && !raidBattle.cardsOnly && settings.challengeBattle() &&
+      [start, stop, panelToggle, confirmPinkBean].includes(path[0]);
+    const manualDirection = movementKey && (!path.includes(host) || focusedRaidControl);
     if (manualDirection) playerArrows.add(event.code);
+    if (soloSeries?.phase === 'battle' && manualDirection) {
+      return finishSoloSeries('已偵測到手動走位，單人場次已停止。可按「接續本場」重新接手戰鬥。');
+    }
     if ((event.code === 'F8' || manualDirection) && !document.hidden && (raidScreenOwnsBattle(performance.now()) || settings.challengeBattle())) {
       if (raidBattle?.cardsOnly || settings.raidCards()) {
         if (event.code === 'F8' && (raidBattle?.cardsOnly || (!challengeEnded && visible(document.querySelector('#hud .ih'))))) {
@@ -6459,7 +7104,7 @@
     }
     if (run?.phase === 'battle' && battleOverlayPresent()) hold([]);
     if (raidBattle?.running && (!challengeMovementAllowed() || horntailCueChanged(raidBattle) ||
-        (!horntailGate.hidden && battleMinimap() !== raidBattle.motion?.canvas))) pauseChallengeMovement();
+        (isSoloRaidBattle(raidBattle) && raidBattle.motion?.canvas && battleMinimap() !== raidBattle.motion.canvas))) pauseChallengeMovement();
   }
   const challengeHudObserver = new MutationObserver(stopForBattleOverlay);
   const battleOverlays = new MutationObserver(stopForBattleOverlay);
@@ -6496,7 +7141,8 @@
     try {
       tick();
     } catch (error) {
-      if (campPreset) failCampPreset('讀取遊戲設定失敗，請確認目前畫面。');
+      if (soloSeries) finishSoloSeries('無法讀取遊戲畫面，單人場次已停止。');
+      else if (campPreset) failCampPreset('讀取遊戲設定失敗，請確認目前畫面。');
       else if (raidBattle?.cardsOnly) stopRaid('無法讀取副本選卡畫面，已停止。', true);
       else if (settings.challengeBattle()) stopRaid('無法讀取特殊副本畫面，已停止。', true);
       else if (run || (battleMinimap() && !checkpoint?.blocked)) {

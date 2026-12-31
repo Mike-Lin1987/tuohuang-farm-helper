@@ -20,6 +20,7 @@ const guard = { type: 'enemy', x: 540, y: 650 };
 const hint = (stage, down = 0) => `第 ${stage}／5 階段　神像 ${stage === down ? 0 : 100}%　倒 ${down}／${stage}`;
 const lateHint = '第 3／5 階段　神像 71%　倒 1／3';
 const huiQin = { type: 'boss', x: -540, y: -500 };
+const waitingForRoute = '等待可確認的安全路線，已停步。';
 
 async function withPage(browser, check, { mode = 'pinkbean-battle', autoResume = true, dpr = 1, raidPlanJob } = {}) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 800 }, deviceScaleFactor: dpr });
@@ -184,7 +185,7 @@ async function verifyPhases(browser) {
   await withPage(browser, async page => {
     await enter(page, { zoom: 1.55, size: 'large' });
     await near(page, guard);
-    await seeStatus(page, /已接近祭司守衛|等待可確認的皮卡啾戰鬥目標/u);
+    await seeStatus(page, /已接近祭司守衛|等待可確認的安全路線/u);
     await update(page, { hint: '祭司的儀式　第 1／3 波　剩 0 隻', entities: [guard] });
     await seeStatus(page, '等待皮卡啾下一階段');
     await quiet(page);
@@ -249,7 +250,7 @@ async function verifyMechanics(browser) {
 
     await signal(page, { pointer: { title: '寶座上的皮卡啾', marker: '癒' } });
     await update(page, { hint: '皮卡啾 89%', player: { x: 75, y: -235 }, entities: [] });
-    await seeStatus(page, '等待可確認的皮卡啾戰鬥目標');
+    await seeStatus(page, waitingForRoute);
     await quiet(page);
     await signal(page, { pointer: { title: '寶座上的皮卡啾', marker: '座' } });
     await seeStatus(page, '前往寶座上的皮卡啾');
@@ -262,7 +263,7 @@ async function verifyMechanics(browser) {
     await update(page, { player: { x: 0, y: 100 }, entities: [
       { type: 'ring', x: 350, y: 130 }, { type: 'enemy', x: -130, y: 255 },
     ] });
-    await seeStatus(page, '等待可確認的皮卡啾戰鬥目標');
+    await seeStatus(page, waitingForRoute);
     await quiet(page);
     for (const boss of [{ x: -470, y: -125 }, { x: 530, y: 160 }]) {
       await update(page, { entities: [{ type: 'boss', ...boss }, { type: 'ring', x: -120, y: 100 }] });
@@ -286,7 +287,7 @@ async function verifyMarkerSizes(browser) {
     await withPage(browser, async page => {
       await enter(page, { size });
       await update(page, { hint: hint(5), player: { x: 430, y: 0 }, entities: [{ type: '癒', x: 360, y: -640 }] });
-      await seeStatus(page, '等待可確認的皮卡啾戰鬥目標');
+      await seeStatus(page, waitingForRoute);
       await quiet(page, []);
       await update(page, { entities: [{ type: '癒', x: 0, y: -640 }] });
       await seeStatus(page, '前往治癒中的艾莉爾');

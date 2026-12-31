@@ -75,6 +75,7 @@
   const nestTrial = fixtureOptions.get('nest-trial');
   const warningTrial = fixtureOptions.get('warning-trial');
   const templeTrial = fixtureOptions.get('temple-trial');
+  const templeStallTrial = templeTrial === 'boss-route' && fixtureOptions.has('temple-stall');
   const templeBossTrial = templeTrial?.startsWith('boss-');
   const templeBossResume = templeBossTrial && !['boss-route', 'boss-pickup-opening'].includes(templeTrial);
   const templePickupTrial = templeTrial?.startsWith('boss-pickup');
@@ -1884,8 +1885,24 @@
     temple.marker = { ...temple.world };
     if (templeBossTrial) {
       temple.presses = 0;
+      temple.stalled = templeStallTrial;
       temple.wrongMap = templeTrial === 'boss-auto';
       battle.addEventListener('temple-replay', ({ detail }) => {
+        if (templeStallTrial) {
+          if (detail === 'release-stall') temple.stalled = false;
+          if (detail === 'ambiguous-player') Object.assign(temple, { hidePlayer: false, wrongMap: false, markerMode: 'double' });
+          if (detail === 'first-boss') startTempleEncounter(0);
+          if (detail === 'late-upgrade') {
+            const presses = temple.presses;
+            cards('本局等級提升！Lv. 3', [['瞬步連擊', '藍色強化', '', 0, 'Lv. 1 → 2'],
+              ['楓幣炸彈', '綠色強化', '', 0, 'Lv. 1 → 2'], ['千閃流派', '天賦', '瞬步連擊', 0, '啟用 Lv. 10（滿）']], name => {
+              if (temple.presses !== presses || [...keys].some(key => key.startsWith('Arrow'))) {
+                record('失敗：Lv. 3 選卡時仍有方向鍵');
+              }
+              record(`開場受阻升級 ${name}`);
+            });
+          }
+        }
         if (detail === 'lose-player') temple.hidePlayer = true;
         if (detail === 'wrong-map') {
           temple.hidePlayer = false;
@@ -1894,6 +1911,7 @@
         if (detail === 'restore-map') {
           temple.hidePlayer = false;
           temple.wrongMap = false;
+          if (templeStallTrial) temple.markerMode = null;
         }
         if (detail?.type === 'native-frame' && templeNative) {
           const mini = battle.querySelector('.ix-mini');
@@ -1967,7 +1985,7 @@
     } else if (templeTrial === 'early') {
       learn('迴旋斬');
     } else {
-      const name = templeTrial === 'manual' ? '手動起手測試' : '迴旋斬';
+      const name = templeStallTrial ? '瞬步連擊' : templeTrial === 'manual' ? '手動起手測試' : '迴旋斬';
       const showOpening = () => cards('選一個起手技能', [[name, '', '', 600]], learn);
       if (templeTrial === 'intro' || templeTrial === 'resume-intro') setTimeout(showOpening, 4700);
       else showOpening();
@@ -2846,7 +2864,7 @@
       const t = Math.max(0, Math.min(1, ((next.x - from.x) * x + (next.y - from.y) * y) / (x * x + y * y)));
       return Math.hypot(next.x - (from.x + t * x), next.y - (from.y + t * y)) <= (hallway % 2 ? 210 : 320);
     })) || (temple.encounter === 3 && Math.hypot((next.x - 3192) / 760, (next.y + 5202) / 560) <= 1);
-    if (passable && (templeTrial !== 'blocked' || world.y > -190)) temple.world = next;
+    if (passable && !temple.stalled && (templeTrial !== 'blocked' || world.y > -190)) temple.world = next;
     if (temple.replayDrop && Math.hypot(temple.world.x - temple.replayDrop.x, temple.world.y - temple.replayDrop.y) <= 62) {
       temple.replayDrop = null;
       gear = null;

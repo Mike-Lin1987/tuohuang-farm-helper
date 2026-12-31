@@ -1,6 +1,6 @@
-# 安裝拓荒之地刷圖助手 v0.3.00
+# 安裝拓荒之地刷圖助手 v0.3.01
 
-Chrome 和更新器顯示的 **0.3.0** 就是 v0.3.00。
+Chrome 和更新器顯示的 **0.3.1** 就是 v0.3.01。
 
 **使用前請留意帳號風險。** 開發者在 [2026 年 12 月 20 日的官方公告](https://discord.com/channels/1558863007164010648/1574271757592952924/1583878234007666749) 表明輔助掛機會遭封號。請只在獲准的環境中測試。
 
@@ -8,11 +8,11 @@ Chrome 和更新器顯示的 **0.3.0** 就是 v0.3.00。
 
 | 你的情況 | 使用方式 |
 | --- | --- |
-| 首次安裝，或想自行更新 | 下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.3.0/tuohuang-farm-helper-v0.3.0.zip)。 |
-| Windows 10／11，想讓電腦自動更新 | 下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.3.0/tuohuang-farm-helper-windows-v0.3.0.zip)，內含擴充功能、更新器及繁中說明。 |
+| 首次安裝，或想自行更新 | 下載 [Chrome 擴充功能 ZIP](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.3.1/tuohuang-farm-helper-v0.3.1.zip)。 |
+| Windows 10／11，想讓電腦自動更新 | 下載 [Windows 安裝包](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/download/v0.3.1/tuohuang-farm-helper-windows-v0.3.1.zip)，內含擴充功能、更新器及繁中說明。 |
 | Windows 已啟用更新器 | 確認 Chrome 載入下方的更新器管理路徑，等更新器下載後關閉所有 Chrome 程序。無須重裝。 |
 
-[正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.3.0) · [在 GitHub 閱讀本說明](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.3.0/INSTALL-zh-TW.md)
+[正式發布頁](https://github.com/Mike-Lin1987/tuohuang-farm-helper/releases/tag/v0.3.1) · [在 GitHub 閱讀本說明](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.3.1/INSTALL-zh-TW.md)
 
 ## 手動安裝或更新 Chrome 擴充功能
 
@@ -20,7 +20,7 @@ Chrome 和更新器顯示的 **0.3.0** 就是 v0.3.00。
 2. 在 Chrome 開啟 `chrome://extensions`，打開「開發人員模式」。
 3. 首次安裝請按「載入未封裝項目」，選擇包含 `manifest.json` 的內層資料夾。日後請保留這個資料夾。
 4. 更新既有版本時，將解壓後與 `manifest.json` 同層的 **8 個檔案**全部複製到原先載入的資料夾，覆蓋同名檔案。請一併更新 `commission.js`。回到擴充功能頁，按助手的「重新載入」。
-5. 確認版本為 **0.3.0**，再重新整理遊戲分頁。如果面板出現兩次，請停用重複載入的舊助手。
+5. 確認版本為 **0.3.1**，再重新整理遊戲分頁。如果面板出現兩次，請停用重複載入的舊助手。
 
 助手內「職業、技能與關卡」底部的「檢查並下載更新」只會下載手動安裝 ZIP。下載後仍須執行步驟 4、5。
 
@@ -37,7 +37,7 @@ Chrome 和更新器顯示的 **0.3.0** 就是 v0.3.00。
 
 更新器每 3 小時檢查 GitHub 最新正式版。下載並核對 SHA-256 後，若 Chrome 還在執行，更新器會暫存新版，每分鐘檢查一次能否套用。請先回到營地並儲存其他分頁的工作，再完全關閉 Chrome，包含背景程序。
 
-想立即檢查更新，請在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行第一行。待 Chrome 完全關閉並套用更新後，執行第二行確認已是 0.3.0，再開啟 Chrome。
+想立即檢查更新，請在解壓後的 Windows 安裝包目錄開啟 PowerShell，執行第一行。待 Chrome 完全關閉並套用更新後，執行第二行確認已是 0.3.1，再開啟 Chrome。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-Tuohuang.ps1 -Action Check
@@ -45,6 +45,18 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 ```
 
 若版本仍未更新，先確認 Chrome 載入的是更新器管理的資料夾。更新器只會更新這個目錄中的擴充功能。
+
+## 單人副本連打
+
+1. 在助手選擇「單人炎魔自動戰鬥」、「普通龍王自動戰鬥」或「普通皮卡啾自動戰鬥」。進入對應單人房，核對職業和難度。炎魔會沿用你選好的難度與倍率，龍王和皮卡啾只打普通。
+2. 設定「單人場次」（1～20 場，預設 1），按一次助手「開始」。確認進場後就計 1 場，倒下或時間到也算。通關時會選第一個可選的寶箱，開獎後按「收下」。
+3. 還有下一場才會按「回到房間」。副本、難度、本人或隊伍資訊不符，或出現免費額滿、用券、購買提示時會停止。最後一場留在結算頁。按 **F8** 可取消剩餘場次。
+
+想自己選通關寶箱，請手動從遊戲出發。炎魔單場可用「少林寺／炎魔自動戰鬥」，各模式的差異見[單人副本指定場次](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.3.1/README.md#單人副本指定場次)。
+
+## 時間神殿開場受阻
+
+開場走不動時，助手會先放開方向鍵，保留選卡和原倒數。地形與本人位置確認後會短步重試。請保持遊戲分頁、小地圖與牌面可見。若更新前已經停在「接續本場」，請核對角色和時間設定，再按一次「接續本場」。
 
 ## 更新後的進場倍率
 
@@ -65,6 +77,6 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\updater\Update-T
 - 開啟委託板後至少觀察 8 秒，可先交付已確認的物品。每次都會等待同格「再點一次」和完成標記。若頁面有錯誤、上交不明或鎖戒未確認，助手會停止販售。
 - 遊戲只顯示一件候選時，可能無法區分同名、同圖、同品階的不同裝備。若資料超過 8 秒仍未更新且沒有載入提示，仍可能漏交並賣掉委託品。
 - 按 F8 可停止。中斷後請先自行檢查委託與背包，再回營按「開始」。待核對記號只限同一分頁，另開分頁或清除網站資料時請重新核對。
-- 組隊或選擇「三王自動選卡」時由玩家走位。單人普通龍王及皮卡啾可使用各自的自動戰鬥模式。特殊副本的獎勵及結算由玩家自行處理。
+- 組隊或選擇「三王自動選卡」時，請自行走位、領獎與處理結算。單人三王連打不執行一般刷圖的販售及委託流程。
 
-更多職業、技能與路線設定請參閱 [操作說明](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.3.0/README.md)。
+更多職業、技能與路線設定請參閱 [操作說明](https://github.com/Mike-Lin1987/tuohuang-farm-helper/blob/v0.3.1/README.md)。
