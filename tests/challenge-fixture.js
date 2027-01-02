@@ -96,17 +96,18 @@
     context.fillStyle = 'rgba(255,255,255,.10)';
     if (!field.hideTerrain) drawTerrain(context, kind, opened);
     context.setTransform(1, 0, 0, 1, 0, 0);
-    const dot = (point, radius, color, outline = null, ring = false) => {
+    const dot = (point, radius, color, outline = null, ring = false, lineWidth = ring ? 1.6 : 1.2) => {
       const center = projected(point);
       context.beginPath();
-      context.arc(center.x, center.y, radius * ratio, 0, Math.PI * 2);
+      context.arc(center.x + (point.offsetX ?? 0) * ratio, center.y + (point.offsetY ?? 0) * ratio,
+        radius * ratio, 0, Math.PI * 2);
       if (!ring) {
         context.fillStyle = color;
         context.fill();
       }
       if (outline || ring) {
         context.strokeStyle = outline ?? color;
-        context.lineWidth = (ring ? 1.6 : 1.2) * ratio;
+        context.lineWidth = lineWidth * ratio;
         context.stroke();
       }
     };
@@ -129,9 +130,15 @@
       if (entity.type === 'orange-ring') dot(entity, 6, '#ff9a2e', null, true);
       if (entity.type === 'ally') dot(entity, 3.2, '#5ff0d8', 'rgba(0,0,0,.75)');
       if (entity.type === 'down') dot(entity, 3.2, '#9aa4ae', 'rgba(0,0,0,.75)');
-      if (entity.type === 'white') dot(entity, 3, 'white', 'rgba(0,0,0,.75)');
+      if (entity.type === 'white') dot(entity, entity.radius ?? 3, entity.color ?? 'white', 'rgba(0,0,0,.75)');
+      if (entity.type === 'potion') {
+        const { offsetX = 0, offsetY = 0 } = entity;
+        dot(entity, 4, 'rgba(12,16,24,.85)', 'rgba(255,255,255,.95)', false, 1.05);
+        dot({ ...entity, offsetX: offsetX - 0.55, offsetY: offsetY - 1.25 }, 1.34, '#b1bdac');
+        dot({ ...entity, offsetX: offsetX + 0.3, offsetY: offsetY + 0.6 }, 1.6, '#be2528');
+      }
     }
-    if (player) dot(player, 3, 'white', 'rgba(0,0,0,.75)');
+    if (player) dot(player, field.playerRadius, 'white', 'rgba(0,0,0,.75)');
     if (warning && player) paintWarning(warning, player);
     field.lastPaint = time;
   }
@@ -157,7 +164,8 @@
     const { canvas } = field;
     const css = size === 'small' ? [132, 104] : size === 'normal' ? [168, 132] : [236, 171];
     const dpr = Math.min(2, window.devicePixelRatio);
-    field.ratio = dpr * (['horntail', 'pinkbean'].includes(field.kind) ? Math.min(zoom, 1.3 * zoom ** 0.4) : zoom ** 0.4);
+    const currentPaintScale = field.currentPaintScale || ['horntail', 'pinkbean'].includes(field.kind);
+    field.ratio = dpr * (currentPaintScale ? Math.min(zoom, 1.3 * zoom ** 0.4) : zoom ** 0.4);
     for (const [index, axis] of ['width', 'height'].entries()) {
       canvas[axis] = Math.round(css[index] * dpr * zoom);
       canvas.style[axis] = css[index] + 'px';
@@ -222,7 +230,7 @@
 
   function battle(kind, options = {}) {
     const { wave = '準備', zoom = 1, size = 'small', player = { x: 0, y: 760 }, entities = [], opened = 0,
-      warning = null, speed = 715, hideTerrain = false, zoomControls, ...hud } = options;
+      warning = null, speed = 715, hideTerrain = false, zoomControls, playerRadius = 3, currentPaintScale = false, ...hud } = options;
     raidFixture.battle(hud);
     held.clear();
     if (kind === 'shaolin') {
@@ -234,7 +242,7 @@
     }
     const canvas = document.querySelector('.ix-mini canvas');
     field = { kind, canvas, player, entities, opened, warning, hideTerrain, context: canvas.getContext('2d'), walkable: terrain(kind, opened),
-      blocked: 0, speed, lastPaint: 0, onMove: null, gate: null, warps: 0, postWarpPulses: 0 };
+      blocked: 0, speed, playerRadius, currentPaintScale, lastPaint: 0, onMove: null, gate: null, warps: 0, postWarpPulses: 0 };
     dimensions(zoom, size);
     if (zoomControls) addZoomControls(zoom, size, zoomControls);
     paint();

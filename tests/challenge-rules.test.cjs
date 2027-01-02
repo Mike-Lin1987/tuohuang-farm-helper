@@ -52,6 +52,74 @@ test('挑戰階段處理繁中標點及逗號，關閉的炎魔通道無法以�
   assert.deepEqual(rules.skillSuggestions.拳霸.slice(-2).map(rules.skillName), ['衝擊拳', '閃.連殺']);
 });
 
+test('炎魔貼近閉門的側牆時，仍有安全的回中方向', () => {
+  for (const [phase, x, y] of [['first', -360, 2140], ['second', 440, 1310], ['totems', -390, 540]]) {
+    const player = { x, y };
+    const route = rules.zakumNorthObjective(phase, player);
+    assert.ok(rules.challengeMovement(route, player).includes(x < 0 ? 'ArrowRight' : 'ArrowLeft'), phase);
+  }
+  const nearGate = { x: 0, y: 2175 };
+  assert.deepEqual(rules.challengeMovement(rules.zakumNorthObjective('first', nearGate), nearGate), []);
+});
+
+test('炎魔往北走位在開門近側先橫移，通過後不因舊提示折返', () => {
+  for (const [phase, entry, exit] of [['gate1', 2130, 1700], ['gate2', 1310, 865], ['gate3', 540, 110]]) {
+    const objective = player => rules.challengeObjective('zakum', phase, player, [], false, null, { northward: true });
+    const player = { x: 55, y: entry + 28 };
+    assert.deepEqual(rules.challengeMovement(objective(player), player), ['ArrowLeft'], phase);
+    const beyond = { x: 150, y: exit - 40 };
+    assert.deepEqual(rules.challengeMovement(objective(beyond), beyond), [], phase);
+  }
+});
+
+test('炎魔由本人位置確認通過第三道門後，即使提示殘留仍可避開熔岩', () => {
+  const insideAltar = { x: 0, y: 110 };
+  const inPassage = { x: 0, y: 380 };
+  const route = player => rules.challengeObjective('zakum', 'gate3', player, [], true, null, { northward: true });
+  assert.equal(route(insideAltar).reason, 'lava');
+  assert.equal(route(inPassage).reason, 'gate');
+  assert.equal(rules.challengeObjective('zakum', 'gate3', insideAltar, [], true).reason, 'gate');
+});
+
+test('炎魔的五個戰鬥區各自接受合法站位，拒絕未知和越界座標', () => {
+  const stands = {
+    first: { x: 0, y: 2460 }, second: { x: 140, y: 1600 }, totems: { x: -180, y: 790 },
+    altar: { x: 0, y: -290 }, humanoid: { x: 460, y: -540 },
+  };
+  for (const [stage, point] of Object.entries(stands)) assert.deepEqual(rules.zakumPoint(`stand:${stage}`, point), point);
+  assert.equal(rules.zakumPoint('stand:second', stands.first), null);
+  assert.equal(rules.zakumPoint('stand:altar', { x: 0, y: -580 }), null, '祭壇中央的空白區不可站');
+  assert.equal(rules.zakumPoint('stand:altar', { x: 0, y: '120' }), null);
+  assert.equal(rules.zakumPoint('stand:humanoid', { x: Infinity, y: -540 }), null);
+  assert.equal(rules.zakumPoint('constructor', stands.humanoid), null);
+});
+
+test('炎魔三道門的中繼只能放在來源區，通過路點或踏進通道後繼續前往原出口', () => {
+  const gates = [
+    ['gate1', { x: 180, y: 2350 }, { x: -210, y: 2450 }, 2130, 1700],
+    ['gate2', { x: 155, y: 1515 }, { x: -210, y: 1600 }, 1310, 865],
+    ['gate3', { x: 180, y: 730 }, { x: -210, y: 880 }, 540, 110],
+  ];
+  for (const [phase, point, start, entry, exit] of gates) {
+    const id = `gate:${phase}`;
+    const path = rules.challengeObjective('zakum', phase, start, []);
+    assert.deepEqual(rules.zakumPoint(id, point), point);
+    const route = rules.zakumRecordedObjective(id, point, path, start);
+    assert.equal(route.recorded, true);
+    assert.deepEqual(route.waypoint, point);
+    assert.deepEqual(route.goal, path.goal);
+    assert.equal(rules.zakumPoint(id, { x: 0, y: entry + 40 }), null, '中繼不可貼近門口');
+    assert.equal(rules.zakumPoint(id, { x: 0, y: exit }), null, '出口位於下一區');
+    for (const position of [point, { x: 0, y: entry - 35 }, { x: 0, y: exit }]) {
+      const current = rules.challengeObjective('zakum', phase, position, []);
+      assert.equal(rules.zakumRecordedObjective(id, point, current, position), null);
+    }
+  }
+  const position = { x: 0, y: 2450 };
+  const closed = rules.challengeObjective('zakum', 'first', position, []);
+  assert.equal(rules.zakumRecordedObjective('gate:gate1', gates[0][1], closed, position), null);
+});
+
 test('皮卡啾階段只接受正確的波數、分母、狀態及過場', () => {
   assert.deepEqual(rules.pinkBeanCue('祭司的儀式　第 2／3 波　剩 8 隻'), {
     phase: 'ritual', wave: 2, remaining: 8, controlled: false,
@@ -108,6 +176,60 @@ test('只在普通皮卡啾辨識壓在藥水環上的唯一實心白點', () =>
   data.fill(0);
   draw(32, 29, 2.13, white);
   assert.equal(locate('pinkbean'), null, '沒有深色描邊的白色雜點');
+});
+
+test('單人炎魔從密集藥水白環辨識唯一清楚的本人白點', () => {
+  const width = 126, height = 106;
+  const white = [255, 255, 255, 255];
+  const player = { x: 32, y: 29 };
+  for (const ratio of [1.25, 1.6, 1.99, 2.1]) {
+    const data = new Uint8ClampedArray(width * height * 4);
+    const draw = (cx, cy, radius, color, inner = 0, clip = Infinity) => {
+      for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) {
+        const dx = (x + 0.5) / ratio - cx;
+        const distance = Math.hypot(dx, (y + 0.5) / ratio - cy);
+        if (distance <= radius && distance >= inner && dx <= clip) data.set(color, 4 * (y * width + x));
+      }
+    };
+    const rings = () => {
+      data.fill(0);
+      for (const [dx, dy] of [[-10.1, -2.2], [-3.6, -1.2], [-3, 2], [5.6, -3.1], [2, 6.8], [0, 0]]) {
+        const x = player.x + dx, y = player.y + dy;
+        draw(x, y, 4.6, [12, 16, 24, 209]);
+        draw(x, y, 4.6, white, 3.55);
+        draw(x, y, 1.75, [255, 90, 110, 255]);
+      }
+    };
+    const mark = (x, y, core = white, clip = Infinity) => {
+      draw(x, y, 3.65, [0, 0, 0, 225]);
+      draw(x, y, 2.13, core, 0, clip);
+    };
+    const locate = (combat = 'zakum') => rules.analyzeMinimap({ width, height, data }, null, ratio, false, undefined,
+      {}, true, true, false, combat).player;
+
+    rings();
+    assert.equal(locate(), null, `沒有本人時不誤認藥水環，倍率 ${ratio}`);
+    mark(player.x, player.y, [255, 255, 255, 155]);
+    assert.equal(locate(), null, `沒有清楚實心白點，倍率 ${ratio}`);
+    mark(player.x, player.y);
+    const found = locate();
+    assert.ok(found && Math.hypot(found.x * width / ratio - player.x, found.y * height / ratio - player.y) < 0.6,
+      `辨識被遮住的本人圓心，倍率 ${ratio}`);
+    assert.equal(locate(true), null, `舊戰鬥仍用原辨識，倍率 ${ratio}`);
+    mark(48, 26);
+    assert.equal(locate(), null, `同時存在第二個白點，倍率 ${ratio}`);
+    rings();
+    mark(48, 26);
+    assert.ok(locate(), `另一顆白點原本可單獨辨識，倍率 ${ratio}`);
+    mark(player.x, player.y, white, 1.15);
+    assert.equal(locate(), null, `遠處有不完整但仍像本人的白點，倍率 ${ratio}`);
+    rings();
+    mark(player.x, player.y, white, 1.15);
+    assert.equal(locate(), null, `只有不完整的白點也維持停步，倍率 ${ratio}`);
+    data.fill(0);
+    draw(player.x, player.y, 2.13, white);
+    assert.equal(locate(), null, `沒有描邊的白色雜點，倍率 ${ratio}`);
+  }
 });
 
 test('皮卡啾依當階段存活的神像、白石台與本體選位，無可靠目標就停', () => {

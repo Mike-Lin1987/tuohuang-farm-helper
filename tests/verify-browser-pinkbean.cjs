@@ -9,7 +9,7 @@ const fixture = pathToFileURL(join(__dirname, 'challenge-fixture.html')).href + 
 const panel = page => page.locator('#tuohuang-farm-controls');
 const status = page => panel(page).getByRole('status');
 const start = page => panel(page).locator('#start');
-const confirmSolo = page => panel(page).getByRole('button', { name: '確認本場為單人普通', exact: true });
+const confirmSolo = page => panel(page).getByRole('button', { name: '確認本場職業', exact: true });
 const events = page => page.locator('#events').textContent();
 const state = page => page.evaluate(() => challengeFixture.state());
 const update = (page, options) => page.evaluate(options => challengeFixture.update(options), options);
@@ -306,10 +306,17 @@ function flipMode(page) {
   });
 }
 
+function useCardsMode(page) {
+  return panel(page).locator('#farm-mode').evaluate(mode => {
+    mode.value = 'raid-cards';
+    mode.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
 async function verifyRevokedMode(browser) {
   for (const boundary of ['afterDeparture', 'duringLoad']) {
     await withPage(browser, async page => {
-      await enter(page, { loader: 'native', [boundary]: flipMode });
+      await enter(page, { loader: 'native', [boundary]: useCardsMode });
       await opening(page);
       await seeEvent(page, '自動 究極突刺');
       await seeStatus(page, '請自行走位');
@@ -326,7 +333,7 @@ async function verifyRevokedMode(browser) {
         mode.dispatchEvent(new Event('change', { bubbles: true }));
       }
     }));
-    await seeStatus(page, '請自行走位');
+    await seeStatus(page, '已停止本場自動戰鬥');
     assert.equal((await arrows(page)).length, 1);
     await quiet(page);
   });
@@ -339,9 +346,10 @@ async function verifyRevokedMode(browser) {
     });
     await seeStatus(page, '自動戰鬥已暫停');
     const before = await arrows(page);
-    await flipMode(page);
+    await useCardsMode(page);
     await page.evaluate(() => document.querySelector('.u2-scr-pause').remove());
     await opening(page);
+    await start(page).click();
     await seeEvent(page, '自動 究極突刺');
     await seeStatus(page, '請自行走位');
     await quiet(page, before);
@@ -361,8 +369,8 @@ async function verifyRevokedMode(browser) {
     } });
     await opening(page);
     await seeEvent(page, '自動 究極突刺');
-    await seeStatus(page, '請自行走位');
-    await quiet(page, []);
+    await seeEvent(page, '自動 keydown Arrow');
+    assert.doesNotMatch(await events(page), /自動 出發/u);
   });
 
   await withPage(browser, async page => {
@@ -377,20 +385,18 @@ async function verifyRevokedMode(browser) {
     await enter(page, { stage: null });
     await opening(page);
     await seeEvent(page, '自動 究極突刺');
-    await seeStatus(page, '請自行走位');
-    await quiet(page, []);
+    await seeEvent(page, '自動 keydown Arrow');
+    assert.doesNotMatch(await events(page), /自動 出發/u);
     await enter(page);
     await seeStatus(page, '前往祭司守衛');
   });
-  console.log('房間、原生讀取、遊戲暫停及跨分頁模式切換撤銷本場走位；重載與儲存值無法取回，重新親自出發可取得');
+  console.log('純選卡模式不走位，停止後切換可手動接續；當前模式辨識完整後可接手手動場');
 }
 
 async function verifyRejected(browser) {
   const rejected = [
     { stage: '皮卡啾・煉獄', loadingStage: '皮卡啾・煉獄', loader: 'native' },
-    { stage: null, loader: 'native' }, { stage: null }, { solo: false }, { roster: true }, { trusted: false },
-    { party: true }, { loader: 'native', loadingParty: true }, { loader: 'native', loadingJob: '暗影神偷' },
-    { loader: 'native', loadingStage: '皮卡啾・困難' }, { loader: 'native', replaceRoot: true },
+    { loader: 'native', loadingJob: '暗影神偷' }, { loader: 'native', loadingStage: '皮卡啾・困難' },
     { liveJob: '暗影神偷' },
   ];
   for (const options of rejected) {
@@ -403,6 +409,16 @@ async function verifyRejected(browser) {
       assert.deepEqual((await state(page)).player, spawn);
     });
   }
+  for (const options of [{ stage: null, loader: 'native' }, { stage: null }, { solo: false }, { roster: true },
+    { trusted: false }, { party: true }, { loader: 'native', loadingParty: true }, { loader: 'native', replaceRoot: true }]) {
+    await withPage(browser, async page => {
+      await enter(page, options);
+      await opening(page);
+      await seeEvent(page, '自動 究極突刺');
+      await seeEvent(page, '自動 keydown Arrow');
+      assert.equal(((await events(page)).match(/自動 出發/gu) ?? []).length, options.trusted === false ? 1 : 0);
+    });
+  }
   await withPage(browser, async page => {
     await enter(page, { loader: 'native' });
     await opening(page);
@@ -411,7 +427,7 @@ async function verifyRejected(browser) {
     await seeStatus(page, '請自行走位');
     await quiet(page, []);
   }, { mode: 'raid-cards' });
-  console.log('非普通、無出發、中途、程式點擊、組隊、房間與載入矛盾、讀取根替換、職業矛盾及共用模式皆只選卡');
+  console.log('房間和讀取中的明確矛盾仍只選卡，場內可自行核對時接續走位');
 }
 
 async function verifyLateParty(browser) {
@@ -426,22 +442,19 @@ async function verifyLateParty(browser) {
     await page.evaluate(() => {
       document.querySelector('#hud .ih').insertAdjacentHTML('beforeend', '<div class="ix-team">隊伍</div>');
     });
-    await compact.filter({ hasText: /^選卡中$/u }).waitFor({ timeout: 2300 });
-    assert.equal(await start(page).textContent(), '自動選卡中');
+    await compact.filter({ hasText: /^戰鬥中$/u }).waitFor({ timeout: 2300 });
+    assert.equal(await start(page).textContent(), '自動戰鬥中');
     await page.evaluate(() => document.querySelector('.ix-team').remove());
-    await quiet(page);
-    assert.equal(await compact.textContent(), '選卡中');
-    assert.equal(await start(page).textContent(), '自動選卡中');
+    assert.equal(await compact.textContent(), '戰鬥中');
+    assert.equal(await start(page).textContent(), '自動戰鬥中');
     await toggle.click();
-    await seeStatus(page, '組隊自動選卡中');
     await page.keyboard.press('F8');
-    await seeStatus(page, '本場自動選卡已停止');
+    await seeStatus(page, '已按 F8');
     assert.equal(await start(page).textContent(), '接續本場');
     await start(page).click();
-    await seeStatus(page, '組隊自動選卡中');
-    await quiet(page);
+    await start(page).filter({ hasText: '自動戰鬥中' }).waitFor({ timeout: 2300 });
   });
-  console.log('夜使者場中出現隊伍訊號時放鍵，完整與縮小面板同步顯示選卡，F8 及接續仍可用');
+  console.log('夜使者場中出現隊員仍可走位，完整與縮小面板同步，F8 及接續照常');
 }
 
 async function verifyProtection(browser) {
@@ -471,14 +484,12 @@ async function verifyProtection(browser) {
     await page.evaluate(() => {
       document.querySelector('#hud .ih').insertAdjacentHTML('beforeend', '<div class="ix-comm" hidden></div>');
     });
-    await seeStatus(page, '請自行走位');
+    assert.equal(await start(page).textContent(), '自動戰鬥中');
     await page.evaluate(() => document.querySelector('.ix-comm').remove());
-    await quiet(page);
     await opening(page);
     await seeEvent(page, '自動 究極突刺');
-    await quiet(page);
     await page.keyboard.press('F8');
-    await seeStatus(page, '本場自動選卡已停止');
+    await seeStatus(page, '已按 F8');
     const previous = await events(page);
     await page.evaluate(() => raidFixture.cards('本局等級提升！Lv. 2', [{ name: '究極突刺', level: 'Lv. 1 → 2' }]));
     await quiet(page);
@@ -549,7 +560,7 @@ async function verifyProtection(browser) {
     assert.equal(await events(page), after);
     assert.doesNotMatch(after, /自動 (?:開啟寶箱|收下|回到獵人營地|出發)/u);
   });
-  console.log('F8、手動走位、可接續、晚到隊伍降級、選卡、地形／白點／階段遺失、控制、暫停、死亡、觀戰及結算');
+  console.log('F8、手動走位、接續、通訊、選卡、地形／白點／階段遺失、控制、暫停、死亡、觀戰及結算');
 }
 
 function offerPhoenix(page) {
@@ -581,11 +592,6 @@ async function verifyInBattleConfirmation(browser) {
     await quiet(page, []);
     await confirmSolo(page).waitFor({ state: 'hidden' });
     await update(page, { hint: lateHint });
-    await confirmSolo(page).waitFor();
-    assert.equal(await start(page).textContent(), '自動選卡中');
-    await confirmSolo(page).evaluate(button => button.click());
-    await quiet(page, []);
-    await confirmSolo(page).click();
     await seeStatus(page, '普通皮卡啾 · 箭神');
     assert.equal(await start(page).textContent(), '自動戰鬥中');
     await confirmSolo(page).waitFor({ state: 'hidden' });
@@ -595,16 +601,18 @@ async function verifyInBattleConfirmation(browser) {
     await quiet(page);
     const before = await arrows(page);
     await start(page).click();
-    await seeStatus(page, '請自行走位');
-    await quiet(page, before);
+    await page.waitForFunction(count => (document.getElementById('events').textContent.match(/自動 keydown Arrow/gu) ?? []).length > count, before.length);
+    await page.keyboard.press('F8');
+    await quiet(page);
+    const stopped = await arrows(page);
     await page.evaluate(() => raidFixture.camp());
     await page.waitForTimeout(300);
     await enter(page, { stage: null });
     await opening(page);
-    await seeEvent(page, '自動 究極突刺');
-    await quiet(page, before);
+    await quiet(page, stopped);
+    assert.doesNotMatch(await events(page), /自動 究極突刺/u);
   });
-  console.log('本場先依識別出的技能選卡，可信確認才開始走位，F8 停止，下一場無自動走位資格');
+  console.log('皮卡啾等關卡到位才開始走位，F8 後手動接續，停止紀錄不因營地過場消失');
 }
 
 async function verifyManualPlan(browser) {
@@ -653,12 +661,13 @@ async function verifyRoomStart(browser) {
 
 async function verifyRoomStartBoundaries(browser) {
   const rooms = [
-    { stage: '皮卡啾・困難 × 1.5' }, { stage: '皮卡啾・普通 × 2' }, { solo: false }, { roster: true },
+    { stage: '皮卡啾・困難 × 1.5' }, { stage: '皮卡啾・普通 × 2' }, { solo: false }, { wait: true },
     { stage: '闇黑龍王・普通 × 1' }, { job: '' }, { mode: 'raid-cards' }, { overlay: true }, { duplicate: true },
   ];
   for (const options of rooms) {
     await withPage(browser, async page => {
       await prepareRoom(page, options);
+      if (options.wait) await page.locator('.cv-go').evaluate(button => button.classList.add('wait'));
       if (options.overlay) await page.evaluate(() => raidFixture.reward());
       if (options.duplicate) await page.evaluate(() => {
         const button = document.querySelector('.cv-go');
@@ -676,7 +685,7 @@ async function verifyRoomStartBoundaries(browser) {
     await page.evaluate(() => {
       const host = document.getElementById('tuohuang-farm-controls');
       host.shadowRoot.getElementById('start').addEventListener('pointerdown', () => {
-        document.querySelector('.cv-cards').insertAdjacentHTML('beforeend', '<button data-who="late">隊友</button>');
+        document.querySelector('.cv-go > small').textContent = '等待隊友';
       }, { once: true });
     });
     await start(page).click();
@@ -695,22 +704,22 @@ async function verifyRoomStartBoundaries(browser) {
     assert.equal(await events(page), '自動 出發\n');
     await start(page).click();
     await seeEvent(page, '自動 究極突刺');
-    await quiet(page, []);
+    await seeEvent(page, '自動 keydown Arrow');
   });
-  console.log('錯房、非普通、倍率、隊友、身份不明、遮擋、重複控制及共用模式不代按；等載入時 F8 照常停止');
+  console.log('錯房、非普通、倍率、等待按鈕、本人不明、遮擋、重複控制及純選卡模式不代按；讀取時也可用 F8 停止');
 }
 
 async function verifyExpiredDeparture(browser) {
   const interrupted = [
-    async page => page.waitForTimeout(12_150),
-    async page => {
+    { interrupt: async page => page.waitForTimeout(12_150) },
+    { wrongRoom: true, interrupt: async page => {
       await prepareRoom(page, { stage: '闇黑龍王・普通 × 1' });
       await page.waitForTimeout(300);
       await page.evaluate(() => raidFixture.camp());
-    },
-    async page => page.keyboard.press('Escape'),
+    } },
+    { interrupt: async page => page.keyboard.press('Escape') },
   ];
-  for (const interrupt of interrupted) {
+  for (const { interrupt, wrongRoom } of interrupted) {
     await withPage(browser, async page => {
       await enter(page, { job: '箭神', liveJob: '', skills: ['暴風神射'], afterDeparture: async () => {
         await page.evaluate(() => raidFixture.camp());
@@ -719,16 +728,19 @@ async function verifyExpiredDeparture(browser) {
       } });
       await offerPhoenix(page);
       await seeEvent(page, '自動 鳳凰');
-      await seeStatus(page, '請自行走位');
-      await quiet(page, []);
+      if (wrongRoom) {
+        await seeStatus(page, '本場副本資訊矛盾');
+        await quiet(page, []);
+      } else await seeEvent(page, '自動 keydown Arrow');
+      assert.doesNotMatch(await events(page), /自動 出發/u);
     });
   }
-  console.log('出發逾時、換房或取消過場後，之後的戰鬥仍可辨識技能選卡，零方向鍵');
+  console.log('當出發紀錄逾時或過場取消，場內仍可獨立核對本人；已知換成別王仍停步');
 }
 
 async function verifyConfirmationBlocks(browser) {
-  const entries = [{ stage: '皮卡啾・困難' }, { stage: '皮卡啾・普通 × 2' }, { roster: true },
-    { loader: 'native', loadingParty: true }, { liveJob: '暗影神偷' }, { loader: 'native', loadingJob: '暗影神偷' },
+  const entries = [{ stage: '皮卡啾・困難' }, { stage: '皮卡啾・普通 × 2' }, { roster: true, walks: true },
+    { loader: 'native', loadingParty: true, walks: true }, { liveJob: '暗影神偷' }, { loader: 'native', loadingJob: '暗影神偷' },
     { loader: 'native', loadingStage: '闇黑龍王・普通' }, { stage: '皮卡啾・困難', campGap: true }];
   for (const options of entries) {
     await withPage(browser, async page => {
@@ -736,6 +748,11 @@ async function verifyConfirmationBlocks(browser) {
         await page.evaluate(() => raidFixture.camp());
         await page.waitForTimeout(650);
       } : undefined });
+      if (options.walks) {
+        await seeEvent(page, '自動 keydown Arrow');
+        await confirmSolo(page).waitFor({ state: 'hidden' });
+        return;
+      }
       await seeStatus(page, '請自行走位');
       await confirmSolo(page).waitFor({ state: 'hidden' });
       await flipMode(page);
@@ -744,37 +761,34 @@ async function verifyConfirmationBlocks(browser) {
     });
   }
   await withPage(browser, async page => {
-    await enter(page, { stage: null });
+    await enter(page, { stage: null, liveJob: '', skills: [] });
     await confirmSolo(page).waitFor();
     await page.evaluate(() => {
       document.querySelector('#hud .ih').insertAdjacentHTML('beforeend', '<div class="ix-team">隊友</div>');
     });
-    await confirmSolo(page).waitFor({ state: 'hidden' });
+    await confirmSolo(page).waitFor();
+    await confirmSolo(page).click();
+    await seeEvent(page, '自動 keydown Arrow');
     await page.evaluate(() => document.querySelector('.ix-team').remove());
     await page.keyboard.press('F8');
-    await flipMode(page);
-    await start(page).click();
-    await confirmSolo(page).waitFor({ state: 'hidden' });
-    await quiet(page, []);
+    await quiet(page);
   });
   await withPage(browser, async page => {
     await enter(page, { stage: null });
     await page.evaluate(() => challengeFixture.onMove(() => {
       challengeFixture.onMove(null);
       const hud = document.querySelector('#hud .ih');
-      hud.insertAdjacentHTML('beforeend', '<div class="ix-team">隊友</div>');
+      hud.insertAdjacentHTML('beforeend', '<div class="ix-spec">觀戰中</div>');
     }));
-    await confirmSolo(page).click();
     await seeEvent(page, /自動 keydown Arrow/u);
-    await seeStatus(page, '組隊自動選卡中');
+    await seeStatus(page, '觀戰中');
     assert.equal((await arrows(page)).length, 1);
-    await page.evaluate(() => document.querySelector('.ix-team').remove());
     await confirmSolo(page).waitFor({ state: 'hidden' });
     await quiet(page);
   });
   for (const blocker of ['pause', 'death']) {
     await withPage(browser, async page => {
-      await enter(page, { stage: null });
+      await enter(page, { stage: null, liveJob: '', skills: [] });
       await confirmSolo(page).waitFor();
       await confirmSolo(page).evaluate((button, blocker) => {
         button.addEventListener('pointerdown', () => {
@@ -789,7 +803,7 @@ async function verifyConfirmationBlocks(browser) {
       await quiet(page, []);
     });
   }
-  console.log('已知非普通或矛盾資訊跨模式持續阻止確認，且隊友移動中進場立即放鍵');
+  console.log('已知難度及身份矛盾跨模式仍阻止走位，隊員不影響本人核對，觀戰及操控遮罩會放鍵');
 }
 
 const scenarios = { native: verifyNative, phases: verifyPhases, mechanics: verifyMechanics, 'marker-sizes': verifyMarkerSizes,

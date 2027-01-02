@@ -263,10 +263,12 @@
     const amount = selected.length ? resultNumber(amountText?.[1]) : 0;
     if (selected.length) {
       const count = resultNumber(label.match(/^賣出\s*([\d,，]+)\s*件$/u)?.[1]);
-      if (!amount || off || (armed ? label !== '再按一次確定' : count !== selected.length)) return null;
+      if (amount === null || off || (armed ? label !== '再按一次確定' : count !== selected.length)) return null;
+      if (amount === 0 && (armed || summary.querySelectorAll('b').length !== 1 ||
+          !/^\+\s*0$/u.test(summary.textContent.trim()))) return null;
     } else if (!off || armed || priced || summary.textContent.trim() !== '點格子打勾' || label !== '賣出') return null;
 
-    return { quality, submit, candidates, selected, amount, armed };
+    return { quality, submit, summary, priced, candidates, selected, amount, armed };
   }
 
   function sameResultEquipment(before, after) {

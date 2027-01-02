@@ -11,21 +11,21 @@ const cue = '再點一次就移除這張；想選卡請按「取消移除」';
 async function openRemovalHand(page, mode, scenario) {
   const excluded = scenario.startsWith('excluded-');
   const job = excluded ? '拳霸' : '英雄';
-  await page.addInitScript(({ challenge, job }) => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
+  await page.addInitScript(({ challenge, excluded, job }) => localStorage.setItem('tuohuang-farm-settings', JSON.stringify({
     mode: challenge ? 'challenge-battle' : 'normal', job, autoResume: false, movement: 'stationary-no-pickup',
-    plans: { 英雄: { opening: '究極突刺', skills: ['無雙劍舞'], removeSkills: ['虎咆哮', '迅捷反擊', '究極突刺', '無雙劍舞'] } },
-  })), { challenge: mode !== 'normal', job });
+    ...(excluded && !challenge ? { movement: 'patrol', movementByJob: { shared: 'stationary-no-pickup', 拳霸: 'patrol' } } : {}),
+    plans: {
+      英雄: { opening: '究極突刺', skills: ['無雙劍舞'], removeSkills: ['虎咆哮', '迅捷反擊', '究極突刺', '無雙劍舞'] },
+      ...(excluded ? { 拳霸: { opening: '閃.連殺', secondOpening: '元氣彈', thirdOpening: '巨彈碾壓', fourthOpening: '旋風連殺',
+        skills: ['颱風眼', '元氣彈', '巨彈碾壓', '旋風連殺', '閃.連殺'], removeSkills: ['衝擊拳', '魔龍降臨'] } } : {}),
+    },
+  })), { challenge: mode !== 'normal', excluded, job });
   await page.goto(`${fixture}?case=camp`);
   if (excluded) {
     const panel = page.locator('#tuohuang-farm-controls');
-    await panel.getByText('職業、技能與關卡', { exact: true }).click();
-    await panel.locator('#farm-job').selectOption(job);
-    await panel.getByLabel('拳霸流派', { exact: true }).selectOption('巨彈打王');
-    await panel.getByRole('button', { name: '套用推薦', exact: true }).click();
-    assert.match(await panel.locator('#farm-build-preview').textContent(), /已套用 · 巨彈打王/u);
-    const removals = await page.evaluate(job => JSON.parse(localStorage.getItem('tuohuang-farm-settings')).plans[job].removeSkills, job);
+    await panel.waitFor();
+    const removals = await panel.locator('#farm-removal select').evaluateAll(choices => choices.map(choice => choice.value));
     assert.deepEqual(removals, ['衝擊拳', '魔龍降臨']);
-    await panel.getByText('職業、技能與關卡', { exact: true }).click();
   }
   await page.evaluate(({ mode, scenario, cue, excluded, job }) => {
     const { battle } = globalThis.raidFixture;

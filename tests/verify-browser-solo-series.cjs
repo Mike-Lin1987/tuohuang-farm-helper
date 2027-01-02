@@ -32,6 +32,7 @@ async function replay(kind, verify, options = {}) {
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(2400);
   try {
+    if (options.clock) await page.clock.install();
     const raid = { ...raids[kind], job: options.job ?? raids[kind].job };
     await page.addInitScript(({ mode, job, autoResume, plans }) => {
       localStorage.setItem('tuohuang-farm-settings', JSON.stringify({ mode, job, autoResume, plans }));
@@ -57,8 +58,14 @@ function openRoom(page, raid, options = {}) {
       const badge = free > 0 ? `今天剩 ${free} 場＋入場券 4・單人房間` : '今天場數用完';
       room.insertAdjacentHTML('afterbegin', `<div class="cv-top"><div class="cv-ttl"><i>${badge}</i></div></div>`);
     }
-    if (recruiting) room.querySelector('.cv-ttl').insertAdjacentHTML('afterbegin', '<b>招募中</b>');
-    if (party) room.querySelector('.cv-cards').insertAdjacentHTML('beforeend', '<button data-who="other">隊友</button>');
+    if (recruiting) {
+      room.querySelector('.cv-ttl').insertAdjacentHTML('afterbegin', '<b>招募中</b>');
+      room.querySelector('.cv-go').classList.add('wait');
+    }
+    if (party) {
+      room.querySelector('.cv-cards').insertAdjacentHTML('beforeend', '<button data-who="other">隊友</button>');
+      room.querySelector('.cv-go > small').textContent = '組隊挑戰';
+    }
   }, { ...raid, ...options });
 }
 
@@ -269,8 +276,8 @@ for (const [caseName, options, message] of [
   ['未知難度', { banner: '殘暴炎魔・超級 × 2' }, '房間副本、難度或倍率'],
   ['非正倍率', { banner: '殘暴炎魔・困難 × 0' }, '房間副本、難度或倍率'],
   ['不完整標題', { banner: '殘暴炎魔・困難' }, '房間副本、難度或倍率'],
-  ['隊友', { party: true }, '組隊資訊'],
-  ['招募', { recruiting: true }, '招募資訊'],
+  ['組隊出發副標', { party: true }, '請自行按遊戲'],
+  ['等待按鈕', { recruiting: true }, '請自行按遊戲'],
   ['額滿', { free: 0 }, '今天免費場次已用完'],
 ]) {
   test(`炎魔房出現${caseName}不可代為出發`, () => replay('zakum', async page => {
@@ -344,7 +351,7 @@ for (const kind of Object.keys(raids)) {
     await status(page).filter({ hasText: '已達指定場次' }).waitFor();
     assert.equal(await page.locator('.u2-scr-result').isVisible(), true);
     assert.deepEqual(await gameActions(page), expected);
-  }));
+  }, { free: 3 }));
 }
 
 const archerOpening = { job: '箭神', plans: { 箭神: { opening: '暴風神射' } } };
@@ -379,6 +386,54 @@ test('炎魔沒有片頭且只有通用第一關提示時不計次，不領寶�
   await assertQuiet(page, ['自動 出發']);
 }, archerOpening));
 
+const fullZakumFirstHint = '第 1 關：剩 55 隻　增援還有 84 隻';
+const zakumSkillOnly = { job: '暗影神偷', difficulty: '困難', multiplier: 2 };
+
+function showZakumBattleSkill(page) {
+  return page.evaluate(() => {
+    document.querySelector('#hud .ih-skills').innerHTML =
+      '<button class="ih-slot"><img class="ih-ico" alt="楓幣炸彈" width="20" height="20"></button>';
+  });
+}
+
+test('困難炎魔無片頭時，完整首關、本人技能及原生小地圖可證實進場', () => replay('zakum', async (page, raid) => {
+  await begin(page);
+  await enterBattle(page, 'zakum', raid, { intro: '', job: '', hint: fullZakumFirstHint });
+  await showZakumBattleSkill(page);
+  await progress(page, '1/2');
+  await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 4000 });
+  assert.deepEqual(await gameActions(page), ['自動 出發']);
+}, zakumSkillOnly));
+
+for (const [name, change] of [
+  ['沒有 HUD 職業', { noSkill: true }],
+  ['少了增援提示', { hint: '第 1 關：剩 55 隻' }],
+  ['原生地形缺失', { hideTerrain: true }],
+  ['找不到本人白點', { player: null }],
+  ['仍被牌面遮住', { opening: '本局等級提升！Lv. 2' }],
+]) {
+  test(`炎魔無片頭且${name}時不以首關提示計次`, () => replay('zakum', async (page, raid) => {
+    await begin(page);
+    await enterBattle(page, 'zakum', raid, { intro: '', job: '', hint: change.hint ?? fullZakumFirstHint, opening: change.opening });
+    if (change.hideTerrain || change.player === null) {
+      await page.evaluate(change => challengeFixture.update(change), change);
+    }
+    if (!change.noSkill) await showZakumBattleSkill(page);
+    await assertQuiet(page, ['自動 出發']);
+    await progress(page, '0/2');
+    if (change.player === null) {
+      // 白點出現之前讀到的地形，不能用來核對另一個畫格。
+      await page.evaluate(() => challengeFixture.update({ hideTerrain: true, player: { x: -440, y: 2430 } }));
+      await assertQuiet(page, ['自動 出發']);
+      await progress(page, '0/2');
+    }
+    assert.doesNotMatch(await logged(page), /自動 keydown Arrow/u);
+    await treasure(page);
+    await seeStatus(page, '未確認本場戰鬥');
+    await assertQuiet(page, ['自動 出發']);
+  }, zakumSkillOnly));
+}
+
 for (const phase of ['進場前', '戰鬥中', '等待開獎', '回房時']) {
   test(`單人炎魔${phase}按 F8 後不執行剩餘場次或領獎`, () => replay('zakum', async (page, raid) => {
     const expected = ['自動 出發'];
@@ -401,6 +456,23 @@ for (const phase of ['進場前', '戰鬥中', '等待開獎', '回房時']) {
     await page.keyboard.press('F8');
     await seeStatus(page, '已按 F8 停止');
     assert.deepEqual(await page.evaluate(() => challengeFixture.state().held), []);
+    if (phase === '戰鬥中') {
+      const coordinates = panel(page).locator('#farm-zakum-coordinates');
+      const standing = { x: 315, y: 2510 };
+      await page.evaluate(player => challengeFixture.update({ player, zoom: 1.6, size: 'large' }), standing);
+      await coordinates.locator('summary').click();
+      await coordinates.locator('#farm-zakum-world-position').filter({ hasText: /可記錄第一關站位/u }).waitFor();
+      await coordinates.getByRole('button', { name: '記錄站位', exact: true }).click();
+      await coordinates.locator('#farm-zakum-record-status').filter({ hasText: /已記錄第一關站位/u }).waitFor();
+      assert.deepEqual(await page.evaluate(() => challengeFixture.state().held), []);
+      await coordinates.getByRole('checkbox', { name: '使用炎魔自訂座標' }).check();
+      await page.evaluate(() => challengeFixture.update({ player: { x: -435, y: 2430 } }));
+      await panel(page).getByRole('button', { name: '接續本場', exact: true }).click();
+      await page.waitForFunction(({ x, y }) => {
+        const { player, held } = challengeFixture.state();
+        return !held.length && Math.hypot(player.x - x, player.y - y) < 50;
+      }, standing, { timeout: 5000 });
+    }
     if (phase === '回房時') await openRoom(page, raid);
     else {
       if (phase === '進場前') await enterBattle(page, 'zakum', raid, preIntro);
@@ -422,12 +494,12 @@ test('玩家在單人炎魔房手動出發可接手本場，寶箱和回房由�
   await assertQuiet(page, ['手動 出發']);
 }, { autoResume: true, difficulty: '困難', multiplier: 2 }));
 
-test('無出發證據時接續本場，只可選卡並且不顯示普通單人確認', () => replay('zakum', async (page, raid) => {
+test('無出發證據時接續本場，選完起手牌後可走位但不代領', () => replay('zakum', async (page, raid) => {
   await enterBattle(page, 'zakum', raid, { opening: '選一個起手技能' });
   await panel(page).locator('#start').filter({ hasText: /^接續本場$/u }).click();
   await page.locator('#events').filter({ hasText: '自動 暴風神射' }).waitFor();
   assert.equal(await panel(page).locator('#farm-pinkbean-confirm').isVisible(), false);
-  assert.doesNotMatch(await logged(page), /自動 keydown Arrow/u);
+  await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor();
   await treasure(page);
   await result(page, raid, 'win');
   await assertQuiet(page, []);
@@ -585,8 +657,15 @@ test('出發一直沒有回應時零場、只出發一次，逾時後不代領',
   await assertQuiet(page, ['自動 出發']);
 }));
 
+test('已有合法批次出發時，場內通訊與隊員標記不阻礙走位和計次', () => replay('pinkbean', async (page, raid) => {
+  await begin(page);
+  await enterBattle(page, 'pinkbean', raid, { party: true });
+  await progress(page, '1/2');
+  await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor();
+  await assertQuiet(page, ['自動 出發']);
+}));
+
 for (const [name, options, message] of [
-  ['組隊', { party: true }, '出現組隊'],
   ['不同職業', { job: '箭神' }, '本人職業資訊矛盾'],
   ['不同難度', { difficulty: '困難' }, '戰鬥難度或倍率不符'],
   ['不同王', { name: '闇黑龍王', hint: '打碎一座龍像選路' }, '戰鬥副本不符'],
@@ -734,3 +813,489 @@ test('手動遊戲出發可由既有自動接續接手，本場獎勵與結算�
   await result(page, raid, 'win');
   await assertQuiet(page, ['手動 出發']);
 }, { autoResume: true }));
+
+test('等待批次出發回應時玩家自己按遊戲出發，取消批次但可接手本人戰鬥', () => replay('pinkbean', async (page, raid) => {
+  await begin(page);
+  await page.locator('button.cv-go').click();
+  await waitAction(page, ['自動 出發', '手動 出發']);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor();
+  await treasure(page);
+  await assertQuiet(page, ['自動 出發', '手動 出發']);
+  await result(page, raid, 'win');
+  await assertQuiet(page, ['自動 出發', '手動 出發']);
+}, { autoResume: true }));
+
+async function freezeWhileReturning(page, raid, outcome = 'dead', limit = 2) {
+  await begin(page, limit);
+  await enterBattle(page, 'pinkbean', raid);
+  await progress(page, `1/${limit}`);
+  await result(page, raid, outcome);
+  const actions = ['自動 出發', '自動 回到房間'];
+  await waitAction(page, actions);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 400));
+  return actions;
+}
+
+function showReturnedLobbyQuota(page, free, ticket = false) {
+  return page.evaluate(({ free, ticket }) => {
+    document.querySelector('.crm').insertAdjacentHTML('beforeend',
+      `<div class="cv-bot"><div class="cv-lobby"><div class="lb-tx msg"><b>今天還可以通關 ${free} 場</b></div>
+      ${ticket ? '<button data-act="tkbuy" data-log="購買">買入場券</button>' : ''}</div></div>`);
+  }, { free, ticket });
+}
+
+test('回房額度舊值一場維持到正式額滿，等待再久也不預支下一場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid, { free: 1 });
+  await page.clock.runFor(1460);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 0, true);
+  await page.clock.runFor(260);
+  await seeStatus(page, '今天免費場次已用完');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 1, clock: true }));
+
+test('回房額度從未出現數字，也會先等同房而攔到 460ms 晚到的額滿', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid);
+  await page.clock.runFor(460);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 0);
+  await page.clock.runFor(260);
+  await seeStatus(page, '今天免費場次已用完');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: undefined, clock: true }));
+
+test('回房額度等到逾時，新房不能清除停止通知或讓批次復活', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await roomConnecting(page, 'conn');
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '等待回到單人房間逾時');
+  await openRoom(page, raid);
+  await page.clock.runFor(900);
+  await seeStatus(page, '等待回到單人房間逾時');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { clock: true }));
+
+test('回房額度只剩二場，先成功再失敗均計次，兩次回房無更新不打第三場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win', 3);
+  await openRoom(page, raid);
+  await page.clock.runFor(950);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/3');
+  await result(page, raid, 'dead');
+  await page.clock.runFor(390);
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(1800);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '等待回到單人房間逾時');
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '2/3');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 2, clock: true }));
+
+test('回房額度由同房無數字正式更新為一場，失敗未扣時可以繼續免費打', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid);
+  await page.clock.runFor(1000);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(1000);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.runFor(2300);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 1, clock: true }));
+
+test('回房額度舊一場消失又原數重繪，無更新時等到逾時且不能出發', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid, { free: 1 });
+  await page.clock.runFor(260);
+  const badge = page.locator('.cv-ttl > i');
+  await badge.evaluate(node => { node.hidden = true; });
+  await page.clock.runFor(840);
+  await badge.evaluate(node => {
+    const copy = node.cloneNode(true);
+    copy.hidden = false;
+    node.replaceWith(copy);
+  });
+  await page.clock.runFor(1500);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '等待回到單人房間逾時');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 1, clock: true }));
+
+for (const action of ['F8', '換成同王同職的新房']) {
+  test(`回房額度未更新時${action}即停止，晚到正數不得再出發`, () => replay('pinkbean', async (page, raid) => {
+    const expected = await freezeWhileReturning(page, raid);
+    await openRoom(page, raid);
+    await page.clock.runFor(390);
+    if (action === 'F8') await page.keyboard.press('F8');
+    else await openRoom(page, raid);
+    await showReturnedLobbyQuota(page, 2);
+    await page.clock.runFor(1300);
+    await seeStatus(page, action === 'F8' ? '已按 F8 停止' : '回房等待時單人房間已更換');
+    await progress(page, '1/2');
+    assert.deepEqual(await gameActions(page), expected);
+  }, { free: 1, clock: true }));
+}
+
+test('通關耗盡最後一場仍選箱並收下，沒有回房鈕也立即停在結算', () => replay('pinkbean', async (page, raid) => {
+  await begin(page);
+  await enterBattle(page, 'pinkbean', raid);
+  await progress(page, '1/2');
+  await treasure(page);
+  const expected = ['自動 出發', '自動 寶箱 3'];
+  await waitAction(page, expected);
+  await treasure(page, { selected: 2, opened: true });
+  expected.push('自動 收下');
+  await waitAction(page, expected);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 400));
+  await result(page, raid, 'win');
+  await page.locator('.ir2 [data-act="lobby"]').evaluate(button => button.remove());
+  await page.clock.runFor(390);
+  await seeStatus(page, '今天免費場次已用完');
+  assert.equal(await page.locator('.ir2.win').isVisible(), true);
+  assert.deepEqual(await gameActions(page), expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(425);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(1500);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 0, true);
+  await page.clock.runFor(390);
+  await seeStatus(page, '今天免費場次已用完');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 1, clock: true }));
+
+test('兩次成功用完首房的二場時停在結算，模擬回房的舊二場也不會再出發', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win', 3);
+  await openRoom(page, raid);
+  await page.clock.runFor(425);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(1000);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/3');
+  await result(page, raid, 'win');
+  await page.clock.runFor(390);
+  await seeStatus(page, '今天免費場次已用完');
+  assert.equal(await page.locator('.ir2.win').isVisible(), true);
+  assert.deepEqual(await gameActions(page), expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(425);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(1500);
+  await seeStatus(page, '今天免費場次已用完');
+  await progress(page, '2/3');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 2, clock: true }));
+
+test('倒下後的新正數仍可放行一場，但不能回補原本兩場中已通關的一場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win', 4);
+  await openRoom(page, raid);
+  await page.clock.runFor(950);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/4');
+  await result(page, raid, 'dead');
+  await page.clock.runFor(390);
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(425);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(1000);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.runFor(2300);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '3/4');
+  await result(page, raid, 'dead');
+  await page.clock.runFor(390);
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(1500);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '3/4');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 2, clock: true }));
+
+test('從未顯示免費數字的單人房通關後，可待房間穩定再續場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win');
+  await openRoom(page, raid);
+  await page.clock.runFor(460);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.runFor(650);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await progress(page, '1/2');
+}, { free: undefined, clock: true }));
+
+test('首次未知額度通關後，回房先空白再補舊一場，不能在正式額滿前出發', () => replay('pinkbean', async (page, raid) => {
+  await begin(page);
+  await enterBattle(page, 'pinkbean', raid);
+  await progress(page, '1/2');
+  await treasure(page);
+  const expected = ['自動 出發', '自動 寶箱 3'];
+  await waitAction(page, expected);
+  await treasure(page, { selected: 2, opened: true });
+  expected.push('自動 收下');
+  await waitAction(page, expected);
+  await result(page, raid, 'win');
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 400));
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(2080);
+  assert.deepEqual(await gameActions(page), expected);
+  await seeStatus(page, '無法核實剩餘免費額度');
+  await progress(page, '1/2');
+  await showReturnedLobbyQuota(page, 0, true);
+  await page.clock.runFor(390);
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: undefined, clock: true }));
+
+test('兩次未知額度的通關都要列入首次出現的舊二場，不能開第三場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win', 3);
+  await openRoom(page, raid);
+  await page.clock.runFor(1100);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/3');
+  await result(page, raid, 'win');
+  await page.clock.runFor(390);
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(2080);
+  assert.deepEqual(await gameActions(page), expected);
+  await seeStatus(page, '無法核實剩餘免費額度');
+  await progress(page, '2/3');
+}, { free: undefined, clock: true }));
+
+test('同一場未知通關結算重繪只扣一次，首次見二場及失敗後更新均受剩一場上限約束', () => replay('pinkbean', async (page, raid) => {
+  await begin(page, 4);
+  await enterBattle(page, 'pinkbean', raid);
+  await progress(page, '1/4');
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 400));
+  for (let copy = 0; copy < 2; copy++) {
+    await result(page, raid, 'win');
+    await page.locator('.ir2 [data-act="lobby"]').evaluate(button => { button.disabled = true; });
+    await page.clock.runFor(650);
+    assert.deepEqual(await gameActions(page), ['自動 出發']);
+  }
+  await page.locator('.ir2 [data-act="lobby"]').evaluate(button => { button.disabled = false; });
+  await page.clock.runFor(390);
+  const expected = ['自動 出發', '自動 回到房間'];
+  await waitAction(page, expected);
+  for (let round = 2; round <= 3; round++) {
+    await openRoom(page, raid);
+    await page.clock.runFor(420);
+    await showReturnedLobbyQuota(page, round === 2 ? 2 : 3);
+    await page.clock.runFor(1100);
+    if (round === 3) {
+      assert.deepEqual(await gameActions(page), expected);
+      await page.clock.runFor(2200);
+    }
+    expected.push('自動 出發');
+    await waitAction(page, expected);
+    await enterBattle(page, 'pinkbean', raid);
+    await page.clock.runFor(390);
+    await progress(page, `${round}/4`);
+    await result(page, raid, 'dead');
+    await page.clock.runFor(390);
+    expected.push('自動 回到房間');
+    await waitAction(page, expected);
+  }
+  await openRoom(page, raid);
+  await page.clock.runFor(1800);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '3/4');
+}, { free: undefined, clock: true }));
+
+function showReturnedQuotaBadge(page, free) {
+  return page.locator('.crm').evaluate((room, free) => {
+    room.insertAdjacentHTML('afterbegin', `<div class="cv-top"><div class="cv-ttl">
+      <i>今天剩 ${free} 場＋入場券 4</i></div></div>`);
+  }, free);
+}
+
+for (const outcome of ['dead', 'timeout']) {
+  test(`${outcome === 'dead' ? '倒下' : '時間到'}後最後一場回房晚到舊標題正數，不會在額滿公告前再出發`, () => replay('pinkbean', async (page, raid) => {
+    const expected = await freezeWhileReturning(page, raid, outcome);
+    await openRoom(page, raid);
+    await page.clock.runFor(420);
+    await showReturnedQuotaBadge(page, 1);
+    await page.clock.runFor(2080);
+    assert.deepEqual(await gameActions(page), expected);
+    await showReturnedLobbyQuota(page, 0, true);
+    await page.clock.runFor(390);
+    await seeStatus(page, '今天免費場次已用完');
+    await progress(page, '1/2');
+    assert.deepEqual(await gameActions(page), expected);
+  }, { free: 1, clock: true }));
+}
+
+test('倒下後只有同房晚到的標題一場，沒有公告就逾時停止', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedQuotaBadge(page, 1);
+  await page.clock.runFor(2500);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '1/2');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: 1, clock: true }));
+
+test('上房只有標題一場，倒下回房後標題一場搭配同房晚到公告一場才能續場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid, { free: 1 });
+  await page.clock.runFor(950);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(1000);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.runFor(2300);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+}, { free: 1, clock: true }));
+
+test('新房唯一正數公告重複上一房的二場，逾時也不能當成新額度', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid, 'win', 3);
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(1100);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/3');
+  await result(page, raid, 'dead');
+  await page.clock.runFor(390);
+  expected.push('自動 回到房間');
+  await waitAction(page, expected);
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedLobbyQuota(page, 2);
+  await page.clock.runFor(1500);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '2/3');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: undefined, clock: true }));
+
+test('首幀舊公告消失又重繪同樣正數，沒有更新不能回補', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(260);
+  await page.locator('.cv-lobby .lb-tx.msg > b').evaluate(node => { node.hidden = true; });
+  await page.clock.runFor(390);
+  await page.locator('.cv-lobby .lb-tx.msg > b').evaluate(node => { node.hidden = false; });
+  await page.clock.runFor(1300);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.fastForward(12_450);
+  await seeStatus(page, '沒有收到同一房間的新免費額度');
+  await progress(page, '1/2');
+}, { free: 1, clock: true }));
+
+for (const outcome of ['dead', 'timeout']) {
+  test(`首場無數字且${outcome === 'dead' ? '倒下' : '時間到'}，首次晚到標題一場也不能在額滿公告前續場`, () => replay('pinkbean', async (page, raid) => {
+    const expected = await freezeWhileReturning(page, raid, outcome);
+    await openRoom(page, raid);
+    await page.clock.runFor(420);
+    await showReturnedQuotaBadge(page, 1);
+    await page.clock.runFor(2680);
+    assert.deepEqual(await gameActions(page), expected);
+    await showReturnedLobbyQuota(page, 0, true);
+    await page.clock.runFor(390);
+    await seeStatus(page, '今天免費場次已用完');
+    await progress(page, '1/2');
+    assert.deepEqual(await gameActions(page), expected);
+  }, { free: undefined, clock: true }));
+}
+
+test('首場無數字且倒下，首次標題一場須等同房正式公告才續場', () => replay('pinkbean', async (page, raid) => {
+  const expected = await freezeWhileReturning(page, raid);
+  await openRoom(page, raid);
+  await page.clock.runFor(420);
+  await showReturnedQuotaBadge(page, 1);
+  await page.clock.runFor(1100);
+  assert.deepEqual(await gameActions(page), expected);
+  await showReturnedLobbyQuota(page, 1);
+  await page.clock.runFor(1100);
+  assert.deepEqual(await gameActions(page), expected);
+  await page.clock.runFor(2200);
+  expected.push('自動 出發');
+  await waitAction(page, expected);
+  await enterBattle(page, 'pinkbean', raid);
+  await page.clock.runFor(390);
+  await progress(page, '2/2');
+  await result(page, raid, 'dead');
+  await page.clock.runFor(390);
+  await seeStatus(page, '已達指定場次');
+  assert.deepEqual(await gameActions(page), expected);
+}, { free: undefined, clock: true }));
+
+for (const remainsPositive of [false, true]) {
+  test(`回補最後一場時標題與公告同為一場，${remainsPositive ? '穩定滿三秒才可出發' : '2580ms 後歸零也不出發'}`, () => replay('pinkbean', async (page, raid) => {
+    const expected = await freezeWhileReturning(page, raid);
+    await openRoom(page, raid);
+    await page.clock.runFor(420);
+    await showReturnedQuotaBadge(page, 1);
+    await page.clock.runFor(700);
+    assert.deepEqual(await gameActions(page), expected);
+    await showReturnedLobbyQuota(page, 1);
+    await page.clock.runFor(2580);
+    assert.deepEqual(await gameActions(page), expected);
+    if (remainsPositive) {
+      await page.clock.runFor(419);
+      assert.deepEqual(await gameActions(page), expected);
+      await page.clock.runFor(390);
+      expected.push('自動 出發');
+      await waitAction(page, expected);
+    } else {
+      await page.locator('.cv-lobby .lb-tx.msg > b').evaluate(node => { node.textContent = '今天還可以通關 0 場'; });
+      await page.clock.runFor(900);
+      await seeStatus(page, '今天免費場次已用完');
+      await progress(page, '1/2');
+      assert.deepEqual(await gameActions(page), expected);
+    }
+  }, { free: undefined, clock: true }));
+}

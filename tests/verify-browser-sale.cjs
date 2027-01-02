@@ -47,21 +47,22 @@ async function launch(page) {
 }
 
 async function trial(browser, { name, ceiling = 'blue', reboot = false, rounds = 1, extra = '',
-  oldPreference = false, commission = false, automatic = false, timed = false, advance, clock = false, map = '龍之谷' }, verify) {
+  oldPreference = false, commission = false, automatic = false, timed = false, advance, clock = false,
+  map = '龍之谷', job = '暗影神偷' }, verify) {
   const context = await browser.newContext({ viewport: { width: 1100, height: 1250 } });
   try {
-    await context.addInitScript(({ oldPreference, map }) => {
+    await context.addInitScript(({ oldPreference, map, job }) => {
       const key = 'tuohuang-farm-settings';
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({ autoResume: true,
-        saleCeiling: oldPreference ? 'gold' : ['gold'], checkCommission: oldPreference, job: '暗影神偷', map }));
-    }, { oldPreference, map });
+        saleCeiling: oldPreference ? 'gold' : ['gold'], checkCommission: oldPreference, job, map }));
+    }, { oldPreference, map, job });
     const page = await context.newPage();
     if (advance || clock) await page.clock.install();
     const exceptions = [];
     page.on('pageerror', error => exceptions.push(error.message));
     const startMap = reboot ? '冒險者修練場3' : map;
     await page.goto(`${fixture}?quick-rounds=1&sale-trial=${name}&start-map=${encodeURIComponent(startMap)}${extra}`);
-    await panel(page).getByLabel('場次').fill(String(rounds));
+    await panel(page).getByLabel('場次', { exact: true }).fill(String(rounds));
     if (timed) {
       await panel(page).getByLabel('執行方式').selectOption('time');
       const hours = panel(page).getByLabel('掛網時間（小時）');
@@ -111,6 +112,82 @@ async function directSale(browser, sample, expected, kept = [], arms = 0) {
 const delayedEntry = (browser, layout) => directSale(browser, {
   name: 'result-blue', extra: `&result-ui=${layout}`, expectReady: true,
 }, ['裝備-7', '裝備-8']);
+
+const zeroSample = (kind, options = {}) => ({ name: 'result-zero', map: '未來之門', job: '拳霸', ceiling: 'gold', ...options,
+  extra: `&job=拳霸&start-difficulty=煉獄&result-defeat=1&auto-resume-trial=result-zero&zero-sale=${kind}${options.extra ?? ''}` });
+const zeroInventory = page => page.evaluate(() => JSON.parse(sessionStorage.getItem('fixture-auto-resume:result-zero')));
+const waitingForZeroClear = /零元預覽，等待確認取消勾選。$/u;
+
+async function keptZeroResult(browser, kind) {
+  const refill = kind === 'refill';
+  const advance = kind === 'delayed-clear' ? delayed(waitingForZeroClear) : undefined;
+  await trial(browser, zeroSample(kind, { advance }), async page => {
+    await waitForSettlement(page, new RegExp(`${completed.source}|結算販售已停止`, 'u'), advance);
+    assert.match(await status(page).textContent(), new RegExp(`已完成 1 場，累計賣出 ${Number(refill)} 件裝備.*已返回獵人營地`, 'u'));
+    const log = await events(page);
+    assert.match(log, /^出發 煉獄 未來之門$[\s\S]*^結算顯示：拓荒失敗 未來之門 拳霸$/mu);
+    const tiers = refill ? ['0', '1'] : ['0'];
+    assert.deepEqual([...log.matchAll(/^勾選結算品階 (\d)$/gmu)].map(match => match[1]), tiers);
+    const [cleared] = [...log.matchAll(/^取消勾選結算品階 (\d) (\d+) 毫秒\n結束結算販售\n回營地$/gmu)];
+    assert.ok(cleared && cleared[1] === tiers.at(-1) && Number(cleared[2]) >= 750, log);
+    assert.equal(count(log, /^送出結算販售$/gmu), Number(refill));
+    assert.deepEqual(ledger(log).map(entry => ids(entry.sold)), refill ? [['裝備-7']] : []);
+    assert.doesNotMatch(log, /進入結算二次販售確認|走到摩根|失敗：/u);
+    const session = await zeroInventory(page);
+    assert.equal(session.fixturePhase, 'camp');
+    assert.deepEqual(session.resultSold, refill ? ['裝備-7'] : []);
+    assert.deepEqual(ids(session.pockets.slice(7)),
+      kind === 'mixed' ? ['裝備-7', '裝備-8', '裝備-9'] : refill ? ['裝備-8'] : ['裝備-7']);
+  });
+}
+
+async function blockedZeroResult(browser, kind, { end = /結算販售已停止/u, clears = 0, arms = 0, advance, interrupt } = {}) {
+  await trial(browser, zeroSample(kind, { advance, clock: Boolean(interrupt) }), async page => {
+    if (interrupt) {
+      await wait(page, status(page), waitingForZeroClear);
+      if (interrupt === 'f8') await page.keyboard.press('F8');
+      else await page.locator('.ir2.selling .sn').click();
+      await page.clock.fastForward(61000);
+    }
+    await waitForSettlement(page, end, advance);
+    const log = await events(page);
+    assert.match(log, /^勾選結算品階 \d$/mu);
+    assert.equal(count(log, /^取消勾選結算品階 /gmu), clears);
+    assert.equal(count(log, /^進入結算二次販售確認$/gmu), arms);
+    assert.doesNotMatch(log, /送出結算販售|結算販售帳本|結束結算販售|回營地|結算再打一場|走到摩根|失敗：/u);
+    const session = await zeroInventory(page);
+    assert.equal(session.fixturePhase, 'result');
+    assert.deepEqual(session.resultSold, []);
+    assert.deepEqual(ids(session.pockets.slice(7)), ids(session.resultLoot));
+  });
+}
+
+async function nextAfterZeroResult(browser, deadline) {
+  await trial(browser, zeroSample('plain', { rounds: 2, timed: deadline, clock: true, extra: '&result-ui=native-again' }), async page => {
+    await wait(page, status(page), /結算頁休息 10 秒/u);
+    assert.equal(await page.locator('.ir2.selling, .ir2-cell.pk, .ir2 [data-act="sellgo"].arm').count(), 0);
+    await page.clock.runFor(8700);
+    assert.doesNotMatch(await events(page), /^結算再打一場 |^回營地$/mu);
+    if (deadline) await page.evaluate(() => {
+      const expired = Date.now() + 16 * 60_000;
+      Date.now = () => expired;
+    });
+    await page.clock.runFor(4500);
+    await wait(page, status(page), deadline ? /掛網時間已到。已完成 1 場，累計賣出 0 件/u : /已完成 2 場，累計賣出 0 件/u);
+    const log = await events(page);
+    const rounds = deadline ? 1 : 2;
+    assert.equal(count(log, /^出發 煉獄 未來之門$/gmu), rounds);
+    assert.equal(count(log, /^取消勾選結算品階 0 /gmu), rounds);
+    assert.equal(count(log, /^結束結算販售$/gmu), rounds);
+    assert.equal(count(log, /^回營地$/gmu), 1);
+    const resumes = [...log.matchAll(/^結算再打一場 (\d+) 毫秒$/gmu)].map(match => Number(match[1]));
+    assert.equal(resumes.length, rounds - 1);
+    assert.ok(resumes.every(ms => ms >= 10000), log);
+    assert.doesNotMatch(log, /送出結算販售|進入結算二次販售確認|結算販售帳本|走到摩根|失敗：/u);
+    const session = await zeroInventory(page);
+    assert.deepEqual(ids(session.pockets.filter(item => item.saleValue === 0)), deadline ? ['裝備-7'] : ['裝備-7', '裝備-8']);
+  });
+}
 
 async function safeStop(browser, name, message, { submissions = 0, sales = 0, opens, arms, advance, ...rest } = {}) {
   await trial(browser, { name, advance, ...rest }, async page => {
@@ -541,6 +618,32 @@ async function resumedCommission(browser, mode) {
 async function verify() {
   const browser = await chromium.launch({ executablePath: process.env.TUOHUANG_CHROMIUM || undefined });
   const cases = {
+    'result-zero': () => keptZeroResult(browser, 'plain'),
+    'result-zero-mixed': () => keptZeroResult(browser, 'mixed'),
+    'result-zero-refill': () => keptZeroResult(browser, 'refill'),
+    'result-zero-delayed-clear': () => keptZeroResult(browser, 'delayed-clear'),
+    'result-zero-no-clear': () => blockedZeroResult(browser, 'no-clear-ack', {
+      end: /等待取消勾選確認逾時/u, clears: 1, advance: timeout(waitingForZeroClear),
+    }),
+    'result-zero-clear-changed': () => blockedZeroResult(browser, 'change-during-clear', { clears: 1 }),
+    'result-zero-clear-contradiction': () => blockedZeroResult(browser, 'clear-contradiction', { clears: 1 }),
+    'result-zero-f8': () => blockedZeroResult(browser, 'no-clear-ack', { end: /已按 F8 停止/u, clears: 1, interrupt: 'f8' }),
+    'result-zero-manual': () => blockedZeroResult(browser, 'no-clear-ack', {
+      end: /已偵測到手動操作結算/u, clears: 1, interrupt: 'manual',
+    }),
+    'result-zero-price-changed': async () => {
+      await blockedZeroResult(browser, 'zero-then-positive');
+      await blockedZeroResult(browser, 'positive-then-zero');
+      await blockedZeroResult(browser, 'armed-zero', { arms: 1 });
+    },
+    'result-zero-invalid-price': async () => {
+      for (const kind of ['leading-zero', 'formatted-zero', 'invalid-price', 'missing-price', 'duplicate-price', 'extra-characters']) {
+        await blockedZeroResult(browser, kind);
+      }
+    },
+    'result-zero-covered': () => blockedZeroResult(browser, 'covered'),
+    'result-zero-again': () => nextAfterZeroResult(browser, false),
+    'result-zero-deadline': () => nextAfterZeroResult(browser, true),
     'result-blue': () => directSale(browser, { name: 'result-blue' }, ['裝備-7', '裝備-8'],
       ['裝備-0', '裝備-1', '裝備-2', '裝備-3', '裝備-4', '裝備-5', '裝備-6', '裝備-9', '裝備-10']),
     'result-purple': () => directSale(browser, { name: 'result-purple', ceiling: 'purple' }, ['裝備-7', '裝備-8', '裝備-9'],

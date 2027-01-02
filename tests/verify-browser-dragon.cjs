@@ -9,7 +9,7 @@ const fixture = pathToFileURL(join(__dirname, 'challenge-fixture.html')).href + 
 const panel = page => page.locator('#tuohuang-farm-controls');
 const status = page => panel(page).getByRole('status');
 const start = page => panel(page).locator('#start');
-const confirmSolo = page => panel(page).getByRole('button', { name: '確認本場為單人普通', exact: true });
+const confirmSolo = page => panel(page).getByRole('button', { name: '確認本場職業', exact: true });
 const log = page => page.locator('#events').textContent();
 const fieldState = page => page.evaluate(() => challengeFixture.state());
 const storageKey = 'tuohuang-farm-settings';
@@ -375,14 +375,21 @@ async function verifyRecordingGuards(browser) {
 
     await gate.click();
     await page.evaluate(() => document.querySelector('#hud .ih').insertAdjacentHTML('beforeend', '<div class="ix-comm" hidden></div>'));
-    await record.filter({ hasText: /座標未儲存/u }).waitFor();
-    await page.evaluate(() => document.querySelector('.ix-comm').remove());
+    await record.filter({ hasText: /已記錄迷宮室 2的樹門前路點/u }).waitFor();
+    assert.ok(await storage('gate:maze2'), '通訊介面不會中斷採樣');
+    await details.getByRole('button', { name: '恢復內建', exact: true }).click();
+    await record.filter({ hasText: /迷宮室 2.*已恢復內建/u }).waitFor();
+
+    await gate.click();
+    await page.evaluate(() => document.querySelector('#hud .ih').insertAdjacentHTML('beforeend', '<div class="ix-spec">觀戰中</div>'));
+    await record.filter({ hasText: /觀戰|座標未儲存/u }).waitFor();
+    await details.locator('button:disabled').and(gate).waitFor();
     assert.equal(await storage('gate:maze2'), null);
     assert.ok(await storage('stand:light'));
     assert.equal(await gate.isDisabled(), true);
     assert.equal(await confirmSolo(page).isVisible(), false);
   }, { autoResume: false });
-  console.log('取消取樣、手動換房與舊門保護，拒絕壞資料及儲存失敗，逐點還原保留其他記錄');
+  console.log('取消取樣、手動換房與舊門保護，通訊可記點、觀戰停止，逐點還原保留其他記錄');
 }
 
 async function bossHint(page, hint, entities, name) {
@@ -544,11 +551,11 @@ async function verifyConfirmation(browser) {
     await ui.locator('details.config > summary').click();
 
     await enter(page, { stage: null, job: '英雄', field: firstMaze, cards: false });
-    await confirmSolo(page).waitFor();
-    assert.match(await ui.locator('#farm-pinkbean-confirm-help').textContent(), /使用本人「英雄」/u);
-    await confirmSolo(page).evaluate(button => button.click());
+    await start(page).filter({ hasText: '接續本場' }).waitFor();
+    assert.equal(await confirmSolo(page).isVisible(), false);
+    await start(page).evaluate(button => button.click());
     assert.equal(await moveCount(page), 0);
-    await confirmSolo(page).click();
+    await start(page).click();
     await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 3800 });
     await page.keyboard.press('F8');
     const moves = await moveCount(page);
@@ -559,7 +566,7 @@ async function verifyConfirmation(browser) {
     await start(page).click();
     await near(page, -2400, 2740, 160);
   }, { autoResume: false });
-  console.log('未見可信出發時只由本人確認當場，辨識實際職業，F8 後本人接續可恢復走位');
+  console.log('未見出發且關閉自動接續時可手動接手，使用實際職業，F8 後照常手動接續');
 }
 
 async function verifyRunningConfirmation(browser) {
@@ -570,28 +577,21 @@ async function verifyRunningConfirmation(browser) {
     await page.locator('#events').filter({ hasText: '自動 鳳凰' }).waitFor({ timeout: 3200 });
     await status(page).filter({ hasText: /闇黑龍王 · 箭神 · 自動選卡中/u }).waitFor({ timeout: 2400 });
     await page.evaluate(() => challengeFixture.announcement('頭顱甦醒中…'));
-    await confirmSolo(page).waitFor({ timeout: 1400 });
-    const confirmPosition = await confirmSolo(page).boundingBox();
-    const coordinatesPosition = await panel(page).locator('#farm-horntail-coordinates').boundingBox();
-    assert.ok(confirmPosition.y < coordinatesPosition.y, '確認列須在記點選項之上');
-    await confirmSolo(page).evaluate(button => button.click());
-    assert.equal(await start(page).textContent(), '自動選卡中', '程式點擊不得升級為自動戰鬥');
-    await confirmSolo(page).click();
-    await status(page).filter({ hasText: /進度.*已停步/u }).waitFor({ timeout: 2400 });
-    assert.equal(await start(page).textContent(), '自動戰鬥中');
+    assert.equal(await confirmSolo(page).isVisible(), false);
+    assert.equal(await start(page).textContent(), '自動選卡中');
     assert.equal(await moveCount(page), 0);
 
     await page.evaluate(() => { document.querySelector('.ix-mini').hidden = true; });
     await setField(page, { hint: '迷宮室 1／3　鑰匙龍還在　剩 7 隻' });
-    await status(page).filter({ hasText: /等待.*小地圖.*已停步/u }).waitFor({ timeout: 2200 });
+    await status(page).filter({ hasText: /等待.*小地圖/u }).waitFor({ timeout: 2200 });
     assert.equal(await moveCount(page), 0);
     await page.evaluate(() => { document.querySelector('.ix-mini').hidden = false; });
-    await status(page).filter({ hasText: /無法核對小地圖地形/u }).waitFor({ timeout: 2200 });
+    await status(page).filter({ hasText: /等待.*小地圖/u }).waitFor({ timeout: 2200 });
     assert.equal(await moveCount(page), 0);
     await setField(page, { hideTerrain: false });
     await near(page, -2400, 2740, 160);
   }, { raidPlanJob: '英雄', plans: { 英雄: { opening: '究極突刺' }, 箭神: { opening: '鳳凰' } } });
-  console.log('箭神自動選卡中可由本人確認，未有進度或小地圖保持停步，兩者到位後自動走位');
+  console.log('箭神可自動選卡，未有進度或小地圖保持停步，兩者到位後自動走位');
 }
 
 const showDragonJobSources = (page, signals) => page.evaluate(({ skills, damage, display }) => {
@@ -621,13 +621,13 @@ async function verifyDragonJobSources(browser, source) {
       await page.evaluate(() => raidFixture.cards('選一個起手技能', [{ name: '究極突刺' }, { name: '鳳凰' }]));
       await page.locator('#events').filter({ hasText: '自動 鳳凰' }).waitFor({ timeout: 2800 });
     }
-    if (!fromRoom) {
+    if (mixed) {
       assert.equal(await moveCount(page), 0);
       await confirmSolo(page).waitFor({ timeout: 1500 });
       const help = await panel(page).locator('#farm-pinkbean-confirm-help').textContent();
-      assert.match(help, mixed ? /核對.*面板「箭神」/u : /「箭神」/u);
+      assert.match(help, /核對.*面板「箭神」/u);
       await confirmSolo(page).click();
-    }
+    } else assert.equal(await confirmSolo(page).isVisible(), false);
     await near(page, -2400, 2740, 160, 4800);
     assert.equal(await start(page).textContent(), '自動戰鬥中');
   }, { raidPlanJob: mixed ? '箭神' : '英雄', plans: dragonJobPlans });
@@ -641,9 +641,7 @@ async function verifyDragonJobRecovery(browser) {
     assert.equal(await confirmSolo(page).isVisible(), false, '仍在的明文衝突不得由面板覆蓋');
     assert.equal(await moveCount(page), 0);
     await showDragonJobSources(page, { display: '箭神' });
-    await confirmSolo(page).waitFor({ timeout: 1800 });
-    assert.equal(await moveCount(page), 0, '矛盾解除後等待本人確認');
-    await confirmSolo(page).click();
+    assert.equal(await confirmSolo(page).isVisible(), false);
     await near(page, -2400, 2740, 160, 4800);
   }, { raidPlanJob: '英雄', plans: dragonJobPlans });
 
@@ -651,15 +649,13 @@ async function verifyDragonJobRecovery(browser) {
     await enter(page, { stage: null, job: '箭神', liveJob: '', cards: false, field: { ...firstMaze, speed: 0 } });
     await confirmSolo(page).click();
     await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 3400 });
-    await showDragonJobSources(page, { skills: ['暴風神射'] });
-    await confirmSolo(page).waitFor({ timeout: 1800 });
-    assert.match(await panel(page).locator('#farm-pinkbean-confirm-help').textContent(), /「箭神」/u);
     const moves = await moveCount(page);
-    await confirmSolo(page).click();
+    await showDragonJobSources(page, { skills: ['暴風神射'] });
     await page.waitForTimeout(1000);
-    assert.ok(await moveCount(page) > moves, '晚到的本人技能可更正面板猜測，經本人重新確認後恢復走位');
+    assert.ok(await moveCount(page) > moves, '晚到的本人技能可更正面板選擇並恢復走位');
+    assert.equal(await confirmSolo(page).isVisible(), false);
   }, { raidPlanJob: '英雄', plans: dragonJobPlans });
-  console.log('房間與戰鬥明文矛盾持續時不走位，消失後及晚到本人職業均可重新確認');
+  console.log('房間與戰鬥明文矛盾持續時不走位，直到可核對實際職業');
 }
 
 async function verifyDragonJobBoundaries(browser) {
@@ -680,11 +676,10 @@ async function verifyDragonJobBoundaries(browser) {
 
   await withPage(browser, async page => {
     const help = panel(page).locator('#farm-pinkbean-confirm-help');
-    await enter(page, { stage: null, job: '英雄', cards: false, field: firstMaze });
-    await help.filter({ hasText: '使用本人「英雄」' }).waitFor({ timeout: 1800 });
+    await enter(page, { stage: null, job: '英雄', cards: false, field: { ...firstMaze, hideTerrain: true } });
+    await status(page).filter({ hasText: /英雄 · 自動選卡中/u }).waitFor({ timeout: 1800 });
     await page.evaluate(() => document.querySelector('#hud .oh-status').remove());
     await showDragonJobSources(page, { skills: ['暴風神射'] });
-    await help.filter({ hasText: '使用本人「箭神」' }).waitFor({ timeout: 1800 });
     await status(page).filter({ hasText: /箭神 · 自動選卡中/u }).waitFor({ timeout: 1800 });
 
     await showDragonJobSources(page, { skills: ['暴風神射', '三飛閃'] });
@@ -693,6 +688,7 @@ async function verifyDragonJobBoundaries(browser) {
     await page.keyboard.press('F8');
     await panel(page).locator('details.config > summary').click();
     await panel(page).getByLabel('配法職業', { exact: true }).selectOption('箭神');
+    await setField(page, { hideTerrain: false });
     await help.filter({ hasText: /核對.*面板「箭神」/u }).waitFor({ timeout: 1800 });
     assert.equal(await moveCount(page), 0);
     await confirmSolo(page).click();
@@ -704,7 +700,6 @@ async function verifyDragonJobBoundaries(browser) {
 async function verifyHudRefresh(browser) {
   await withPage(browser, async page => {
     await enter(page, { stage: null, job: '箭神', field: { ...firstMaze, speed: 0 }, cards: false });
-    await confirmSolo(page).click();
     await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 3800 });
     await page.evaluate(() => {
       const announcement = document.querySelector('.ix-ann');
@@ -737,8 +732,8 @@ async function verifyHudRefresh(browser) {
 }
 
 async function verifySoloLimits(browser) {
-  const reasons = { difficulty: '難度或倍率與單人普通不符', teammate: '已辨識組隊', identity: '職業資訊矛盾',
-    'party-room': '已辨識組隊', loader: '已辨識組隊', 'loader-job': /出發房間.*拳霸.*讀取畫面.*英雄/u };
+  const reasons = { difficulty: '難度或倍率與單人普通不符', teammate: null, identity: '職業資訊矛盾',
+    'party-room': null, loader: null, 'loader-job': /出發房間.*拳霸.*讀取畫面.*英雄/u };
   for (const blocked of Object.keys(reasons)) {
     await withPage(browser, async page => {
       const room = { stage: blocked === 'difficulty' ? '闇黑龍王・普通 × 2' : undefined,
@@ -746,7 +741,7 @@ async function verifySoloLimits(browser) {
       await prepareRoom(page, room);
       if (blocked === 'teammate') await page.evaluate(() => document.querySelector('.cv-cards').insertAdjacentHTML('beforeend',
         '<button data-who="member" hidden>其他隊員</button>'));
-      const cannotDepart = ['difficulty', 'teammate', 'party-room'].includes(blocked);
+      const cannotDepart = ['difficulty', 'party-room'].includes(blocked);
       const expected = cannotDepart ? '等待手動進場' : '開始';
       await start(page).filter({ hasText: expected }).waitFor({ timeout: 2500 });
       if (cannotDepart) {
@@ -762,6 +757,11 @@ async function verifySoloLimits(browser) {
         await status(page).filter({ hasText: '正在讀取' }).waitFor({ timeout: 2300 });
       }
       await enter(page, { stage: null, liveJob: blocked === 'identity' ? '英雄' : '拳霸', cards: false, field: firstMaze });
+      if (!reasons[blocked]) {
+        await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 2300 });
+        assert.equal(await confirmSolo(page).isVisible(), false);
+        return;
+      }
       await status(page).filter({ hasText: reasons[blocked] }).waitFor({ timeout: 2300 });
       await page.waitForTimeout(550);
       assert.equal(await confirmSolo(page).isVisible(), false, `${blocked} 不得提供確認按鈕`);
@@ -785,15 +785,16 @@ async function verifySoloLimits(browser) {
       if (!hud.querySelector('.ix-comm')) hud.insertAdjacentHTML('beforeend', '<div class="ix-comm" hidden></div>');
     }));
     await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 4000 });
-    await page.waitForFunction(() => document.querySelector('#hud .ix-comm') && !challengeFixture.state().held.length);
-    await status(page).filter({ hasText: /組隊自動選卡/u }).waitFor();
-    const moves = await moveCount(page);
+    await page.waitForFunction(() => document.querySelector('#hud .ix-comm'));
+    assert.equal(await start(page).textContent(), '自動戰鬥中');
     await page.evaluate(() => document.querySelector('.ix-comm').remove());
+    await page.keyboard.press('F8');
+    const moves = await moveCount(page);
     await page.waitForTimeout(650);
     assert.equal(await confirmSolo(page).isVisible(), false);
     assert.equal(await moveCount(page), moves);
   });
-  console.log('不合格房間、隊伍、讀取名單、本人職業矛盾與晚到隊員均封鎖走位和場中確認');
+  console.log('房間副標限制代按，成員及通訊不阻擋場內；難度與職業矛盾仍停步');
 }
 
 async function verifyReplacedScene(browser) {
@@ -817,18 +818,54 @@ async function verifyReplacedScene(browser) {
         hud.replaceChildren(...fresh.childNodes);
         fresh.replaceWith(hud);
       }, { field: firstMaze });
-      if (recording) await start(page).click();
       await page.waitForTimeout(1250);
       assert.equal(await moveCount(page), 0, '同一 HUD 裡的新戰鬥不得沿用上一場的走位資格');
       assert.deepEqual((await fieldState(page)).held, []);
       assert.equal(await ui.locator('#farm-horntail-gate').isVisible(), false);
       assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith('tuohuang-horntail-point-v1:'))), false);
       if (recording) assert.match(await ui.locator('#farm-horntail-record-status').textContent(), /座標未儲存/u);
-      await confirmSolo(page).click();
+      await start(page).click();
       await page.locator('#events').filter({ hasText: '自動 keydown Arrow' }).waitFor({ timeout: 4000 });
     });
   }
   console.log('沿用 HUD 外殼的新戰鬥須重新確認，阻止前場走位及採樣接續把方向鍵帶入新場');
+}
+
+async function verifySlowGates(browser) {
+  await withPage(browser, async page => {
+    await enter(page, { stage: null, liveJob: '暗影神偷', hint: openGate, cards: false,
+      field: { player: { x: -2410, y: 3180 }, speed: 100, size: 'normal', zoomControls: {} } });
+    await page.evaluate(() => {
+      const hud = document.querySelector('#hud .ih');
+      hud.insertAdjacentHTML('beforeend', '<div class="ix-comm" hidden></div>');
+      hud.querySelector('.ix-mini').classList.add('tap');
+    });
+    const destination = { x: 0, y: 3260 };
+    await setField(page, { gate: { x: -2400, y: 2520, destination } });
+    await page.locator('#events').filter({ hasText: '自動 keydown ArrowUp' }).waitFor({ timeout: 7500 });
+    await warpCount(page, 1, 10000);
+    await page.waitForTimeout(720);
+    const landed = await fieldState(page);
+    assert.equal(landed.blocked, 0);
+    assert.equal(landed.postWarpPulses, 0);
+    assert.deepEqual(landed.held, []);
+    assert.ok(Math.hypot(landed.player.x - destination.x, landed.player.y - destination.y) < 70);
+  });
+
+  await withPage(browser, async page => {
+    await enter(page, { hint: openGate, cards: false,
+      field: { player: { x: -2410, y: 3180 }, speed: 100, size: 'normal', zoomControls: {} } });
+    await page.waitForFunction(() => challengeFixture.state().player.y < 2900, null, { timeout: 7500 });
+    await setField(page, { speed: 0 });
+    await page.waitForTimeout(560);
+    const stopped = await fieldState(page);
+    assert.deepEqual(stopped.held, []);
+    const moves = await moveCount(page);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await fieldState(page), stopped);
+    assert.equal(await moveCount(page), moves);
+  });
+  console.log('低速龍王可穿過樹門、落地不追舊門，白點凍結仍放鍵');
 }
 
 (async () => {
@@ -837,7 +874,7 @@ async function verifyReplacedScene(browser) {
     'job-room': browser => verifyDragonJobSources(browser, 'room'), 'job-skills': browser => verifyDragonJobSources(browser, 'skills'),
     'job-mixed': browser => verifyDragonJobSources(browser, 'mixed'), 'job-recovery': verifyDragonJobRecovery, 'job-boundaries': verifyDragonJobBoundaries,
     guards: verifySoloLimits, 'hud-refresh': verifyHudRefresh, 'replaced-scene': verifyReplacedScene,
-    zoom: verifyEntryZoom, maze: verifyMaze, 'fast-gates': verifyFastGates, marker: verifyGateMarker,
+    zoom: verifyEntryZoom, maze: verifyMaze, 'fast-gates': verifyFastGates, 'slow-gates': verifySlowGates, marker: verifyGateMarker,
     recording: verifyRecording, 'recorded-route': verifyRecordedRoute, 'recording-guards': verifyRecordingGuards,
     light: browser => verifyPath(browser, -1), dark: browser => verifyPath(browser, 1), boss: verifyBoss };
   const selected = process.argv.slice(2);

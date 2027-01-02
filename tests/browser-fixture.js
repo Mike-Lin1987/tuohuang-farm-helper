@@ -21,6 +21,8 @@
   const checkPickupRange = fixtureOptions.has('pickup-range');
   const rebootCase = fixtureOptions.get('reboot');
   const saleTrial = fixtureOptions.get('sale-trial');
+  const zeroResultSale = saleTrial === 'result-zero';
+  const zeroSaleCase = zeroResultSale && fixtureOptions.get('zero-sale');
   const resultUI = fixtureOptions.get('result-ui');
   const againTrial = fixtureOptions.get('again-trial');
   const expandedBag = saleTrial === 'expanded' || saleTrial === 'expanded-invalid';
@@ -1272,7 +1274,7 @@
           [talent('巨彈碾壓'), talent('彈躍氣彈')]);
       }
       if (hands.length) cards(`本局等級提升！Lv. ${level++}`, hands.shift(), next);
-      else if (level > 8) record('完成推薦配法回放');
+      else if (level > 8) record('完成配法選卡回放');
     }
     next();
   }
@@ -2123,9 +2125,12 @@
     let pending = false;
     let warehouseOnly = false;
     let changedAmount = false;
+    let selectedAt = null;
+    let priceOverride;
     const untieredIndex = loot.findIndex(item => item.untiered);
     const sellable = item => !item.locked && !item.enhanced && !item.lost && !item.waitingStock && !sold.has(item);
     const toggle = button('賣出', () => {
+      if (zeroResultSale && opened && select.size) record('失敗：未取消勾選就結束結算販售');
       opened = !opened;
       select.clear();
       armed = false;
@@ -2145,9 +2150,29 @@
         const items = loot.filter(item => item.tier === tier && sellable(item));
         if (items.some(item => item.untiered)) record('失敗：勾選無品階物品');
         const selected = items.every(item => select.has(item));
-        for (const item of items) selected ? select.delete(item) : select.add(item);
-        armed = false;
-        draw();
+        if (zeroResultSale) {
+          if (selected) record(`取消勾選結算品階 ${tier} ${Math.floor(performance.now() - selectedAt)} 毫秒`);
+          else {
+            selectedAt = performance.now();
+            record(`勾選結算品階 ${tier}`);
+          }
+        }
+        const updateSelection = () => {
+          for (const item of items) selected ? select.delete(item) : select.add(item);
+          armed = false;
+          draw();
+        };
+        if (selected && zeroSaleCase === 'no-clear-ack') return;
+        if (selected && zeroSaleCase === 'delayed-clear') return setTimeout(updateSelection, 12000);
+        if (selected && zeroSaleCase === 'change-during-clear') return setTimeout(() => changePrice(100), 650);
+        if (zeroSaleCase === 'positive-then-zero' && index === 1) priceOverride = 0;
+        updateSelection();
+        if (!selected && zeroSaleCase === 'zero-then-positive') setTimeout(() => changePrice(100), 450);
+        if (zeroSaleCase === 'covered') {
+          const cover = node('div', '', 'fixture-cover');
+          Object.assign(cover.style, { position: 'fixed', inset: '0', zIndex: 100 });
+          document.getElementById('app').append(cover);
+        }
       }, `u2-t${tier}`);
       control.dataset.tq = tier;
       return control;
@@ -2162,6 +2187,7 @@
         record('進入結算二次販售確認');
         if (saleTrial === 'result-swap') cells[0].firstElementChild.dataset.icon = '不同的裝備';
         if (saleTrial === 'result-amount') changedAmount = true;
+        if (zeroSaleCase === 'armed-zero') priceOverride = 0;
         if (resultUI === 'untiered-image-replaced') {
           const icon = cells[untieredIndex].firstElementChild;
           icon.replaceWith(icon.cloneNode());
@@ -2220,6 +2246,11 @@
     if (untieredCell && resultUI === 'untiered-unknown-tier') untieredCell.classList.add('u2-tier', 'u2-t5');
     if (untieredCell && resultUI === 'untiered-missing-index') untieredCell.removeAttribute('data-i');
     if (untieredCell && resultUI === 'untiered-count-mismatch') heading.querySelector('i').textContent = `${loot.length + 1} 件`;
+    function changePrice(amount) {
+      priceOverride = amount;
+      draw();
+      record(`結算預覽改為 +${amount}`);
+    }
     function draw() {
       result.classList.toggle('selling', opened);
       toggle.textContent = opened ? '結束' : '賣出';
@@ -2241,8 +2272,15 @@
         control.classList.toggle('off', candidates.length === 0);
         control.classList.toggle('on', candidates.length > 0 && candidates.every(item => select.has(item)));
       }
-      const amount = select.size * 100 + Number(changedAmount);
-      price.replaceChildren(select.size ? node('b', `+${amount.toLocaleString('en-US')}`) : '點格子打勾');
+      const amount = priceOverride ?? [...select].reduce((total, item) => total + (item.saleValue ?? 100), Number(changedAmount));
+      const coin = zeroSaleCase === 'mixed' && amount === 0 && select.size ? node('i', '', 'coin') : null;
+      const invalidQuotes = { 'leading-zero': '+00', 'formatted-zero': '+0,000', 'invalid-price': '-0', 'missing-price': '' };
+      const quote = coin ? '  +  0  ' : invalidQuotes[zeroSaleCase] ?? `+${amount.toLocaleString('en-US')}`;
+      const staleQuote = zeroSaleCase === 'clear-contradiction' && selectedAt !== null;
+      price.replaceChildren(select.size || staleQuote ? node('b', quote) : '點格子打勾');
+      if (coin) price.prepend(coin);
+      if (select.size && zeroSaleCase === 'duplicate-price') price.append(node('b', ''));
+      if (select.size && zeroSaleCase === 'extra-characters') price.append(' 有效');
       submit.classList.toggle('off', select.size === 0);
       submit.classList.toggle('arm', armed);
       submit.textContent = armed ? '再按一次確定' : select.size ? `賣出 ${select.size} 件` : '賣出';
@@ -2290,6 +2328,11 @@
   }
 
   function nextResultLoot() {
+    if (zeroSaleCase === 'mixed') return [Object.assign(addItem('0'), { saleValue: 0 }), addItem('1'), addItem('2')];
+    if (zeroSaleCase === 'refill') return [addItem('0'), Object.assign(addItem('1'), { saleValue: 0, waitingStock: true })];
+    if (zeroSaleCase === 'positive-then-zero') return [addItem('0'), addItem('1')];
+    if (zeroSaleCase === 'armed-zero') return [addItem('2')];
+    if (zeroResultSale) return [Object.assign(addItem('0'), { saleValue: 0 })];
     if (saleTrial === 'zero-hidden' || saleTrial === 'zero-disabled') return [];
     if (saleTrial === 'result-lost-only') return [{ ...addItem('1'), lost: true }];
     if (saleTrial === 'result-none') return [addItem('0', '已上鎖', true), { ...addItem('1'), lost: true }];
@@ -2366,7 +2409,9 @@
     const title = node('div', '', 'ttl');
     const wrongMap = fixtureOptions.get('wrong-result-map') || '未選取的正式地圖';
     const resultMap = node('i', resultUI === 'wrong-map' ? wrongMap : map.name);
-    title.append(node('b', '拓荒成功'), resultMap);
+    const resultTitle = fixtureOptions.has('result-defeat') ? '拓荒失敗' : '拓荒成功';
+    if (resultTitle === '拓荒失敗') record(`結算顯示：${resultTitle} ${map.name} ${fixtureJob}`);
+    title.append(node('b', resultTitle), resultMap);
     let cover;
     const back = button(resultUI ? '回營地' : '回到獵人營地', () => {
       if (cover?.isConnected || !resultMap.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {

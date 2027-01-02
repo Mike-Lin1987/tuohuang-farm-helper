@@ -952,6 +952,15 @@
         [-420, -500], [420, -500], [-420, -820], [420, -820], [0, -930]] },
   ];
   const zakumGates = [[2130, 1830, 1700], [1310, 1000, 865], [540, 230, 110]];
+  const zakumStages = { first: '第一關', second: '第二關', totems: '封印圖騰', altar: '炎魔祭壇', humanoid: '暴虐炎魔' };
+  const zakumGateStages = ['gate1', 'gate2', 'gate3'];
+  const zakumPoints = Object.freeze(Object.fromEntries([
+    ...Object.entries(zakumStages).map(([stage, name]) => [`stand:${stage}`, { area: stage, name, label: `${name}站位` }]),
+    ...zakumGateStages.map((stage, index) => {
+      const area = Object.keys(zakumStages)[index];
+      return [`gate:${stage}`, { area, name: zakumStages[area], gate: stage, label: `第${'一二三'[index]}道門前路點` }];
+    }),
+  ].map(([id, definition]) => [id, Object.freeze(definition)])));
   const zakumPads = [[-470, -250], [470, -250], [-330, 20], [330, 20]].map(([x, y]) => ({ x, y }));
   const pinkBeanGround = {
     halls: [], ellipses: [[0, -300, 1350, 800]], boxes: [[0, 275, 1290, 515, 60]],
@@ -1099,8 +1108,8 @@
   function challengeLayout(kind, phase) {
     const key = kind === 'shaolin' ? kind : phase === 'humanoid' ? 'altar' : phase;
     if (challengeLayouts.has(key)) return challengeLayouts.get(key);
-    const index = ['first', 'second', 'totems', 'altar'].indexOf(key);
-    const gate = ['gate1', 'gate2', 'gate3'].indexOf(key);
+    const index = Object.keys(zakumStages).indexOf(key);
+    const gate = zakumGateStages.indexOf(key);
     const gateInfo = zakumGates[gate];
     const sections = kind === 'shaolin' ? [shaolinGround] : index >= 0 ? [zakumGround[index]] :
       gate >= 0 ? [zakumGround[gate], zakumGround[gate + 1]] : [];
@@ -1139,6 +1148,21 @@
           obstacles?.some(obstacle => distance(point, obstacle.point) < obstacle.clearance - 2)) return false;
     }
     return true;
+  }
+
+  function zakumPoint(id, value) {
+    const definition = Object.hasOwn(zakumPoints, id) && zakumPoints[id];
+    if (!definition || !Number.isFinite(value?.x) || !Number.isFinite(value?.y)) return null;
+    const point = { x: value.x, y: value.y };
+    if (!challengeWalkable(challengeLayout('zakum', definition.area), point, 28)) return null;
+    if (zakumGates.some(([entry]) => distance(point, { x: 0, y: entry }) < 150)) return null;
+    if (definition.gate) {
+      const layout = challengeLayout('zakum', definition.gate);
+      const [entry] = layout.gateInfo;
+      if (point.y <= entry + 25 || distance(point, { x: 0, y: entry }) > 500 ||
+          !challengePassage(layout, point, { x: 0, y: entry + 68 })) return null;
+    }
+    return point;
   }
 
   function challengeWaypoint(layout, position, goal, allowDirect = true) {
@@ -1255,7 +1279,10 @@
 
   function challengeObjective(kind, phase, position, enemies, lava = false, previous = null, selection = {}) {
     if (!phase) return null;
-    const layout = challengeLayout(kind, phase);
+    // 祭壇的白點已在出口北側時，第三道門的殘留提示不應延後熔岩避險。
+    const altarLava = kind === 'zakum' && lava && (phase === 'altar' ||
+      (selection.northward && phase === 'gate3' && position.y <= zakumGates[2][2] + 12));
+    const layout = challengeLayout(kind, altarLava ? 'altar' : phase);
     if (!layout || !challengeWalkable(layout, position, -36)) return null;
     const approach = (goal, radius, reason) => {
       const remaining = distance(position, goal);
@@ -1274,10 +1301,12 @@
     if (layout.gateInfo) {
       const [from, , exit] = layout.gateInfo;
       if (position.y <= exit + 12) return { layout, reason: 'gate', arrived: true };
-      const destination = position.y > from + 25 && Math.abs(position.x) > 46 ? { x: 0, y: from + 68 } : { x: 0, y: exit };
+      const align = Math.abs(position.x) > 46 && (selection.northward || position.y > from + 25);
+      const entrance = selection.northward ? Math.min(position.y, from + 68) : from + 68;
+      const destination = { x: 0, y: align ? entrance : exit };
       return approach(destination, 12, 'gate');
     }
-    if (kind === 'zakum' && phase === 'altar' && lava) {
+    if (altarLava) {
       const pads = zakumPads.slice().sort((a, b) => distance(position, a) - distance(position, b));
       for (const pad of pads) {
         const escape = approach(pad, 54, 'lava');
@@ -1313,6 +1342,40 @@
       }
     }
     return { layout, reason: 'waiting', arrived: true };
+  }
+
+  function zakumNorthObjective(phase, position) {
+    const gate = zakumGates[['first', 'second', 'totems'].indexOf(phase)];
+    if (!gate) return null;
+    const layout = challengeLayout('zakum', phase);
+    if (!challengeWalkable(layout, position, -36)) return null;
+    const front = { x: 0, y: gate[0] + 100 };
+    const aligned = { x: 0, y: Math.min(position.y, front.y) };
+    // 已走到門口時橫移對準中央。貼近側牆時先回到有安全寬度的地面。
+    const goal = distance(position, aligned) <= 42 || challengePassage(layout, position, aligned) ? aligned : front;
+    const arrived = distance(position, goal) <= 42;
+    const waypoint = goal === aligned ? aligned : challengeWaypoint(layout, position, front);
+    return { layout, goal, waypoint, reason: 'north', arrived };
+  }
+
+  function zakumRecordedObjective(id, point, objective, position, target, previous) {
+    if (!objective || !zakumPoint(id, point)) return null;
+    const definition = zakumPoints[id];
+    const { layout, reason } = objective;
+    if (definition.gate) {
+      if (reason !== 'gate' || layout !== challengeLayout('zakum', definition.gate)) return null;
+      const [entry] = layout.gateInfo;
+      if (objective.arrived || position.y <= entry + 25 || position.y + 65 < point.y ||
+          distance(position, point) <= 65 || !challengeWalkable(challengeLayout('zakum', definition.area), position, -36) ||
+          !challengePassage(layout, position, point)) return null;
+      return { ...objective, waypoint: point, recorded: true };
+    }
+    if (reason !== 'enemy' || !target || layout !== challengeLayout('zakum', definition.area)) return null;
+    const samePath = previous?.goal === point && previous.waypoint !== point && distance(position, previous.waypoint) > 60 &&
+      challengePassage(layout, position, previous.waypoint);
+    const waypoint = samePath ? previous.waypoint : challengeWaypoint(layout, position, point);
+    if (!waypoint) return null;
+    return { ...objective, target, goal: point, waypoint, arrived: waypoint === point && distance(position, point) <= 33, recorded: true };
   }
 
   function challengeMovement(objective, position, blocked = '') {
@@ -2167,10 +2230,9 @@
     return [Math.cos(angle), Math.sin(angle)];
   });
   const playerOutlineRadii = [2.65, 3.1, 3.55, 4.05];
+  const nativePlayerMinArea = ratio => (ratio < 1.2 ? 11 : 12.5) * ratio ** 2;
 
-  function nativePlayerCore({ width, height, data }, point, ratio, area) {
-    // 真正的白點即使壓在掉落圖示上，仍保留較大的白色實心和外圈暗色描邊。
-    if (area < (ratio < 1.2 ? 11 : 12.5) * ratio ** 2) return false;
+  function nativePlayerCoreEvidence({ width, height, data }, point, ratio, coreRadius, minCoreAlpha = 125) {
     const sample = (dx, dy, radius) => {
       const x = Math.floor(point.x * width + dx * radius * ratio);
       const y = Math.floor(point.y * height + dy * radius * ratio);
@@ -2180,8 +2242,8 @@
     let outline = 0;
     let neutralStroke = 0;
     for (const [dx, dy] of playerCoreAngles) {
-      const at = sample(dx, dy, 2);
-      if (pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === 1) core += 1;
+      const at = sample(dx, dy, coreRadius);
+      if (data[at + 3] >= minCoreAlpha && pixelGroup(data[at], data[at + 1], data[at + 2], data[at + 3]) === 1) core += 1;
       let dark = false;
       let neutral = false;
       for (const radius of playerOutlineRadii) {
@@ -2196,10 +2258,51 @@
       if (dark) outline += 1;
       if (neutral) neutralStroke += 1;
     }
+    return { core, outline, neutralStroke };
+  }
+
+  function nativePlayerCore(image, point, ratio, area) {
+    // 真正的白點即使壓在掉落圖示上，仍保留較大的白色實心和外圈暗色描邊。
+    if (area < nativePlayerMinArea(ratio)) return false;
+    const { core, outline, neutralStroke } = nativePlayerCoreEvidence(image, point, ratio, 2);
     // 疊在彩色掉落上時，黑描邊只剩少量中性色。以較大的實心與更完整的暗輪廓交叉確認。
     const visibleStroke = neutralStroke >= 2 ||
       (neutralStroke === 1 && area >= 13 * ratio ** 2 && core >= 10 && outline >= 12);
     return core >= 7 && outline >= 8 && visibleStroke;
+  }
+
+  function zakumPlayerCoreConfidence(image, point, ratio, area, { left, top, right, bottom }, playerSize) {
+    const minArea = nativePlayerMinArea(ratio);
+    if (area < 0.75 * minArea) return '';
+    const { core, outline, neutralStroke } = nativePlayerCoreEvidence(image, point, ratio, 1.5, 205);
+    if (core < 9 || outline < 8 || neutralStroke < 3) return '';
+    const w = right - left + 1;
+    const h = bottom - top + 1;
+    if (!playerSize || w / h < 0.8 || w / h > 1.25 || core < 12 || outline < 10 || neutralStroke < 5) return 'possible';
+
+    const { width, height, data } = image;
+    const minBoxArea = w * h * 0.70;
+    if (area >= minArea && area >= minBoxArea) return 'player';
+    let coveredArea = area;
+    let coveredBoxArea = area;
+    const cx = point.x * width;
+    const cy = point.y * height;
+    // 按亮度計入白色圓邊內外一格的抗鋸齒像素。密度仍使用純白範圍內的像素。
+    for (let y = Math.max(0, top - 1); y <= Math.min(height - 1, bottom + 1); y += 1) {
+      for (let x = Math.max(0, left - 1); x <= Math.min(width - 1, right + 1); x += 1) {
+        const at = 4 * (y * width + x);
+        const low = Math.min(data[at], data[at + 1], data[at + 2]);
+        const high = Math.max(data[at], data[at + 1], data[at + 2]);
+        if (data[at + 3] >= 205 && low >= 128 && low < 218 && high - low <= 12 &&
+            Math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= 2.65 * ratio) {
+          const coverage = low / 255;
+          coveredArea += coverage;
+          if (x >= left && x <= right && y >= top && y <= bottom) coveredBoxArea += coverage;
+          if (coveredArea >= minArea && coveredBoxArea >= minBoxArea) return 'player';
+        }
+      }
+    }
+    return 'possible';
   }
 
   function smallEnemySupport({ width, height, data }, point) {
@@ -2370,7 +2473,9 @@
     }
     const { groups, stack } = work;
     const aquatic = aquaPhase !== undefined;
-    const raidPlayerCore = (combat === 'pinkbean' || combat === 'horntail') && previous === null && gameMarkers && strictPlayer;
+    const zakumPlayerCore = combat === 'zakum';
+    const raidPlayerCore = (zakumPlayerCore || combat === 'pinkbean' || combat === 'horntail') &&
+      previous === null && gameMarkers && strictPlayer;
     const scale = aquatic || gameMarkers || future || combat ? pixelRatio : Math.min(width, height) / 132;
     const playerMinSize = gameMarkers ? Math.max(2, Math.floor(3.5 * pixelRatio)) : 2;
     const playerMaxSize = strictPlayer ? Math.ceil(pixelRatio * 6 + 1) : scale * 8;
@@ -2403,6 +2508,7 @@
     const players = [];
     const nativePlayerCores = new Set();
     const whiteFragments = [];
+    let uncertainZakumPlayer = false;
     const loot = [];
     const potions = [];
     const pixelDistance = (a, b) => Math.hypot((a.x - b.x) * width, (a.y - b.y) * height);
@@ -2465,13 +2571,18 @@
         const accepted = combat ? density >= 0.50 && playerOutline(image, point, pixelRatio, true) :
           density >= (strictPlayer ? 0.60 : 0.47) ||
             ((future || confirmedTemple || confirmedVillage) && strictPlayer && gameMarkers && density >= 0.50 && playerOutline(image, point, pixelRatio));
-        // 皮卡啾的白點可能壓住多個藥水環。仍要求唯一的高密度圓心及原生黑描邊。
+        // 掉落圖示的暗底可能遮住白點外緣。用實心與原生黑描邊補認，仍檢查候選是否唯一。
         const overlappingRaidCore = raidPlayerCore && !accepted && playerSize && density >= 0.70 &&
           w / h >= 0.8 && w / h <= 1.25 && nativePlayerCore(image, point, pixelRatio, length);
         const solidNative = gameMarkers && !combat && playerSize && density >= 0.50 &&
           nativePlayerCore(image, point, pixelRatio, length);
         if (solidNative) nativePlayerCores.add(point);
-        if (playerSize && (accepted || overlappingRaidCore)) {
+        const playerMatch = playerSize && (accepted || overlappingRaidCore) && (!zakumPlayerCore || centerAlpha >= 205);
+        const zakumCore = raidPlayerCore && zakumPlayerCore && !playerMatch && centerAlpha >= 205 && round &&
+          Math.max(w, h) <= playerMaxSize
+          ? zakumPlayerCoreConfidence(image, point, pixelRatio, length, { left, top, right, bottom }, playerSize) : '';
+        if (zakumCore === 'possible') uncertainZakumPlayer = true;
+        if (playerMatch || zakumCore === 'player') {
           players.push(point);
         } else if (gameMarkers && density >= 0.50 && Math.min(w, h) >= Math.max(2, Math.floor(1.75 * pixelRatio)) &&
             Math.max(w, h) >= playerMinSize && Math.max(w, h) <= playerMaxSize) {
@@ -2552,7 +2663,8 @@
     }
     const couldBePlayer = point => !gameMarkers || combat || nativePlayerCores.has(point) || !nearMarker(point, 4.4, 2.1);
     const playerCandidates = players.filter(couldBePlayer);
-    if (nativePlayerCores.size > 1) return { ...result, player: null };
+    // 另一個仍有實心及暗描邊的炎魔白點，即使較遠或不夠完整，也不能把較明確的一個當成本人。
+    if (uncertainZakumPlayer || nativePlayerCores.size > 1) return { ...result, player: null };
     // 兩個實心白點接近時，後繪製的深色描邊可以遮掉其中一部分。
     if (playerCandidates.length === 1 && whiteFragments.some(point =>
       point !== playerCandidates[0] && pixelDistance(point, playerCandidates[0]) <= 7 * pixelRatio && couldBePlayer(point))) {
@@ -2679,6 +2791,7 @@
     shaolinWave, zakumWave, challengeProgress, challengeProjection, challengeTerrainMatches, challengePassage, challengeObjective, challengeMovement,
     coveredZakumBoss, pinkBeanCue, pinkBeanObjective, pinkBeanMinimapSignals, horntailCue, horntailRoom, horntailObjective, horntailBossObjective,
     horntailPoints, horntailPoint, horntailGatePoint, horntailGateWaypoint, horntailRoomName: room => horntailRooms[room]?.name,
+    zakumPoints, zakumPoint, zakumNorthObjective, zakumRecordedObjective,
     futureProjection, futureMinimapMatches, futureVaultMarkers, futureVaults, futureFinale, futureBattleNotice, futureBossLabel,
     futurePassage, futureWaypoint, futureMovement,
     villageName, villageSites, villageProjection, villageMinimapMatches, villagePointerPhase, villageBossPhase,

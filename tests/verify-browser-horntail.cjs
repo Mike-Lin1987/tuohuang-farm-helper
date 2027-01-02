@@ -124,23 +124,24 @@ async function verifyMode(browser) {
       assert.match(await help.textContent(), /自行走位/u);
       await ui.locator('#farm-job').selectOption('拳霸');
       assert.match(await help.textContent(), /暫用/u);
-      await ui.locator('#farm-apply-build').click();
+      assert.equal((await readPreferences(page)).plans.拳霸, undefined);
+      await ui.locator('#farm-opening').selectOption('旋風連殺');
       assert.match(await help.textContent(), /沿用已儲存的拳霸配法/u);
-      await ui.locator('#farm-restore-build').click();
-      assert.match(await help.textContent(), /暫用/u);
+      const plans = { ...before.plans, 拳霸: { opening: '旋風連殺', secondOpening: '', thirdOpening: '', fourthOpening: '',
+        skills: [], removeSkills: [] } };
       await start(page).click();
       await ui.locator('#farm-job').selectOption('英雄');
       await status(page).filter({ hasText: /手動.*炎魔.*龍王.*皮卡啾/u }).waitFor({ timeout: 2500 });
       await unchanged(page);
       await page.reload();
       assert.equal(await picker.inputValue(), 'raid-cards');
-      assert.equal((await readPreferences(page)).plans.拳霸, undefined);
+      assert.deepEqual((await readPreferences(page)).plans, plans);
       assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), pointKey), savedPoint);
       await ui.locator('details.config > summary').click();
       await status(page).filter({ hasText: /手動.*炎魔.*龍王.*皮卡啾/u }).waitFor({ timeout: 2500 });
       await picker.selectOption('normal');
       assert.equal(await ui.locator('#farm-job').inputValue(), '英雄');
-      assert.deepEqual(await readPreferences(page), { ...before, mode: 'normal', raidPlanJob: '英雄' });
+      assert.deepEqual(await readPreferences(page), { ...before, mode: 'normal', raidPlanJob: '英雄', plans });
       const idle = '營地可開始，副本中可接續本場。';
       await status(page).filter({ hasText: idle }).waitFor({ timeout: 2200 });
       if (mode === 'normal') {
